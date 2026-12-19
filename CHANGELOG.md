@@ -1,4 +1,8 @@
-# LusterBlurb Changelog
+# BookSmith (codename: LusterBlurb) Changelog
+
+## [0.1.5u] - 2026-12-18
+### Changed
+- Updated user-facing display name, window title, dialogs, and branding to **BookSmith** (keeping `LusterBlurb` as the internal codename, folder name, and repository name).
 
 ## [0.1.4a] - 2026-12-18
 ### Added

@@ -48,7 +48,7 @@ export const LibraryHome: React.FC = () => {
     if (!file) return;
     const ok = await importBookFile(file);
     if (!ok) {
-      setFolderMessage('Please select a valid LusterBlurb project file (.json).');
+      setFolderMessage('Please select a valid BookSmith project file (.json).');
     }
   };
 
@@ -61,7 +61,7 @@ export const LibraryHome: React.FC = () => {
         accept=".json,application/json"
         className="hidden"
         onChange={handleFileSelected}
-        aria-label="Import LusterBlurb project JSON file"
+        aria-label="Import BookSmith project JSON file"
       />
 
       {/* Clean Editorial Header */}
@@ -72,7 +72,7 @@ export const LibraryHome: React.FC = () => {
               <BookOpen className="w-4 h-4" />
             </div>
             <span className="font-display text-xl font-semibold tracking-tight text-stone-900 whitespace-nowrap">
-              LusterBlurb
+              BookSmith
             </span>
           </div>
 
@@ -325,7 +325,7 @@ export const LibraryHome: React.FC = () => {
       {/* Quiet Studio Footer */}
       <footer className="border-t border-stone-200 bg-stone-50/80 py-4 px-6">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500">
-          <span>LusterBlurb by LusterSoft · Physical inch layout engine for Blurb PDF-to-Book</span>
+          <span>BookSmith by LusterSoft · Physical inch layout engine for Blurb PDF-to-Book</span>
           <span>All projects save automatically in your browser studio</span>
         </div>
       </footer>

@@ -1,4 +1,5 @@
-export const APP_NAME = 'LusterBlurb';
+export const APP_NAME = 'BookSmith';
+export const APP_CODENAME = 'LusterBlurb';
 export const COMPANY_NAME = 'LusterSoft';
-export const APP_VERSION = '0.1.4a';
+export const APP_VERSION = '0.1.5u';
 export const SCHEMA_VERSION = 1;

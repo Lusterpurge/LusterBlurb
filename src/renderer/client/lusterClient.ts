@@ -993,7 +993,7 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
       frontPanX: 0,
       frontPanY: 0,
       backPhotoId: null,
-      backBlurb: input.subtitle || 'A handcrafted photo book created with LusterBlurb.',
+      backBlurb: input.subtitle || 'A handcrafted photo book created with BookSmith.',
       frontFlapText: `${input.title.toUpperCase()}\n\nAdd your front flap jacket synopsis here.`,
       backFlapText: `ABOUT THE AUTHOR\n${input.author || 'Add an author biography here.'}`,
       spineText: input.author ? `${input.title.toUpperCase()}  ·  ${input.author.toUpperCase()}` : input.title.toUpperCase(),
@@ -1325,7 +1325,7 @@ export const lusterClient = {
     const coverFilename = `${slug}_cover_${book.coverType}.pdf`;
 
     const manifest = {
-      generator: 'LusterBlurb Studio (Blurb PDF-to-Book Ready)',
+      generator: 'BookSmith Studio (Blurb PDF-to-Book Ready)',
       exportedAt: new Date().toISOString(),
       bookTitle: book.title,
       author: book.author,

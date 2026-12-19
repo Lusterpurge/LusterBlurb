@@ -205,7 +205,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('luster:openBookDialog', async () => {
     if (!mainWindow) return null;
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Open LusterBlurb Book Folder',
+      title: 'Open BookSmith Book Folder',
       defaultPath: getDefaultBooksDir(),
       properties: ['openDirectory'],
     });

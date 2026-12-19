@@ -1,8 +1,9 @@
 {
-  "appName": "LusterBlurb",
+  "appName": "BookSmith",
+  "codename": "LusterBlurb",
   "company": "LusterSoft",
   "folderName": "LusterBlurb",
-  "version": "0.1.4a",
+  "version": "0.1.5u",
   "description": "Cross-platform desktop photo book studio exporting print-ready 300 DPI PDFs for Blurb.",
   "platforms": ["win32", "darwin"]
 }
