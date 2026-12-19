@@ -1,5 +1,13 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.4u] - 2026-12-19
+### Fixed & Changed
+- **Dropdown Viewport Auto-Flip:** Upgraded `ApplyToAllButton` and `ScopedLockButton` popovers in `InspectorPanel.tsx` to fixed viewport positioning with automatic upward flipping near the bottom of the window so options are never clipped.
+- **Concentric Rounded Photo Corners:** Fixed rounded border rendering in `SpreadCanvas.tsx` so the inner photo radius equals `max(0, outerRadius - borderWidth)` with matching border backdrop, eliminating the hairline gap between rounded photos and their frame border.
+- **Refined Auto-Tab Switch:** Clicking inside a page background switches to **Layout** (unless already on **Page**), while clicking outside the book on the grey canvas stage deselects elements without changing the active right-panel tab.
+- **Compact Split-Button Filmstrip Control:** Replaced the wide `More…` button in `PageFilmstrip.tsx` with a sleek icon-only (`⋮`) split button attached directly to `+ Add Page`.
+- **Curated 48-Color Grid Picker (`ColorSwatchPicker.tsx`):** Replaced raw OS 16M-color pickers in `InspectorPanel.tsx` and `MarginElementsModal.tsx` with a 48-swatch print-friendly palette grid (with an optional `Custom…` eyedropper fallback).
+
 ## [0.2.3u] - 2026-12-19
 ### Changed
 - **Lock Buttons, Theme Scope & Filmstrip `More…` Popup Polish:**

@@ -139,6 +139,7 @@ interface BookStudioState {
   setActivePage: (pageId: string) => void;
   selectElement: (pageId: string, elementId: string | null) => void;
   selectSpanned: (spannedId: string | null) => void;
+  clearSelection: () => void;
   setInspectorTab: (tab: 'layout' | 'page' | 'element' | 'theme') => void;
   setZoomFit: () => void;
   stepZoom: (delta: number) => void;
@@ -517,29 +518,36 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     const book = get().activeBook;
     if (!book) return;
     const spreadIndex = findSpreadIndexForPage(book.pages, pageId);
-    set({
+    set((s) => ({
       activeSpreadIndex: spreadIndex,
       activePageId: pageId,
       selectedElementId: null,
       selectedSpannedId: null,
-      inspectorTab: 'layout',
-    });
+      inspectorTab: s.inspectorTab === 'page' ? 'page' : 'layout',
+    }));
   },
 
   selectElement: (pageId, elementId) => {
-    set({
+    set((s) => ({
       activePageId: pageId,
       selectedElementId: elementId,
       selectedSpannedId: null,
-      inspectorTab: elementId ? 'element' : 'layout',
-    });
+      inspectorTab: elementId ? 'element' : s.inspectorTab === 'page' ? 'page' : 'layout',
+    }));
   },
 
   selectSpanned: (spannedId) => {
-    set({
+    set((s) => ({
       selectedElementId: null,
       selectedSpannedId: spannedId,
-      inspectorTab: spannedId ? 'element' : 'layout',
+      inspectorTab: spannedId ? 'element' : s.inspectorTab === 'page' ? 'page' : 'layout',
+    }));
+  },
+
+  clearSelection: () => {
+    set({
+      selectedElementId: null,
+      selectedSpannedId: null,
     });
   },
 

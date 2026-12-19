@@ -20,6 +20,7 @@ import type {
 } from '../uiTypes';
 import { FLOURISH_LIBRARY, MARGIN_POSITIONS } from '../lib/editingHelpers';
 import { BOOK_THEMES } from '../lib/themesAndTemplates';
+import { ColorSwatchPicker } from './ColorSwatchPicker';
 
 interface MarginElementsModalProps {
   pageId: string;
@@ -319,11 +320,10 @@ export const MarginElementsModal: React.FC<MarginElementsModalProps> = ({
                         Color
                       </label>
                       <div className="flex items-center gap-1.5">
-                        <input
-                          type="color"
+                        <ColorSwatchPicker
+                          ariaLabel="Margin slot color"
                           value={activeSlot.color ?? theme?.textMuted ?? '#6B7280'}
-                          onChange={(e) => updateActiveSlot({ color: e.target.value })}
-                          className="w-7 h-7 rounded border border-stone-300 cursor-pointer"
+                          onChange={(hex) => updateActiveSlot({ color: hex })}
                         />
                         <span className="text-[11px] font-mono text-stone-500">
                           {activeSlot.color ?? theme?.textMuted ?? '#6B7280'}

@@ -47,6 +47,7 @@ import {
   getTemplatesForSection,
 } from '../lib/themesAndTemplates';
 import { useBookStore } from '../store/bookStore';
+import { ColorSwatchPicker } from './ColorSwatchPicker';
 
 const SECTION_OPTIONS: Array<Exclude<SectionType, 'cover'>> = [
   'copyright',
@@ -80,6 +81,24 @@ const ApplyToAllButton: React.FC<ApplyToAllButtonProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [appliedLabel, setAppliedLabel] = useState<string | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const btnRef = useRef<HTMLButtonElement>(null);
+
+  const toggleMenu = () => {
+    if (!open && btnRef.current) {
+      const rect = btnRef.current.getBoundingClientRect();
+      const menuW = 224;
+      const menuH = 108;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const top =
+        spaceBelow < menuH + 12
+          ? Math.max(8, rect.top - menuH - 4)
+          : Math.min(window.innerHeight - menuH - 8, rect.bottom + 4);
+      const left = Math.max(8, Math.min(window.innerWidth - menuW - 8, rect.left));
+      setMenuPos({ top, left });
+    }
+    setOpen((v) => !v);
+  };
 
   const handleChoose = (scope: ApplyScope, label: string) => {
     onApply(scope);
@@ -91,8 +110,9 @@ const ApplyToAllButton: React.FC<ApplyToAllButtonProps> = ({
   return (
     <div className="relative pt-1">
       <button
+        ref={btnRef}
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggleMenu}
         className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-stone-200 bg-stone-50 hover:bg-amber-50 hover:border-amber-300 text-[11px] font-medium text-stone-600 hover:text-amber-900 transition-colors cursor-pointer"
       >
         <span>{appliedLabel ? `✓ ${appliedLabel}` : 'Apply to all…'}</span>
@@ -101,10 +121,11 @@ const ApplyToAllButton: React.FC<ApplyToAllButtonProps> = ({
 
       {open && (
         <>
-          <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
           <div
             role="menu"
-            className="absolute left-0 mt-1 w-56 bg-white rounded-lg border border-stone-200 shadow-lg py-1 z-40"
+            style={{ top: menuPos.top, left: menuPos.left, width: 224 }}
+            className="fixed bg-white rounded-lg border border-stone-200 shadow-xl py-1 z-50"
           >
             <button
               type="button"
@@ -155,7 +176,25 @@ const ScopedLockButton: React.FC<ScopedLockButtonProps> = ({
   onApplyLock,
 }) => {
   const [open, setOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const btnRef = useRef<HTMLButtonElement>(null);
   const verb = isLocked ? 'Unlock' : 'Lock';
+
+  const toggleMenu = () => {
+    if (!open && btnRef.current) {
+      const rect = btnRef.current.getBoundingClientRect();
+      const menuW = 224;
+      const menuH = 128;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const top =
+        spaceBelow < menuH + 12
+          ? Math.max(8, rect.top - menuH - 4)
+          : Math.min(window.innerHeight - menuH - 8, rect.bottom + 4);
+      const left = Math.max(8, Math.min(window.innerWidth - menuW - 8, rect.right - menuW));
+      setMenuPos({ top, left });
+    }
+    setOpen((v) => !v);
+  };
 
   const handleChoose = (scope: ApplyScope) => {
     onApplyLock(!isLocked, scope);
@@ -165,8 +204,9 @@ const ScopedLockButton: React.FC<ScopedLockButtonProps> = ({
   return (
     <div className="relative">
       <button
+        ref={btnRef}
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggleMenu}
         className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors shrink-0 ${
           isLocked
             ? 'bg-amber-100 border-amber-400 text-amber-900 hover:bg-amber-200/70'
@@ -180,10 +220,11 @@ const ScopedLockButton: React.FC<ScopedLockButtonProps> = ({
 
       {open && (
         <>
-          <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
           <div
             role="menu"
-            className="absolute right-0 mt-1 w-56 bg-white rounded-lg border border-stone-200 shadow-lg py-1 z-40"
+            style={{ top: menuPos.top, left: menuPos.left, width: 224 }}
+            className="fixed bg-white rounded-lg border border-stone-200 shadow-xl py-1 z-50"
           >
             <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
               {verb} Scope
@@ -645,12 +686,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     Cover Wrap Color
                   </label>
                   <div className="flex items-center gap-2">
-                    <input
-                      id="cover-bg-color"
-                      type="color"
+                    <ColorSwatchPicker
+                      ariaLabel="Cover wrap color"
                       value={activeBook.cover.backgroundColor || theme.coverBg}
-                      onChange={(e) => updateCover({ backgroundColor: e.target.value })}
-                      className="w-8 h-8 rounded border border-stone-300 cursor-pointer"
+                      onChange={(hex) => updateCover({ backgroundColor: hex })}
                     />
                     <button
                       type="button"
@@ -807,14 +846,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                             }`}
                           />
                         ))}
-                        <input
-                          type="color"
-                          aria-label="Custom background color"
+                        <ColorSwatchPicker
+                          ariaLabel="Custom background color"
+                          size="sm"
                           value={activePage.background.color || theme.pageBg}
-                          onChange={(e) =>
-                            updatePageBackground(activePage.id, { color: e.target.value }, 'page')
-                          }
-                          className="w-6 h-6 rounded cursor-pointer border border-stone-300"
+                          onChange={(hex) => updatePageBackground(activePage.id, { color: hex }, 'page')}
                         />
                       </div>
 
@@ -1171,16 +1207,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                       }
                       className="flex-1 accent-amber-700"
                     />
-                    <input
-                      type="color"
-                      aria-label="Photo border color"
+                    <ColorSwatchPicker
+                      ariaLabel="Photo border color"
                       value={selectedElement.borderColor}
-                      onChange={(e) =>
+                      onChange={(hex) =>
                         updateElement(activePage.id, selectedElement.id, (el) =>
-                          el.type === 'photo' ? { ...el, borderColor: e.target.value } : el
+                          el.type === 'photo' ? { ...el, borderColor: hex } : el
                         )
                       }
-                      className="w-7 h-7 rounded border border-stone-300 cursor-pointer shrink-0"
                     />
                   </div>
                   <ApplyToAllButton
@@ -1525,16 +1559,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                       <span className="text-xs font-mono-tabular text-stone-500">
                         {selectedElement.color}
                       </span>
-                      <input
-                        id="text-color-picker"
-                        type="color"
+                      <ColorSwatchPicker
+                        ariaLabel="Text color"
                         value={selectedElement.color}
-                        onChange={(e) =>
+                        onChange={(hex) =>
                           updateElement(activePage.id, selectedElement.id, (el) =>
-                            el.type === 'text' ? { ...el, color: e.target.value } : el
+                            el.type === 'text' ? { ...el, color: hex } : el
                           )
                         }
-                        className="w-7 h-7 rounded border border-stone-300 cursor-pointer"
                       />
                     </div>
                   </div>
@@ -1564,23 +1596,22 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                         <span className="font-mono-tabular text-stone-500">
                           {Math.round((selectedElement.backgroundOpacity ?? 0) * 100)}%
                         </span>
-                        <input
-                          type="color"
-                          aria-label="Text box background color"
+                        <ColorSwatchPicker
+                          ariaLabel="Text box background color"
+                          size="sm"
                           value={selectedElement.backgroundColor ?? '#FFFFFF'}
-                          onChange={(e) =>
+                          onChange={(hex) =>
                             updateElement(activePage.id, selectedElement.id, (el) =>
                               el.type === 'text'
                                 ? {
                                     ...el,
-                                    backgroundColor: e.target.value,
+                                    backgroundColor: hex,
                                     backgroundOpacity:
                                       (el.backgroundOpacity ?? 0) === 0 ? 0.85 : el.backgroundOpacity,
                                   }
                                 : el
                             )
                           }
-                          className="w-6 h-6 rounded border border-stone-300 cursor-pointer"
                         />
                       </div>
                     </div>
@@ -1615,16 +1646,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                             ? 'None'
                             : `${(selectedElement.borderWidthIn ?? 0).toFixed(2)}"`}
                         </span>
-                        <input
-                          type="color"
-                          aria-label="Text box border color"
+                        <ColorSwatchPicker
+                          ariaLabel="Text box border color"
+                          size="sm"
                           value={selectedElement.borderColor ?? theme.borderDefault}
-                          onChange={(e) =>
+                          onChange={(hex) =>
                             updateElement(activePage.id, selectedElement.id, (el) =>
-                              el.type === 'text' ? { ...el, borderColor: e.target.value } : el
+                              el.type === 'text' ? { ...el, borderColor: hex } : el
                             )
                           }
-                          className="w-6 h-6 rounded border border-stone-300 cursor-pointer"
                         />
                       </div>
                     </div>

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, BookOpen, Copy, Trash2, MoreHorizontal } from 'lucide-react';
+import { Plus, BookOpen, Copy, Trash2, MoreVertical } from 'lucide-react';
 import type { BookPage, PhotoAsset } from '../uiTypes';
 import { BLURB_FORMATS, buildSpreads } from '../lib/blurbSpecs';
 import { BOOK_THEMES } from '../lib/themesAndTemplates';
@@ -314,44 +314,48 @@ export const PageFilmstrip: React.FC = () => {
             : `Delete ${pageActionTarget === 'page' ? 'Page' : 'Spread'}`;
 
         return (
-          <div className="relative shrink-0 flex items-center gap-1.5 pl-2 border-l border-stone-200">
-            {/* Primary Action Button (updates dynamically with popup selection) */}
-            <button
-              type="button"
-              disabled={!canExecute}
-              onClick={handleExecute}
-              title={actionLabel}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
-                pageActionMode === 'delete'
-                  ? 'border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700'
-                  : 'border-dashed border-amber-500/80 bg-amber-50/70 hover:bg-amber-100/80 text-amber-900'
-              }`}
-            >
-              {pageActionMode === 'add' ? (
-                <Plus className="w-4 h-4" />
-              ) : pageActionMode === 'duplicate' ? (
-                <Copy className="w-3.5 h-3.5" />
-              ) : (
-                <Trash2 className="w-3.5 h-3.5" />
-              )}
-              <span>{buttonText}</span>
-            </button>
+          <div className="relative shrink-0 flex items-center pl-2 border-l border-stone-200">
+            <div className="inline-flex items-stretch rounded-xl overflow-hidden shadow-xs">
+              {/* Primary Action Button (updates dynamically with popup selection) */}
+              <button
+                type="button"
+                disabled={!canExecute}
+                onClick={handleExecute}
+                title={actionLabel}
+                className={`inline-flex items-center gap-1.5 px-3 py-2.5 border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed rounded-l-xl ${
+                  pageActionMode === 'delete'
+                    ? 'border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700'
+                    : 'border-amber-400 bg-amber-50/80 hover:bg-amber-100 text-amber-900'
+                }`}
+              >
+                {pageActionMode === 'add' ? (
+                  <Plus className="w-4 h-4" />
+                ) : pageActionMode === 'duplicate' ? (
+                  <Copy className="w-3.5 h-3.5" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>{buttonText}</span>
+              </button>
 
-            {/* Small "More..." button opening popup with Add/Dup/Del & Page/Spread toggles */}
-            <button
-              type="button"
-              onClick={() => setMoreMenuOpen((v) => !v)}
-              aria-label="More page actions"
-              aria-expanded={moreMenuOpen}
-              className={`inline-flex items-center gap-1 px-2 py-2.5 rounded-xl border text-[11px] font-medium transition-colors cursor-pointer ${
-                moreMenuOpen
-                  ? 'border-amber-500 bg-amber-50 text-amber-900'
-                  : 'border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-600'
-              }`}
-            >
-              <MoreHorizontal className="w-3.5 h-3.5" />
-              <span>More…</span>
-            </button>
+              {/* Compact icon-only button opening popup with Add/Dup/Del & Page/Spread toggles */}
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                title="Change action (Add / Duplicate / Delete · Page / Spread)"
+                aria-label="More page actions"
+                aria-expanded={moreMenuOpen}
+                className={`inline-flex items-center justify-center w-7 border border-l-0 rounded-r-xl transition-colors cursor-pointer ${
+                  moreMenuOpen
+                    ? 'border-amber-500 bg-amber-100 text-amber-900'
+                    : pageActionMode === 'delete'
+                    ? 'border-rose-300 bg-rose-50/60 hover:bg-rose-100 text-rose-700'
+                    : 'border-amber-400 bg-amber-50/40 hover:bg-amber-100 text-amber-800'
+                }`}
+              >
+                <MoreVertical className="w-3.5 h-3.5" />
+              </button>
+            </div>
 
             {moreMenuOpen && (
               <>

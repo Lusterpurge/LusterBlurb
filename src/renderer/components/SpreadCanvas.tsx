@@ -66,6 +66,7 @@ export const SpreadCanvas: React.FC = () => {
   const setActivePage = useBookStore((s) => s.setActivePage);
   const selectElement = useBookStore((s) => s.selectElement);
   const selectSpanned = useBookStore((s) => s.selectSpanned);
+  const clearSelection = useBookStore((s) => s.clearSelection);
   const addPhotoBoxToPage = useBookStore((s) => s.addPhotoBoxToPage);
   const addTextBoxToPage = useBookStore((s) => s.addTextBoxToPage);
   const addSpannedPhotoToCurrentSpread = useBookStore((s) => s.addSpannedPhotoToCurrentSpread);
@@ -416,7 +417,11 @@ export const SpreadCanvas: React.FC = () => {
       const photo = el.photoId ? photoMap.get(el.photoId) : null;
       const dpi = computeEffectiveDpi(photo, el.rect, el.zoom, el.rotation);
       const isDropHover = dragHoverTarget === `${page.id}:${el.id}`;
-      const radiusPx = el.cornerRadiusIn ? `${el.cornerRadiusIn * effectivePpi}px` : undefined;
+      const borderPxNum = el.borderWidthIn > 0 ? Math.max(1, el.borderWidthIn * effectivePpi) : 0;
+      const radiusPxNum = el.cornerRadiusIn ? el.cornerRadiusIn * effectivePpi : 0;
+      const outerRadiusPx = radiusPxNum > 0 ? `${radiusPxNum}px` : undefined;
+      const innerRadiusPx =
+        radiusPxNum > 0 ? `${Math.max(0, radiusPxNum - borderPxNum)}px` : undefined;
 
       return (
         <div
@@ -427,10 +432,11 @@ export const SpreadCanvas: React.FC = () => {
             top: topPx,
             width: widthPx,
             height: heightPx,
-            borderRadius: radiusPx,
-            borderWidth: el.borderWidthIn > 0 ? `${Math.max(1, el.borderWidthIn * effectivePpi)}px` : undefined,
-            borderColor: el.borderWidthIn > 0 ? el.borderColor : undefined,
-            borderStyle: el.borderWidthIn > 0 ? 'solid' : undefined,
+            borderRadius: outerRadiusPx,
+            borderWidth: borderPxNum > 0 ? `${borderPxNum}px` : undefined,
+            borderColor: borderPxNum > 0 ? el.borderColor : undefined,
+            borderStyle: borderPxNum > 0 ? 'solid' : undefined,
+            backgroundColor: borderPxNum > 0 ? el.borderColor : undefined,
           }}
           onPointerDown={(e) => startBoxDrag(e, photo ? 'pan' : 'move')}
           onClick={(e) => {
@@ -474,7 +480,7 @@ export const SpreadCanvas: React.FC = () => {
         >
           <div
             className="w-full h-full overflow-hidden relative bg-stone-200/75"
-            style={{ borderRadius: radiusPx }}
+            style={{ borderRadius: innerRadiusPx }}
           >
             {photo ? (
               <img
@@ -1250,7 +1256,7 @@ export const SpreadCanvas: React.FC = () => {
         ref={stageRef}
         onClick={() => {
           setEditingTextId(null);
-          if (activePageId) selectElement(activePageId, null);
+          clearSelection();
         }}
         className="flex-1 overflow-auto studio-scroll flex items-center justify-center p-8"
       >
