@@ -14,6 +14,7 @@ import { BLURB_FORMATS, COVER_TYPE_LABELS } from '../lib/blurbSpecs';
 import { BOOK_THEMES } from '../lib/themesAndTemplates';
 import { NewBookWizard } from './NewBookWizard';
 import { VersionsModal } from './VersionsModal';
+import { AboutModal } from './AboutModal';
 
 function formatShortDate(iso: string): string {
   try {
@@ -35,6 +36,7 @@ export const LibraryHome: React.FC = () => {
   const importBookFile = useBookStore((s) => s.importBookFile);
 
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [versionsTarget, setVersionsTarget] = useState<{ id: string; title: string } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [folderMessage, setFolderMessage] = useState<string | null>(null);
@@ -89,6 +91,13 @@ export const LibraryHome: React.FC = () => {
               className="hover:text-stone-900 transition-colors py-5 whitespace-nowrap cursor-pointer"
             >
               Open Book Folder…
+            </button>
+            <button
+              type="button"
+              onClick={() => setAboutOpen(true)}
+              className="hover:text-stone-900 transition-colors py-5 whitespace-nowrap cursor-pointer"
+            >
+              About &amp; Updates
             </button>
           </nav>
 
@@ -350,6 +359,7 @@ export const LibraryHome: React.FC = () => {
       </footer>
 
       {wizardOpen && <NewBookWizard onClose={() => setWizardOpen(false)} />}
+      {aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}
       {versionsTarget && (
         <VersionsModal
           bookId={versionsTarget.id}

@@ -4,6 +4,7 @@ import type { FastBookSummary } from './bookIndex';
 import type { BackupEntry, BookDiskSizeEstimate, LoadBookResult } from './saveQueue';
 import type { PhotoBatchProgress } from './photoManager';
 import type { BookVersionMeta } from '../shared/versionDiff';
+import type { UpdateCheckResult } from './updater';
 
 export interface DesktopBridgeAPI extends LusterAPI {
   isElectron: true;
@@ -66,6 +67,9 @@ export interface DesktopBridgeAPI extends LusterAPI {
     filename: string,
     newTitle: string
   ): Promise<{ newBookId: string; folderPath: string; project: Record<string, unknown> }>;
+  checkForUpdates(): Promise<UpdateCheckResult>;
+  openExternalUrl(url: string): Promise<boolean>;
+  onOpenAboutModal(callback: () => void): () => void;
   logRendererError(message: string, stack?: string): Promise<void>;
   onPhotoBatchProgress(callback: (progress: PhotoBatchProgress) => void): () => void;
   onRequestFlushBeforeClose(callback: () => Promise<void> | void): () => void;
@@ -134,6 +138,12 @@ const lusterAPI: DesktopBridgeAPI = {
   exportBlurbPdfs: (folderPath: string, project: BookProject) =>
     ipcRenderer.invoke('luster:exportBlurbPdfs', folderPath, project),
   checkForUpdates: () => ipcRenderer.invoke('luster:checkForUpdates'),
+  openExternalUrl: (url: string) => ipcRenderer.invoke('luster:openExternalUrl', url),
+  onOpenAboutModal: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('luster:openAboutModal', handler);
+    return () => ipcRenderer.removeListener('luster:openAboutModal', handler);
+  },
   logRendererError: (message: string, stack?: string) =>
     ipcRenderer.invoke('luster:logRendererError', message, stack),
   onPhotoBatchProgress: (callback: (progress: PhotoBatchProgress) => void) => {

@@ -1,5 +1,13 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.1.8a] - 2026-12-19
+### Added
+- **About & Preliminary GitHub Update Checker:**
+  - Added `src/main/updater.ts` comparing the installed version against `https://api.github.com/repos/Lusterpurge/LusterBlurb/releases/latest` (handles `404` gracefully when no release is published yet, timeouts, and offline errors).
+  - Added native Electron application menu (`Help → About BookSmith & Version Info…`, `Check for Updates…`, `GitHub Releases`) and macOS app menu entries in `src/main/main.ts`.
+  - Added `src/renderer/components/AboutModal.tsx` with version info, codename, **Check for Updates** button, release notes preview, safe external link opener, and macOS Gatekeeper tip.
+  - Added **About & Updates** link to the `LibraryHome.tsx` header nav and wired `onOpenAboutModal` in `App.tsx`.
+
 ## [0.1.7a] - 2026-12-19
 ### Added
 - **3-Tier Book Versioning, Editions & Recovery System (Single Shelf Card):**

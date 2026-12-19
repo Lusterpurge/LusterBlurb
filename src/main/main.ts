@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -21,6 +21,7 @@ import {
 import { BookIndex, ensureBookDirectories } from './bookIndex';
 import { SaveQueue } from './saveQueue';
 import { CrashLogger } from './crashLogger';
+import { checkGitHubReleaseUpdate, GITHUB_RELEASES_URL } from './updater';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -354,11 +355,23 @@ function registerIpcHandlers(): void {
     return importCustomFontFile(bookFolderPath, result.filePaths[0]);
   });
 
-  ipcMain.handle('luster:checkForUpdates', async () => ({
-    hasUpdate: false,
-    latestVersion: APP_VERSION,
-    releaseUrl: '',
-  }));
+  ipcMain.handle('luster:checkForUpdates', () => checkGitHubReleaseUpdate(APP_VERSION));
+
+  ipcMain.handle('luster:openExternalUrl', async (_event, rawUrl: string) => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (
+        parsed.protocol === 'https:' &&
+        (parsed.hostname === 'github.com' || parsed.hostname === 'www.blurb.com')
+      ) {
+        await shell.openExternal(parsed.toString());
+        return true;
+      }
+    } catch {
+      // Fall through
+    }
+    return false;
+  });
 
   ipcMain.handle('luster:logRendererError', (_event, message: string, stack?: string) => {
     crashLogger.writeLog('renderer-error', new Error(stack ? `${message}\n${stack}` : message));
@@ -383,6 +396,53 @@ function requestRendererFlush(win: BrowserWindow, timeoutMs = 2500): Promise<voi
     ipcMain.once('luster:flushComplete', finish);
     win.webContents.send('luster:requestFlushBeforeClose');
   });
+}
+
+function buildAppMenu(): void {
+  const sendOpenAbout = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('luster:openAboutModal');
+    }
+  };
+
+  const isMac = process.platform === 'darwin';
+  const template: Electron.MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? [
+          {
+            label: APP_NAME,
+            submenu: [
+              { label: `About ${APP_NAME}…`, click: sendOpenAbout },
+              { label: 'Check for Updates…', click: sendOpenAbout },
+              { type: 'separator' as const },
+              { role: 'hide' as const },
+              { role: 'hideOthers' as const },
+              { role: 'unhide' as const },
+              { type: 'separator' as const },
+              { role: 'quit' as const },
+            ],
+          },
+        ]
+      : []),
+    { role: 'fileMenu' },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { role: 'windowMenu' },
+    {
+      role: 'help',
+      submenu: [
+        { label: `About ${APP_NAME} & Version Info…`, click: sendOpenAbout },
+        { label: 'Check for Updates…', click: sendOpenAbout },
+        { type: 'separator' },
+        {
+          label: 'GitHub Releases',
+          click: () => void shell.openExternal(GITHUB_RELEASES_URL),
+        },
+      ],
+    },
+  ];
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 function createWindow(): void {
@@ -484,6 +544,7 @@ app.whenReady().then(async () => {
   await bookIndex.hydrate();
   registerMediaProtocol();
   registerIpcHandlers();
+  buildAppMenu();
   createWindow();
 
   app.on('activate', () => {

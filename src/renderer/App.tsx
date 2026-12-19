@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useBookStore } from './store/bookStore';
 import { LibraryHome } from './components/LibraryHome';
 import { EditorWorkspace } from './components/EditorWorkspace';
+import { AboutModal } from './components/AboutModal';
 import { lusterClient } from './client/lusterClient';
 
 export default function App() {
@@ -10,6 +11,7 @@ export default function App() {
   const openBook = useBookStore((s) => s.openBook);
   const setImportProgress = useBookStore((s) => s.setImportProgress);
   const flushSave = useBookStore((s) => s.flushSave);
+  const [aboutOpen, setAboutOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -42,6 +44,10 @@ export default function App() {
       await flushSave();
     });
 
+    const unsubAbout = lusterClient.onOpenAboutModal(() => {
+      if (active) setAboutOpen(true);
+    });
+
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
@@ -54,9 +60,15 @@ export default function App() {
       active = false;
       unsubProgress();
       unsubCloseFlush();
+      unsubAbout();
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [loadLibrary, openBook, setImportProgress, flushSave]);
 
-  return view === 'editor' ? <EditorWorkspace /> : <LibraryHome />;
+  return (
+    <>
+      {view === 'editor' ? <EditorWorkspace /> : <LibraryHome />}
+      {aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}
+    </>
+  );
 }

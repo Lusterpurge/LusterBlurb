@@ -15,6 +15,18 @@ import type {
   ThemeId,
 } from '../uiTypes';
 import { countPlacedPhotos } from '@shared/versionDiff';
+import { APP_VERSION } from '@shared/version';
+
+export interface UpdateCheckResult {
+  status: 'up-to-date' | 'update-available' | 'no-release-published' | 'offline-or-error';
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  releaseUrl: string;
+  notes?: string;
+  message: string;
+  checkedAtIso: string;
+}
 import { BLURB_FORMATS, computeCoverDimensions, syncAutoTocPages } from '../lib/blurbSpecs';
 import { BOOK_THEMES, createElementId, PAGE_TEMPLATES } from '../lib/themesAndTemplates';
 
@@ -1174,6 +1186,9 @@ interface ElectronDesktopBridge {
     filename: string,
     newTitle: string
   ) => Promise<{ newBookId: string; folderPath: string; project: Record<string, unknown> }>;
+  checkForUpdates?: () => Promise<UpdateCheckResult>;
+  openExternalUrl?: (url: string) => Promise<boolean>;
+  onOpenAboutModal?: (callback: () => void) => () => void;
 }
 
 const BROWSER_VERSIONS_PREFIX = 'lusterblurb_versions_v1_';
@@ -1502,6 +1517,36 @@ export const lusterClient = {
   async logError(message: string, stack?: string): Promise<void> {
     const bridge = getDesktopBridge();
     await bridge?.logRendererError?.(message, stack);
+  },
+
+  async checkForUpdates(): Promise<UpdateCheckResult> {
+    const bridge = getDesktopBridge();
+    if (bridge?.checkForUpdates) {
+      return bridge.checkForUpdates();
+    }
+    return {
+      status: 'no-release-published',
+      hasUpdate: false,
+      currentVersion: APP_VERSION,
+      latestVersion: APP_VERSION,
+      releaseUrl: 'https://github.com/Lusterpurge/LusterBlurb/releases',
+      message: 'Update checking runs in the desktop app once a GitHub release is published.',
+      checkedAtIso: new Date().toISOString(),
+    };
+  },
+
+  async openExternalUrl(url: string): Promise<boolean> {
+    const bridge = getDesktopBridge();
+    if (bridge?.openExternalUrl) {
+      return bridge.openExternalUrl(url);
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return true;
+  },
+
+  onOpenAboutModal(callback: () => void): () => void {
+    const bridge = getDesktopBridge();
+    return bridge?.onOpenAboutModal?.(callback) ?? (() => {});
   },
 
   // --- 3-Tier Version Management (Editions / Alternate Versions / Backups & Recovery) ---
