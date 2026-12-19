@@ -1,5 +1,13 @@
 # LusterBlurb Changelog
 
+## [0.1.4a] - 2026-12-18
+### Added
+- Wired React UI (`lusterClient.ts`, `PhotoTray.tsx`) directly to the Electron desktop backend (`window.lusterAPI` + `luster-media://`).
+- Added desktop IPC handlers (`listRawBooks`, `loadRawBook`, `saveRawBook`, `deleteRawBook`, `resolveBookFolder`, `getBooksRootDir`) in `src/main/main.ts` and `src/main/preload.ts` so every book created or edited persists atomically to `Documents/PhotoBooks/<Book>/project.json`.
+- First desktop launch automatically seeds the 2 starter demo books into `Documents/PhotoBooks/`.
+- **Import Folder** and **Add Photos** now trigger native OS dialogs in Electron, quarantining originals via `sharp` + `heic-convert` + `exifr` + SHA-256 and displaying 400px WebP thumbnails via `luster-media://`.
+- Installed local Electron binary (`node_modules/electron/dist/electron.exe`) for immediate local testing.
+
 ## [0.1.3a] - 2026-12-18
 ### Added
 - Integrated full BookSmart-inspired React UI generated in Google AI Studio into `src/renderer/` (`LibraryHome`, `NewBookWizard`, `EditorWorkspace`, `PhotoTray`, `SpreadCanvas`, `InspectorPanel`, `PageFilmstrip`, `OrganizePagesModal`, `AutoFillModal`, `PreflightModal`, `LightboxModal`, `bookStore.ts`).

@@ -64,6 +64,27 @@ export const PhotoTray: React.FC = () => {
     }
   };
 
+  const handleDesktopImport = async (mode: 'folder' | 'files') => {
+    if (!lusterClient.isDesktop()) {
+      if (mode === 'folder') folderInputRef.current?.click();
+      else filesInputRef.current?.click();
+      return;
+    }
+    setImporting(true);
+    try {
+      const imported = await lusterClient.importPhotosViaDialog(
+        activeBook.id,
+        activeBook.title,
+        mode
+      );
+      if (imported.length > 0) {
+        addPhotos(imported);
+      }
+    } finally {
+      setImporting(false);
+    }
+  };
+
   const unusedCount = activeBook.photos.filter(
     (p) => (stats.countByPhotoId[p.id] ?? 0) === 0
   ).length;
@@ -113,7 +134,7 @@ export const PhotoTray: React.FC = () => {
           <button
             type="button"
             disabled={importing}
-            onClick={() => folderInputRef.current?.click()}
+            onClick={() => void handleDesktopImport('folder')}
             className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-medium text-stone-800 transition-colors cursor-pointer whitespace-nowrap"
           >
             <FolderPlus className="w-3.5 h-3.5 text-amber-700 shrink-0" />
@@ -122,7 +143,7 @@ export const PhotoTray: React.FC = () => {
           <button
             type="button"
             disabled={importing}
-            onClick={() => filesInputRef.current?.click()}
+            onClick={() => void handleDesktopImport('files')}
             className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-xs font-medium text-white transition-colors cursor-pointer whitespace-nowrap"
           >
             <ImagePlus className="w-3.5 h-3.5 shrink-0" />

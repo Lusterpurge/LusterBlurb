@@ -1064,6 +1064,60 @@ function readImageDimensions(url: string): Promise<{ width: number; height: numb
   });
 }
 
+interface ElectronDesktopBridge {
+  isElectron?: boolean;
+  resolveBookFolder?: (bookId: string, titleHint?: string) => Promise<string>;
+  listRawBooks?: () => Promise<Array<{ folderPath: string; project: Record<string, unknown> }>>;
+  loadRawBook?: (
+    bookId: string
+  ) => Promise<{ folderPath: string; project: Record<string, unknown> } | null>;
+  saveRawBook?: (
+    bookId: string,
+    titleHint: string,
+    project: Record<string, unknown>
+  ) => Promise<{ folderPath: string }>;
+  deleteRawBook?: (bookId: string) => Promise<void>;
+  importPhotosFromFolder?: (folderPath: string) => Promise<
+    Array<{
+      id: string;
+      originalName: string;
+      quarantinedFile: string;
+      thumbnailFile: string;
+      contentHash: string;
+      widthPx: number;
+      heightPx: number;
+      dateTakenIso: string | null;
+      importedAtIso: string;
+    }>
+  >;
+  importPhotosFromFiles?: (folderPath: string) => Promise<
+    Array<{
+      id: string;
+      originalName: string;
+      quarantinedFile: string;
+      thumbnailFile: string;
+      contentHash: string;
+      widthPx: number;
+      heightPx: number;
+      dateTakenIso: string | null;
+      importedAtIso: string;
+    }>
+  >;
+}
+
+function getDesktopBridge(): ElectronDesktopBridge | null {
+  const api = (window as unknown as { lusterAPI?: ElectronDesktopBridge }).lusterAPI;
+  return api?.isElectron ? api : null;
+}
+
+function toMediaUrl(bookFolderPath: string, relativeFile: string): string {
+  const params = new URLSearchParams({
+    book: bookFolderPath,
+    file: relativeFile,
+  });
+  return `luster-media://local?${params.toString()}`;
+}
+
 export interface ExportResult {
   interiorFilename: string;
   coverFilename: string;
@@ -1073,17 +1127,56 @@ export interface ExportResult {
 }
 
 /**
- * Clean browser-safe client adapter for LusterBlurb (zero Node.js / Electron imports).
- * Backed by built-in demo books + localStorage persistence, ready to swap to IPC later.
+ * Unified client adapter for LusterBlurb.
+ * - Inside Electron: persists books as self-contained folders in Documents/PhotoBooks/
+ *   and imports photos via sharp + heic-convert + exifr + SHA-256 quarantine.
+ * - Inside a browser preview: seamlessly falls back to localStorage + demo books.
  */
 export const lusterClient = {
+  isDesktop(): boolean {
+    return getDesktopBridge() !== null;
+  },
+
   async listBooks(): Promise<BookSummary[]> {
+    const bridge = getDesktopBridge();
+    if (bridge?.listRawBooks && bridge.saveRawBook) {
+      let rawBooks = await bridge.listRawBooks();
+      const valid = rawBooks
+        .map((r) => r.project as unknown as BookProject)
+        .filter((b) => b && typeof b.title === 'string' && Array.isArray(b.pages));
+
+      // Seed starter demo books into Documents/PhotoBooks/ on very first desktop launch
+      if (valid.length === 0) {
+        const seeded = [createDemoBookPacificLight(), createDemoBookKitchenTable()];
+        for (const book of seeded) {
+          await bridge.saveRawBook(
+            book.id,
+            book.title,
+            book as unknown as Record<string, unknown>
+          );
+        }
+        return seeded
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          .map(toSummary);
+      }
+
+      return valid
+        .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+        .map(toSummary);
+    }
+
     return readAllBooks()
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map(toSummary);
   },
 
   async loadBook(bookId: string): Promise<BookProject | null> {
+    const bridge = getDesktopBridge();
+    if (bridge?.loadRawBook) {
+      const loaded = await bridge.loadRawBook(bookId);
+      return loaded ? (loaded.project as unknown as BookProject) : null;
+    }
+
     const books = readAllBooks();
     return books.find((b) => b.id === bookId) ?? null;
   },
@@ -1093,6 +1186,16 @@ export const lusterClient = {
       ...book,
       updatedAt: new Date().toISOString(),
     };
+    const bridge = getDesktopBridge();
+    if (bridge?.saveRawBook) {
+      await bridge.saveRawBook(
+        updated.id,
+        updated.title,
+        updated as unknown as Record<string, unknown>
+      );
+      return updated;
+    }
+
     const books = readAllBooks();
     const idx = books.findIndex((b) => b.id === updated.id);
     if (idx >= 0) {
@@ -1106,6 +1209,16 @@ export const lusterClient = {
 
   async createBook(input: CreateBookInput): Promise<BookProject> {
     const book = buildNewBookProject(input);
+    const bridge = getDesktopBridge();
+    if (bridge?.saveRawBook) {
+      await bridge.saveRawBook(
+        book.id,
+        book.title,
+        book as unknown as Record<string, unknown>
+      );
+      return book;
+    }
+
     const books = readAllBooks();
     books.unshift(book);
     writeAllBooks(books);
@@ -1113,8 +1226,46 @@ export const lusterClient = {
   },
 
   async deleteBook(bookId: string): Promise<void> {
+    const bridge = getDesktopBridge();
+    if (bridge?.deleteRawBook) {
+      await bridge.deleteRawBook(bookId);
+      return;
+    }
+
     const books = readAllBooks().filter((b) => b.id !== bookId);
     writeAllBooks(books);
+  },
+
+  async importPhotosViaDialog(
+    bookId: string,
+    bookTitle: string,
+    mode: 'folder' | 'files'
+  ): Promise<PhotoAsset[]> {
+    const bridge = getDesktopBridge();
+    if (
+      !bridge?.resolveBookFolder ||
+      !bridge.importPhotosFromFolder ||
+      !bridge.importPhotosFromFiles
+    ) {
+      return [];
+    }
+
+    const folderPath = await bridge.resolveBookFolder(bookId, bookTitle);
+    const assets =
+      mode === 'folder'
+        ? await bridge.importPhotosFromFolder(folderPath)
+        : await bridge.importPhotosFromFiles(folderPath);
+
+    return assets.map((asset) => ({
+      id: asset.id,
+      filename: asset.originalName,
+      src: toMediaUrl(folderPath, asset.quarantinedFile),
+      thumbnailSrc: toMediaUrl(folderPath, asset.thumbnailFile),
+      widthPx: asset.widthPx,
+      heightPx: asset.heightPx,
+      takenAt: asset.dateTakenIso ?? asset.importedAtIso,
+      fileHash: asset.contentHash,
+    }));
   },
 
   async importLocalPhotos(files: FileList | File[]): Promise<PhotoAsset[]> {

@@ -1,8 +1,8 @@
 {
   "name": "lusterblurb",
   "productName": "LusterBlurb",
-  "version": "0.1.3-a",
-  "lusterVersion": "0.1.3a",
+  "version": "0.1.4-a",
+  "lusterVersion": "0.1.4a",
   "description": "Cross-platform desktop photo book studio by LusterSoft for Blurb PDF-to-Book printing.",
   "author": "LusterSoft",
   "license": "MIT",
