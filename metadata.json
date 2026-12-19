@@ -1,0 +1,8 @@
+{
+  "name": "LusterBlurb",
+  "description": "Warm, BookSmart-inspired desktop photo book creator for Blurb PDF-to-Book printing by LusterSoft.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
