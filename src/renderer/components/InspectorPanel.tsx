@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   LayoutGrid,
+  FileText,
   Sliders,
   Palette,
   RotateCw,
@@ -21,9 +22,8 @@ import {
   Image as ImageIcon,
   Lock,
   Unlock,
-  Copy,
-  BookOpen,
   Sparkles,
+  ChevronDown,
 } from 'lucide-react';
 import type {
   ApplyScope,
@@ -36,7 +36,6 @@ import type {
 } from '../uiTypes';
 import {
   BLURB_FORMATS,
-  buildSpreads,
   computeEffectiveDpi,
   COVER_TYPE_LABELS,
   SECTION_LABELS,
@@ -68,6 +67,158 @@ const THEME_OPTIONS: ThemeId[] = [
 
 const SOLID_BG_SWATCHES = ['#FDFCFA', '#F9F5EE', '#F5F5F4', '#E7E5E4', '#292524', '#1C1917'];
 
+interface ApplyToAllButtonProps {
+  singular: string;
+  plural: string;
+  onApply: (scope: ApplyScope) => void;
+}
+
+const ApplyToAllButton: React.FC<ApplyToAllButtonProps> = ({
+  singular,
+  plural,
+  onApply,
+}) => {
+  const [open, setOpen] = useState(false);
+  const [appliedLabel, setAppliedLabel] = useState<string | null>(null);
+
+  const handleChoose = (scope: ApplyScope, label: string) => {
+    onApply(scope);
+    setOpen(false);
+    setAppliedLabel(label);
+    setTimeout(() => setAppliedLabel(null), 1600);
+  };
+
+  return (
+    <div className="relative pt-1">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-stone-200 bg-stone-50 hover:bg-amber-50 hover:border-amber-300 text-[11px] font-medium text-stone-600 hover:text-amber-900 transition-colors cursor-pointer"
+      >
+        <span>{appliedLabel ? `✓ ${appliedLabel}` : 'Apply to all…'}</span>
+        <ChevronDown className="w-3 h-3 opacity-70" />
+      </button>
+
+      {open && (
+        <>
+          <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+          <div
+            role="menu"
+            className="absolute left-0 mt-1 w-56 bg-white rounded-lg border border-stone-200 shadow-lg py-1 z-40"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => handleChoose('page', `This ${singular}`)}
+              className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+            >
+              Apply to just this {singular}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => handleChoose('section', 'Section')}
+              className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+            >
+              Apply to all {plural} in this section
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => handleChoose('book', 'Entire book')}
+              className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+            >
+              Apply to all {plural} in the book
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
+interface ScopedLockButtonProps {
+  isLocked: boolean;
+  labelLocked: string;
+  labelUnlocked: string;
+  singular: string;
+  plural: string;
+  onApplyLock: (nextLocked: boolean, scope: ApplyScope) => void;
+}
+
+const ScopedLockButton: React.FC<ScopedLockButtonProps> = ({
+  isLocked,
+  labelLocked,
+  labelUnlocked,
+  singular,
+  plural,
+  onApplyLock,
+}) => {
+  const [open, setOpen] = useState(false);
+  const verb = isLocked ? 'Unlock' : 'Lock';
+
+  const handleChoose = (scope: ApplyScope) => {
+    onApplyLock(!isLocked, scope);
+    setOpen(false);
+  };
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors shrink-0 ${
+          isLocked
+            ? 'bg-amber-100 border-amber-400 text-amber-900 hover:bg-amber-200/70'
+            : 'bg-stone-50 border-stone-200 text-stone-700 hover:bg-stone-100'
+        }`}
+      >
+        {isLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+        <span>{isLocked ? labelLocked : labelUnlocked}</span>
+        <ChevronDown className="w-3 h-3 opacity-70" />
+      </button>
+
+      {open && (
+        <>
+          <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+          <div
+            role="menu"
+            className="absolute right-0 mt-1 w-56 bg-white rounded-lg border border-stone-200 shadow-lg py-1 z-40"
+          >
+            <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+              {verb} Scope
+            </div>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => handleChoose('page')}
+              className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+            >
+              {verb} just this {singular}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => handleChoose('section')}
+              className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+            >
+              {verb} all {plural} in this section
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => handleChoose('book')}
+              className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+            >
+              {verb} all {plural} in the book
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
 interface InspectorPanelProps {
   onOpenMarginElements?: (pageId: string) => void;
 }
@@ -87,15 +238,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
   const setTocAutoUpdate = useBookStore((s) => s.setTocAutoUpdate);
   const applyTemplateToPage = useBookStore((s) => s.applyTemplateToPage);
   const applyCustomLayoutToPage = useBookStore((s) => s.applyCustomLayoutToPage);
-  const saveCurrentPageAsCustomLayout = useBookStore((s) => s.saveCurrentPageAsCustomLayout);
   const updatePageBackground = useBookStore((s) => s.updatePageBackground);
   const updatePageNumberSettings = useBookStore((s) => s.updatePageNumberSettings);
   const updatePageStrips = useBookStore((s) => s.updatePageStrips);
-  const addSpread = useBookStore((s) => s.addSpread);
-  const duplicatePage = useBookStore((s) => s.duplicatePage);
-  const duplicateSpread = useBookStore((s) => s.duplicateSpread);
-  const togglePageLock = useBookStore((s) => s.togglePageLock);
-  const toggleElementLock = useBookStore((s) => s.toggleElementLock);
+  const applyMarginSlotsToScope = useBookStore((s) => s.applyMarginSlotsToScope);
+  const applyElementStyleToScope = useBookStore((s) => s.applyElementStyleToScope);
+  const setFrameLockScope = useBookStore((s) => s.setFrameLockScope);
+  const setElementLockScope = useBookStore((s) => s.setElementLockScope);
   const updateElement = useBookStore((s) => s.updateElement);
   const updateSpanned = useBookStore((s) => s.updateSpanned);
   const unlinkCaptionFromPhoto = useBookStore((s) => s.unlinkCaptionFromPhoto);
@@ -106,8 +255,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
 
   const [photoCountFilter, setPhotoCountFilter] = useState<'all' | '0' | '1' | '2' | '3' | '4'>('all');
   const [captionFilter, setCaptionFilter] = useState<'all' | 'with' | 'without'>('all');
-  const [applyScope, setApplyScope] = useState<ApplyScope>('page');
-  const [savedToast, setSavedToast] = useState<string | null>(null);
   const fontFileRef = useRef<HTMLInputElement>(null);
 
   const activePage = useMemo(
@@ -156,7 +303,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
       await face.load();
       document.fonts.add(face);
     } catch {
-      // Even if browser FontFace parsing fails on mock file, register name gracefully
+      // Gracefully register name even if FontFace parsing fails
     }
     addCustomFont(cleanName);
     if (activePage && selectedElement?.type === 'text') {
@@ -267,15 +414,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
         onChange={handleImportCustomFont}
       />
 
-      {/* Context-Aware Tab Bar */}
+      {/* 4-Tab Bar: Layout | Page | Element | Theme */}
       <div
         role="tablist"
         aria-label="Inspector tabs"
-        className="grid grid-cols-3 border-b border-stone-200 bg-stone-50/70 p-1.5 gap-1 shrink-0"
+        className="grid grid-cols-4 border-b border-stone-200 bg-stone-50/70 p-1.5 gap-1 shrink-0"
       >
         {(
           [
-            { id: 'page', label: 'Page & Layout', icon: LayoutGrid },
+            { id: 'layout', label: 'Layout', icon: LayoutGrid },
+            { id: 'page', label: 'Page', icon: FileText },
             { id: 'element', label: 'Element', icon: Sliders },
             { id: 'theme', label: 'Theme', icon: Palette },
           ] as const
@@ -289,7 +437,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
               role="tab"
               aria-selected={active}
               onClick={() => setInspectorTab(tab.id)}
-              className={`inline-flex items-center justify-center gap-1 py-2 px-1.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center justify-center gap-1 py-2 px-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 active
                   ? 'bg-white text-stone-900 shadow-xs border border-stone-200/80'
                   : 'text-stone-600 hover:text-stone-900'
@@ -304,7 +452,151 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
 
       {/* Tab Body */}
       <div className="flex-1 overflow-y-auto studio-scroll p-4 space-y-5">
-        {/* === PAGE & LAYOUT TAB === */}
+        {/* === LAYOUT TAB (Templates Only) === */}
+        {inspectorTab === 'layout' && (
+          <>
+            {isCoverView ? (
+              <div className="py-8 px-3 text-center space-y-2">
+                <LayoutGrid className="w-7 h-7 text-stone-300 mx-auto" />
+                <p className="text-xs font-semibold text-stone-700">Cover View Active</p>
+                <p className="text-[11px] text-stone-500">
+                  Switch to the <strong>Page</strong> tab to customize cover spine text, photos, and wrap colors.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setInspectorTab('page')}
+                  className="mt-2 px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-medium cursor-pointer"
+                >
+                  Open Cover Settings
+                </button>
+              </div>
+            ) : activePage ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-stone-900">
+                      Page {pageNumber} Templates
+                    </h3>
+                    <p className="text-[11px] text-stone-500">
+                      Switching templates preserves placed photos.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Photo Count & Caption Filters */}
+                {(activePage.section === 'body' || activePage.section === 'misc') && (
+                  <div className="space-y-1.5">
+                    <div className="grid grid-cols-6 gap-1 p-0.5 bg-stone-100 rounded-md">
+                      {(['all', '1', '2', '3', '4', '0'] as const).map((cnt) => (
+                        <button
+                          key={cnt}
+                          type="button"
+                          onClick={() => setPhotoCountFilter(cnt)}
+                          className={`py-1 rounded text-[11px] font-medium cursor-pointer transition-colors ${
+                            photoCountFilter === cnt
+                              ? 'bg-white text-stone-900 shadow-xs'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          {cnt === 'all' ? 'All' : cnt === '0' ? 'Blank' : cnt}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 p-0.5 bg-stone-100 rounded-md">
+                      {(
+                        [
+                          { id: 'all', label: 'Any Caption' },
+                          { id: 'with', label: 'With Captions' },
+                          { id: 'without', label: 'No Captions' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setCaptionFilter(opt.id)}
+                          className={`py-1 rounded text-[10px] font-medium cursor-pointer transition-colors ${
+                            captionFilter === opt.id
+                              ? 'bg-white text-stone-900 shadow-xs'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  {templatesForPage.map((tpl) => {
+                    const active = activePage.templateId === tpl.id;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        aria-label={tpl.name}
+                        onClick={() => applyTemplateToPage(activePage.id, tpl.id, 'page')}
+                        className={`p-2 rounded-lg border text-left transition-all cursor-pointer space-y-1.5 ${
+                          active
+                            ? 'border-amber-600 bg-amber-50/70 ring-1 ring-amber-600'
+                            : 'border-stone-200 hover:border-stone-300 bg-white'
+                        }`}
+                      >
+                        {renderTemplateMiniPreview(tpl)}
+                        <span className="block text-[11px] font-medium text-stone-800 leading-tight truncate">
+                          {tpl.name}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <ApplyToAllButton
+                  singular="page"
+                  plural="pages"
+                  onApply={(scope) =>
+                    applyTemplateToPage(activePage.id, activePage.templateId, scope)
+                  }
+                />
+
+                {/* Greyed-out Save Layout to Template (Deferred) */}
+                <div className="pt-2 border-t border-stone-200">
+                  <button
+                    type="button"
+                    disabled
+                    title="Coming soon — save custom page layouts as reusable templates"
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-stone-200 bg-stone-100 text-xs font-medium text-stone-400 cursor-not-allowed opacity-70"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    Save Layout to Template (Coming Soon)
+                  </button>
+                </div>
+
+                {activeBook.customLayouts.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <p className="text-[11px] font-semibold text-stone-600">My Saved Layouts</p>
+                    <div className="space-y-1.5">
+                      {activeBook.customLayouts.map((layout) => (
+                        <button
+                          key={layout.id}
+                          type="button"
+                          onClick={() => applyCustomLayoutToPage(activePage.id, layout.id)}
+                          className="w-full text-left px-3 py-2 rounded-lg border border-stone-200 hover:border-amber-500 bg-stone-50 hover:bg-amber-50/50 text-xs font-medium text-stone-800 transition-colors cursor-pointer"
+                        >
+                          {layout.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-stone-500">Select a page to choose a template.</p>
+            )}
+          </>
+        )}
+
+        {/* === PAGE TAB (Section Type, Frame Lock, Background, Page Numbers & Margins) === */}
         {inspectorTab === 'page' && (
           <>
             {isCoverView ? (
@@ -372,103 +664,34 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
               </div>
             ) : activePage ? (
               <>
-                {/* Section Type */}
+                {/* Page Header + Scoped Frame Lock */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-stone-900">
-                      Page {pageNumber} Settings
-                    </h3>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => togglePageLock(activePage.id)}
-                        title={activePage.locked ? 'Unlock this page' : 'Lock all elements on this page'}
-                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors ${
-                          activePage.locked
-                            ? 'bg-amber-100 border-amber-400 text-amber-900'
-                            : 'bg-stone-50 border-stone-200 text-stone-600 hover:bg-stone-100'
-                        }`}
-                      >
-                        {activePage.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-                        {activePage.locked ? 'Locked' : 'Lock'}
-                      </button>
+                    <div>
+                      <h3 className="text-sm font-semibold text-stone-900">
+                        Page {pageNumber} Settings
+                      </h3>
                       <span className="text-[11px] font-mono-tabular text-stone-500">
-                        {pageNumber && pageNumber % 2 === 0 ? 'Left' : 'Right'}
+                        {pageNumber && pageNumber % 2 === 0 ? 'Left Page' : 'Right Page'}
                       </span>
                     </div>
+                    <ScopedLockButton
+                      isLocked={Boolean(
+                        activePage.framesLocked ||
+                          activePage.locked ||
+                          activeBook.locks?.lockAllFrames
+                      )}
+                      labelLocked="Frames Locked"
+                      labelUnlocked="Lock Frames"
+                      singular="page"
+                      plural="pages"
+                      onApplyLock={(nextLocked, scope) =>
+                        setFrameLockScope(activePage.id, nextLocked, scope)
+                      }
+                    />
                   </div>
 
-                  {/* Quick Page & Spread Actions */}
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => duplicatePage(activePage.id)}
-                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border border-stone-200 bg-stone-50 hover:bg-stone-100 text-[11px] font-medium text-stone-700 cursor-pointer"
-                      title="Duplicate this single page"
-                    >
-                      <Copy className="w-3 h-3 text-amber-700" />
-                      Dup. Page
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => addSpread(activePage.id)}
-                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border border-stone-200 bg-stone-50 hover:bg-stone-100 text-[11px] font-medium text-stone-700 cursor-pointer"
-                      title="Insert a new 2-page photo spread after this page"
-                    >
-                      <BookOpen className="w-3 h-3 text-amber-700" />
-                      + Spread
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const spreads = buildSpreads(activeBook.pages);
-                        const sp = spreads.find((s) => s.index === activeSpreadIndex);
-                        if (sp) duplicateSpread(sp.leftPage?.id ?? null, sp.rightPage?.id ?? null);
-                      }}
-                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border border-stone-200 bg-stone-50 hover:bg-stone-100 text-[11px] font-medium text-stone-700 cursor-pointer"
-                      title="Duplicate the current 2-page spread"
-                    >
-                      <Copy className="w-3 h-3 text-amber-700" />
-                      Dup. Spread
-                    </button>
-                  </div>
-
-                  {/* Scope Bar for Templates & Backgrounds */}
-                  <div className="p-2 rounded-lg bg-amber-50/60 border border-amber-200/80 space-y-1.5">
-                    <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-amber-900">
-                      <span>Apply Layout &amp; Background To</span>
-                      <span className="font-mono-tabular">
-                        {applyScope === 'page'
-                          ? '1 page'
-                          : applyScope === 'section'
-                          ? `${activeBook.pages.filter((p) => p.section === activePage.section).length} pages`
-                          : `${activeBook.pages.length} pages`}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-1">
-                      {(
-                        [
-                          { id: 'page', label: 'This Page' },
-                          { id: 'section', label: 'Section' },
-                          { id: 'book', label: 'Entire Book' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setApplyScope(opt.id)}
-                          className={`py-1 px-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                            applyScope === opt.id
-                              ? 'bg-amber-800 text-white shadow-xs'
-                              : 'bg-white text-stone-700 border border-stone-200 hover:border-amber-400'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
+                  {/* Section Type */}
                   <div>
                     <label
                       htmlFor="inspector-section-type"
@@ -540,122 +763,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                   )}
                 </div>
 
-                {/* Page Templates */}
-                <div className="pt-4 border-t border-stone-200 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-semibold text-stone-800">Page Templates</h4>
-                    <span className="text-[11px] text-stone-500">Keeps placed photos</span>
-                  </div>
-
-                  {/* Photo Count Filter */}
-                  {(activePage.section === 'body' || activePage.section === 'misc') && (
-                    <div className="space-y-1.5">
-                      <div className="grid grid-cols-6 gap-1 p-0.5 bg-stone-100 rounded-md">
-                        {(['all', '1', '2', '3', '4', '0'] as const).map((cnt) => (
-                          <button
-                            key={cnt}
-                            type="button"
-                            onClick={() => setPhotoCountFilter(cnt)}
-                            className={`py-1 rounded text-[11px] font-medium cursor-pointer transition-colors ${
-                              photoCountFilter === cnt
-                                ? 'bg-white text-stone-900 shadow-xs'
-                                : 'text-stone-600 hover:text-stone-900'
-                            }`}
-                          >
-                            {cnt === 'all' ? 'All' : cnt === '0' ? 'Blank' : cnt}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="grid grid-cols-3 gap-1 p-0.5 bg-stone-100 rounded-md">
-                        {(
-                          [
-                            { id: 'all', label: 'Any Caption' },
-                            { id: 'with', label: 'With Captions' },
-                            { id: 'without', label: 'No Captions' },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setCaptionFilter(opt.id)}
-                            className={`py-1 rounded text-[10px] font-medium cursor-pointer transition-colors ${
-                              captionFilter === opt.id
-                                ? 'bg-white text-stone-900 shadow-xs'
-                                : 'text-stone-600 hover:text-stone-900'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {templatesForPage.map((tpl) => {
-                      const active = activePage.templateId === tpl.id;
-                      return (
-                        <button
-                          key={tpl.id}
-                          type="button"
-                          aria-label={tpl.name}
-                          onClick={() => applyTemplateToPage(activePage.id, tpl.id, applyScope)}
-                          className={`p-2 rounded-lg border text-left transition-all cursor-pointer space-y-1.5 ${
-                            active
-                              ? 'border-amber-600 bg-amber-50/70 ring-1 ring-amber-600'
-                              : 'border-stone-200 hover:border-stone-300 bg-white'
-                          }`}
-                        >
-                          {renderTemplateMiniPreview(tpl)}
-                          <span className="block text-[11px] font-medium text-stone-800 leading-tight truncate">
-                            {tpl.name}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Save Current Page as My Layout */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const count = activePage.elements.filter((e) => e.type === 'photo').length;
-                      const label = `My Layout #${activeBook.customLayouts.length + 1} (${count}p)`;
-                      saveCurrentPageAsCustomLayout(activePage.id, label);
-                      setSavedToast(`Saved "${label}"`);
-                      setTimeout(() => setSavedToast(null), 2500);
-                    }}
-                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-medium text-stone-800 transition-colors cursor-pointer"
-                  >
-                    <BookmarkPlus className="w-3.5 h-3.5 text-amber-700" />
-                    Save Current Page as "My Layout"
-                  </button>
-
-                  {savedToast && (
-                    <p role="status" className="text-[11px] text-emerald-700 font-medium text-center">
-                      {savedToast}
-                    </p>
-                  )}
-
-                  {activeBook.customLayouts.length > 0 && (
-                    <div className="space-y-1.5 pt-1">
-                      <p className="text-[11px] font-semibold text-stone-600">My Saved Layouts</p>
-                      <div className="space-y-1.5">
-                        {activeBook.customLayouts.map((layout) => (
-                          <button
-                            key={layout.id}
-                            type="button"
-                            onClick={() => applyCustomLayoutToPage(activePage.id, layout.id)}
-                            className="w-full text-left px-3 py-2 rounded-lg border border-stone-200 hover:border-amber-500 bg-stone-50 hover:bg-amber-50/50 text-xs font-medium text-stone-800 transition-colors cursor-pointer"
-                          >
-                            {layout.name}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
                 {/* Page Background Selector */}
                 <div className="pt-4 border-t border-stone-200 space-y-3">
                   <h4 className="text-xs font-semibold text-stone-800">Page Background</h4>
@@ -684,7 +791,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                                   : activePage.background.photoId,
                               photoOpacity: activePage.background.photoOpacity ?? 0.25,
                             },
-                            applyScope
+                            'page'
                           )
                         }
                         className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
@@ -707,7 +814,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                             key={hex}
                             type="button"
                             aria-label={`Set background color ${hex}`}
-                            onClick={() => updatePageBackground(activePage.id, { color: hex }, applyScope)}
+                            onClick={() => updatePageBackground(activePage.id, { color: hex }, 'page')}
                             style={{ backgroundColor: hex }}
                             className={`w-6 h-6 rounded-full border cursor-pointer ${
                               activePage.background.color === hex
@@ -721,7 +828,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                           aria-label="Custom background color"
                           value={activePage.background.color || theme.pageBg}
                           onChange={(e) =>
-                            updatePageBackground(activePage.id, { color: e.target.value }, applyScope)
+                            updatePageBackground(activePage.id, { color: e.target.value }, 'page')
                           }
                           className="w-6 h-6 rounded cursor-pointer border border-stone-300"
                         />
@@ -733,7 +840,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                             <button
                               key={tex}
                               type="button"
-                              onClick={() => updatePageBackground(activePage.id, { texture: tex }, applyScope)}
+                              onClick={() => updatePageBackground(activePage.id, { texture: tex }, 'page')}
                               className={`px-2.5 py-1 rounded text-xs capitalize border cursor-pointer ${
                                 (activePage.background.texture ?? 'linen') === tex
                                   ? 'border-amber-600 bg-amber-50 text-amber-950'
@@ -754,7 +861,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                         aria-label="Background photo"
                         value={activePage.background.photoId ?? ''}
                         onChange={(e) =>
-                          updatePageBackground(activePage.id, { photoId: e.target.value || null })
+                          updatePageBackground(activePage.id, { photoId: e.target.value || null }, 'page')
                         }
                         className="w-full px-2.5 py-1.5 text-xs rounded border border-stone-300 bg-white"
                       >
@@ -780,24 +887,32 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                           step={0.05}
                           value={activePage.background.photoOpacity ?? 0.25}
                           onChange={(e) =>
-                            updatePageBackground(activePage.id, {
-                              photoOpacity: Number(e.target.value),
-                            })
+                            updatePageBackground(
+                              activePage.id,
+                              { photoOpacity: Number(e.target.value) },
+                              'page'
+                            )
                           }
                           className="w-full accent-amber-700"
                         />
                       </div>
                     </div>
                   )}
+
+                  <ApplyToAllButton
+                    singular="page"
+                    plural="pages"
+                    onApply={(scope) =>
+                      updatePageBackground(activePage.id, { ...activePage.background }, scope)
+                    }
+                  />
                 </div>
 
-                {/* Page Numbers & Running Strips */}
+                {/* Page Numbers, Margins & Flourishes */}
                 <div className="pt-4 border-t border-stone-200 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-semibold text-stone-800">
-                      Page Numbers &amp; Margins
-                    </h4>
-                  </div>
+                  <h4 className="text-xs font-semibold text-stone-800">
+                    Page Numbers, Margins &amp; Flourishes
+                  </h4>
 
                   {onOpenMarginElements && (
                     <button
@@ -816,7 +931,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                       type="checkbox"
                       checked={activePage.pageNumber.visible}
                       onChange={(e) =>
-                        updatePageNumberSettings(activePage.id, { visible: e.target.checked })
+                        updatePageNumberSettings(activePage.id, { visible: e.target.checked }, 'page')
                       }
                       className="w-4 h-4 accent-amber-700 cursor-pointer"
                     />
@@ -828,13 +943,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                       type="checkbox"
                       checked={activePage.pageNumber.pinOnTop}
                       onChange={(e) =>
-                        updatePageNumberSettings(activePage.id, { pinOnTop: e.target.checked })
+                        updatePageNumberSettings(activePage.id, { pinOnTop: e.target.checked }, 'page')
                       }
                       className="w-4 h-4 accent-amber-700 cursor-pointer"
                     />
                   </label>
 
-                  {/* Header / Footer / Sider */}
                   {(
                     [
                       { key: 'header', label: 'Header Strip', enabled: activePage.strips.headerEnabled, text: activePage.strips.headerText },
@@ -849,9 +963,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                           type="checkbox"
                           checked={strip.enabled}
                           onChange={(e) =>
-                            updatePageStrips(activePage.id, {
-                              [`${strip.key}Enabled`]: e.target.checked,
-                            })
+                            updatePageStrips(
+                              activePage.id,
+                              { [`${strip.key}Enabled`]: e.target.checked },
+                              'page'
+                            )
                           }
                           className="w-4 h-4 accent-amber-700 cursor-pointer"
                         />
@@ -862,19 +978,33 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                           value={strip.text}
                           placeholder={`Custom ${strip.key} text…`}
                           onChange={(e) =>
-                            updatePageStrips(activePage.id, {
-                              [`${strip.key}Text`]: e.target.value,
-                            })
+                            updatePageStrips(
+                              activePage.id,
+                              { [`${strip.key}Text`]: e.target.value },
+                              'page'
+                            )
                           }
                           className="w-full px-2.5 py-1.5 text-xs rounded-md border border-stone-300 bg-white"
                         />
                       )}
                     </div>
                   ))}
+
+                  <ApplyToAllButton
+                    singular="page"
+                    plural="pages"
+                    onApply={(scope) => {
+                      updatePageNumberSettings(activePage.id, { ...activePage.pageNumber }, scope);
+                      updatePageStrips(activePage.id, { ...activePage.strips }, scope);
+                      if (activePage.marginSlots) {
+                        applyMarginSlotsToScope(activePage.id, activePage.marginSlots, scope);
+                      }
+                    }}
+                  />
                 </div>
               </>
             ) : (
-              <p className="text-xs text-stone-500">Select a page to edit its layout and background.</p>
+              <p className="text-xs text-stone-500">Select a page to edit its settings and background.</p>
             )}
           </>
         )}
@@ -948,24 +1078,23 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                   <div>
                     <h3 className="text-sm font-semibold text-stone-900">Photo Box</h3>
                     <p className="text-xs text-stone-500 font-mono-tabular mt-0.5">
-                      {selectedElement.rect.width.toFixed(2)}" × {selectedElement.rect.height.toFixed(2)}" · X {selectedElement.rect.x.toFixed(2)}", Y {selectedElement.rect.y.toFixed(2)}"
+                      {selectedElement.rect.width.toFixed(2)}" × {selectedElement.rect.height.toFixed(2)}"
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => toggleElementLock(activePage.id, selectedElement.id)}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer shrink-0 ${
-                      selectedElement.locked
-                        ? 'bg-amber-100 border-amber-400 text-amber-900'
-                        : 'bg-stone-50 border-stone-200 text-stone-600 hover:bg-stone-100'
-                    }`}
-                  >
-                    {selectedElement.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-                    {selectedElement.locked ? 'Locked' : 'Lock'}
-                  </button>
+                  <ScopedLockButton
+                    isLocked={Boolean(
+                      selectedElement.locked || activeBook.locks?.lockAllPhotos
+                    )}
+                    labelLocked="Photo Locked"
+                    labelUnlocked="Lock Photo"
+                    singular="photo box"
+                    plural="photo boxes"
+                    onApplyLock={(nextLocked, scope) =>
+                      setElementLockScope(activePage.id, selectedElement.id, nextLocked, scope)
+                    }
+                  />
                 </div>
 
-                {/* Live Print Quality DPI Meter */}
                 {renderDpiMeter(
                   selectedElement.photoId,
                   selectedElement.rect,
@@ -1029,8 +1158,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                   </button>
                 </div>
 
-                {/* Border Width & Color */}
-                <div className="pt-3 border-t border-stone-200 space-y-2.5">
+                {/* Frame Border */}
+                <div className="pt-3 border-t border-stone-200 space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <label htmlFor="photo-border-width" className="font-medium text-stone-700">
                       Frame Border
@@ -1070,36 +1199,65 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                       className="w-7 h-7 rounded border border-stone-300 cursor-pointer shrink-0"
                     />
                   </div>
+                  <ApplyToAllButton
+                    singular="photo box"
+                    plural="photo boxes"
+                    onApply={(scope) =>
+                      applyElementStyleToScope(
+                        activePage.id,
+                        selectedElement.id,
+                        'photo',
+                        {
+                          borderWidthIn: selectedElement.borderWidthIn,
+                          borderColor: selectedElement.borderColor,
+                        },
+                        scope
+                      )
+                    }
+                  />
+                </div>
 
-                  {/* Corner Radius */}
-                  <div className="pt-1 space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <label htmlFor="photo-corner-radius" className="font-medium text-stone-700">
-                        Corner Radius
-                      </label>
-                      <span className="font-mono-tabular text-stone-500">
-                        {(selectedElement.cornerRadiusIn ?? 0) === 0
-                          ? 'Sharp'
-                          : `${(selectedElement.cornerRadiusIn ?? 0).toFixed(2)}"`}
-                      </span>
-                    </div>
-                    <input
-                      id="photo-corner-radius"
-                      type="range"
-                      min={0}
-                      max={0.4}
-                      step={0.02}
-                      value={selectedElement.cornerRadiusIn ?? 0}
-                      onChange={(e) =>
-                        updateElement(activePage.id, selectedElement.id, (el) =>
-                          el.type === 'photo'
-                            ? { ...el, cornerRadiusIn: Number(e.target.value) }
-                            : el
-                        )
-                      }
-                      className="w-full accent-amber-700"
-                    />
+                {/* Corner Radius */}
+                <div className="pt-3 border-t border-stone-200 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <label htmlFor="photo-corner-radius" className="font-medium text-stone-700">
+                      Corner Radius
+                    </label>
+                    <span className="font-mono-tabular text-stone-500">
+                      {(selectedElement.cornerRadiusIn ?? 0) === 0
+                        ? 'Sharp'
+                        : `${(selectedElement.cornerRadiusIn ?? 0).toFixed(2)}"`}
+                    </span>
                   </div>
+                  <input
+                    id="photo-corner-radius"
+                    type="range"
+                    min={0}
+                    max={0.4}
+                    step={0.02}
+                    value={selectedElement.cornerRadiusIn ?? 0}
+                    onChange={(e) =>
+                      updateElement(activePage.id, selectedElement.id, (el) =>
+                        el.type === 'photo'
+                          ? { ...el, cornerRadiusIn: Number(e.target.value) }
+                          : el
+                      )
+                    }
+                    className="w-full accent-amber-700"
+                  />
+                  <ApplyToAllButton
+                    singular="photo box"
+                    plural="photo boxes"
+                    onApply={(scope) =>
+                      applyElementStyleToScope(
+                        activePage.id,
+                        selectedElement.id,
+                        'photo',
+                        { cornerRadiusIn: selectedElement.cornerRadiusIn ?? 0 },
+                        scope
+                      )
+                    }
+                  />
                 </div>
 
                 {/* Linked Caption Controls */}
@@ -1146,21 +1304,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                       Edit on the canvas or in the box below.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => toggleElementLock(activePage.id, selectedElement.id)}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer shrink-0 ${
-                      selectedElement.locked
-                        ? 'bg-amber-100 border-amber-400 text-amber-900'
-                        : 'bg-stone-50 border-stone-200 text-stone-600 hover:bg-stone-100'
-                    }`}
-                  >
-                    {selectedElement.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-                    {selectedElement.locked ? 'Locked' : 'Lock'}
-                  </button>
+                  <ScopedLockButton
+                    isLocked={Boolean(
+                      selectedElement.locked || activeBook.locks?.lockAllText
+                    )}
+                    labelLocked="Text Locked"
+                    labelUnlocked="Lock Text"
+                    singular="text box"
+                    plural="text boxes"
+                    onApplyLock={(nextLocked, scope) =>
+                      setElementLockScope(activePage.id, selectedElement.id, nextLocked, scope)
+                    }
+                  />
                 </div>
 
-                {/* Dual Sidebar Text Editor (Synced Live with Canvas) */}
+                {/* Dual Sidebar Text Editor */}
                 <div className="space-y-1">
                   <label htmlFor="sidebar-text-editor" className="block text-xs font-semibold text-stone-700">
                     Text Content
@@ -1181,8 +1339,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                   />
                 </div>
 
-                {/* Font Family + Import Custom Font */}
-                <div className="space-y-2">
+                {/* Font Family */}
+                <div className="pt-3 border-t border-stone-200 space-y-2">
                   <label htmlFor="text-font-family" className="block text-xs font-semibold text-stone-700">
                     Font Family
                   </label>
@@ -1215,10 +1373,23 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     <Upload className="w-3.5 h-3.5 text-amber-700" />
                     Import Custom Font (.ttf / .otf / .woff2)
                   </button>
+                  <ApplyToAllButton
+                    singular="text box"
+                    plural="text boxes"
+                    onApply={(scope) =>
+                      applyElementStyleToScope(
+                        activePage.id,
+                        selectedElement.id,
+                        'text',
+                        { fontFamily: selectedElement.fontFamily },
+                        scope
+                      )
+                    }
+                  />
                 </div>
 
                 {/* Font Size */}
-                <div className="space-y-1.5">
+                <div className="pt-3 border-t border-stone-200 space-y-1.5">
                   <div className="flex justify-between text-xs text-stone-700">
                     <label htmlFor="text-font-size" className="font-medium">
                       Font Size
@@ -1239,112 +1410,163 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     }
                     className="w-full accent-amber-700"
                   />
+                  <ApplyToAllButton
+                    singular="text box"
+                    plural="text boxes"
+                    onApply={(scope) =>
+                      applyElementStyleToScope(
+                        activePage.id,
+                        selectedElement.id,
+                        'text',
+                        { fontSizePt: selectedElement.fontSizePt },
+                        scope
+                      )
+                    }
+                  />
                 </div>
 
                 {/* Style & Alignment */}
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-lg">
-                    <button
-                      type="button"
-                      aria-label="Bold"
-                      aria-pressed={selectedElement.bold}
-                      onClick={() =>
-                        updateElement(activePage.id, selectedElement.id, (el) =>
-                          el.type === 'text' ? { ...el, bold: !el.bold } : el
-                        )
-                      }
-                      className={`flex-1 py-1.5 rounded-md flex items-center justify-center cursor-pointer ${
-                        selectedElement.bold ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
-                      }`}
-                    >
-                      <Bold className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Italic"
-                      aria-pressed={selectedElement.italic}
-                      onClick={() =>
-                        updateElement(activePage.id, selectedElement.id, (el) =>
-                          el.type === 'text' ? { ...el, italic: !el.italic } : el
-                        )
-                      }
-                      className={`flex-1 py-1.5 rounded-md flex items-center justify-center cursor-pointer ${
-                        selectedElement.italic ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
-                      }`}
-                    >
-                      <Italic className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Underline"
-                      aria-pressed={selectedElement.underline}
-                      onClick={() =>
-                        updateElement(activePage.id, selectedElement.id, (el) =>
-                          el.type === 'text' ? { ...el, underline: !el.underline } : el
-                        )
-                      }
-                      className={`flex-1 py-1.5 rounded-md flex items-center justify-center cursor-pointer ${
-                        selectedElement.underline ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
-                      }`}
-                    >
-                      <Underline className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                <div className="pt-3 border-t border-stone-200 space-y-2">
+                  <span className="block text-xs font-semibold text-stone-700">
+                    Style &amp; Alignment
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-lg">
+                      <button
+                        type="button"
+                        aria-label="Bold"
+                        aria-pressed={selectedElement.bold}
+                        onClick={() =>
+                          updateElement(activePage.id, selectedElement.id, (el) =>
+                            el.type === 'text' ? { ...el, bold: !el.bold } : el
+                          )
+                        }
+                        className={`flex-1 py-1.5 rounded-md flex items-center justify-center cursor-pointer ${
+                          selectedElement.bold ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
+                        }`}
+                      >
+                        <Bold className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Italic"
+                        aria-pressed={selectedElement.italic}
+                        onClick={() =>
+                          updateElement(activePage.id, selectedElement.id, (el) =>
+                            el.type === 'text' ? { ...el, italic: !el.italic } : el
+                          )
+                        }
+                        className={`flex-1 py-1.5 rounded-md flex items-center justify-center cursor-pointer ${
+                          selectedElement.italic ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
+                        }`}
+                      >
+                        <Italic className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Underline"
+                        aria-pressed={selectedElement.underline}
+                        onClick={() =>
+                          updateElement(activePage.id, selectedElement.id, (el) =>
+                            el.type === 'text' ? { ...el, underline: !el.underline } : el
+                          )
+                        }
+                        className={`flex-1 py-1.5 rounded-md flex items-center justify-center cursor-pointer ${
+                          selectedElement.underline ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
+                        }`}
+                      >
+                        <Underline className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
 
-                  <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-lg">
-                    {(
-                      [
-                        { id: 'left', icon: AlignLeft, label: 'Align left' },
-                        { id: 'center', icon: AlignCenter, label: 'Align center' },
-                        { id: 'right', icon: AlignRight, label: 'Align right' },
-                      ] as Array<{ id: TextAlign; icon: React.ComponentType<{ className?: string }>; label: string }>
-                    ).map((a) => {
-                      const Icon = a.icon;
-                      return (
-                        <button
-                          key={a.id}
-                          type="button"
-                          aria-label={a.label}
-                          aria-pressed={selectedElement.align === a.id}
-                          onClick={() =>
-                            updateElement(activePage.id, selectedElement.id, (el) =>
-                              el.type === 'text' ? { ...el, align: a.id } : el
-                            )
-                          }
-                          className={`flex-1 py-1.5 rounded-md flex items-center justify-center cursor-pointer ${
-                            selectedElement.align === a.id
-                              ? 'bg-white text-stone-900 shadow-xs'
-                              : 'text-stone-600'
-                          }`}
-                        >
-                          <Icon className="w-3.5 h-3.5" />
-                        </button>
-                      );
-                    })}
+                    <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-lg">
+                      {(
+                        [
+                          { id: 'left', icon: AlignLeft, label: 'Align left' },
+                          { id: 'center', icon: AlignCenter, label: 'Align center' },
+                          { id: 'right', icon: AlignRight, label: 'Align right' },
+                        ] as Array<{ id: TextAlign; icon: React.ComponentType<{ className?: string }>; label: string }>
+                      ).map((a) => {
+                        const Icon = a.icon;
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            aria-label={a.label}
+                            aria-pressed={selectedElement.align === a.id}
+                            onClick={() =>
+                              updateElement(activePage.id, selectedElement.id, (el) =>
+                                el.type === 'text' ? { ...el, align: a.id } : el
+                              )
+                            }
+                            className={`flex-1 py-1.5 rounded-md flex items-center justify-center cursor-pointer ${
+                              selectedElement.align === a.id
+                                ? 'bg-white text-stone-900 shadow-xs'
+                                : 'text-stone-600'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
+                  <ApplyToAllButton
+                    singular="text box"
+                    plural="text boxes"
+                    onApply={(scope) =>
+                      applyElementStyleToScope(
+                        activePage.id,
+                        selectedElement.id,
+                        'text',
+                        {
+                          bold: selectedElement.bold,
+                          italic: selectedElement.italic,
+                          underline: selectedElement.underline,
+                          align: selectedElement.align,
+                        },
+                        scope
+                      )
+                    }
+                  />
                 </div>
 
                 {/* Text Color */}
-                <div className="flex items-center justify-between pt-1">
-                  <label htmlFor="text-color-picker" className="text-xs font-medium text-stone-700">
-                    Text Color
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono-tabular text-stone-500">
-                      {selectedElement.color}
-                    </span>
-                    <input
-                      id="text-color-picker"
-                      type="color"
-                      value={selectedElement.color}
-                      onChange={(e) =>
-                        updateElement(activePage.id, selectedElement.id, (el) =>
-                          el.type === 'text' ? { ...el, color: e.target.value } : el
-                        )
-                      }
-                      className="w-7 h-7 rounded border border-stone-300 cursor-pointer"
-                    />
+                <div className="pt-3 border-t border-stone-200 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="text-color-picker" className="text-xs font-medium text-stone-700">
+                      Text Color
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-mono-tabular text-stone-500">
+                        {selectedElement.color}
+                      </span>
+                      <input
+                        id="text-color-picker"
+                        type="color"
+                        value={selectedElement.color}
+                        onChange={(e) =>
+                          updateElement(activePage.id, selectedElement.id, (el) =>
+                            el.type === 'text' ? { ...el, color: e.target.value } : el
+                          )
+                        }
+                        className="w-7 h-7 rounded border border-stone-300 cursor-pointer"
+                      />
+                    </div>
                   </div>
+                  <ApplyToAllButton
+                    singular="text box"
+                    plural="text boxes"
+                    onApply={(scope) =>
+                      applyElementStyleToScope(
+                        activePage.id,
+                        selectedElement.id,
+                        'text',
+                        { color: selectedElement.color },
+                        scope
+                      )
+                    }
+                  />
                 </div>
 
                 {/* Text Box Background & Border */}
@@ -1466,6 +1688,26 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                       className="w-full accent-amber-700"
                     />
                   </div>
+
+                  <ApplyToAllButton
+                    singular="text box"
+                    plural="text boxes"
+                    onApply={(scope) =>
+                      applyElementStyleToScope(
+                        activePage.id,
+                        selectedElement.id,
+                        'text',
+                        {
+                          backgroundColor: selectedElement.backgroundColor,
+                          backgroundOpacity: selectedElement.backgroundOpacity ?? 0,
+                          borderWidthIn: selectedElement.borderWidthIn ?? 0,
+                          borderColor: selectedElement.borderColor,
+                          paddingIn: selectedElement.paddingIn ?? 0.04,
+                        },
+                        scope
+                      )
+                    }
+                  />
                 </div>
 
                 <div className="pt-3 border-t border-stone-200">
@@ -1484,7 +1726,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                 <ImageIcon className="w-8 h-8 text-stone-300 mx-auto" />
                 <p className="text-sm font-medium text-stone-700">No element selected</p>
                 <p className="text-xs text-stone-500 leading-relaxed">
-                  Click any photo box, spanned spread image, or text box on the canvas to adjust crop, DPI, borders, or typography.
+                  Click any photo box, spanned spread image, or text box on the canvas to adjust crop, DPI, borders, locks, or typography.
                 </p>
               </div>
             )}

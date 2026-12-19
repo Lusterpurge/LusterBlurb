@@ -96,6 +96,18 @@ describe('Milestone B — Granular Locks', () => {
     expect(isTextContentLocked(unlocked, page, text)).toBe(true);
     expect(isPhotoContentLocked(unlocked, page, photo)).toBe(false);
   });
+
+  it('page.framesLocked blocks moving/resizing frames while permitting photo swaps and text edits', () => {
+    const page = makeSamplePage();
+    page.framesLocked = true;
+    const [photo, text] = page.elements;
+    const unlocked = { lockAllFrames: false, lockAllPhotos: false, lockAllText: false };
+
+    expect(isFrameMoveLocked(unlocked, page, photo)).toBe(true);
+    expect(isFrameMoveLocked(unlocked, page, text)).toBe(true);
+    expect(isPhotoContentLocked(unlocked, page, photo)).toBe(false);
+    expect(isTextContentLocked(unlocked, page, text)).toBe(false);
+  });
 });
 
 describe('Milestone B — 7-Position Margin Slots & Flourishes', () => {

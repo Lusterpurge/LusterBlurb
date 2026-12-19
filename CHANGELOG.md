@@ -1,5 +1,15 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.2u] - 2026-12-19
+### Changed
+- **Editing Panel & Filmstrip UX Polish:**
+  - Rotated outer-edge (`outer-side`) flourishes vertically along the page edge (`-90°` left page, `90°` right page) in `SpreadCanvas.tsx`.
+  - Split right Inspector Panel into 4 dedicated tabs: **Layout** (templates only + greyed-out *Save Layout to Template*), **Page** (section type, frame lock, background, page numbers/margins & flourishes), **Element** (photo/text controls & locks), and **Theme**.
+  - Clicking off an element onto the page background or empty canvas stage now automatically returns the right panel to **Layout**.
+  - Replaced the global top-bar locks & margins buttons with panel-scoped **Lock / Unlock** popovers (Page tab for Frames; Element tab for Photo Boxes / Text Boxes) supporting **This item only**, **This section**, or **Entire book** (with full partial-unlock support).
+  - Replaced the top scope bar with per-subsection **"Apply to all…"** dropdowns across Layout, Page, Photo Box, and Text Box subsections.
+  - Replaced the Filmstrip Add Page menu with a compact vertical `[Add | Dup | Del]` + `[Page | Spread]` toggle and **Go** execute button; **Add Page** / **Add Spread** inserts blank page(s), jumps directly to them, and switches the right panel to **Layout**.
+
 ## [0.2.1a] - 2026-12-19
 ### Added
 - **3-Phase UI/UX Overhaul — Milestone B (Editing Phase Core Upgrades):**

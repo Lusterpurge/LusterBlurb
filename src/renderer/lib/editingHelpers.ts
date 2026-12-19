@@ -19,7 +19,7 @@ export function isFrameMoveLocked(
   page: BookPage,
   el: PageElement
 ): boolean {
-  if (page.locked || el.locked) return true;
+  if (page.locked || page.framesLocked || el.locked) return true;
   if (locks?.lockAllFrames) return true;
   if (el.type === 'photo' && locks?.lockAllPhotos) return true;
   if (el.type === 'text' && locks?.lockAllText) return true;

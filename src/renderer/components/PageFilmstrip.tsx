@@ -1,18 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, BookOpen, Copy, Trash2 } from 'lucide-react';
-import type { BookPage, PhotoAsset, SectionType } from '../uiTypes';
+import type { BookPage, PhotoAsset } from '../uiTypes';
 import { BLURB_FORMATS, buildSpreads } from '../lib/blurbSpecs';
 import { BOOK_THEMES } from '../lib/themesAndTemplates';
 import { useBookStore } from '../store/bookStore';
-
-const ADDABLE_SECTIONS: Array<{ id: Exclude<SectionType, 'cover'>; label: string }> = [
-  { id: 'body', label: 'Main Body Photo Page' },
-  { id: 'subsection', label: 'Subsection Divider' },
-  { id: 'toc', label: 'Table of Contents' },
-  { id: 'about-author', label: 'About Author' },
-  { id: 'copyright', label: 'Copyright Page' },
-  { id: 'misc', label: 'Blank / Misc Page' },
-];
 
 const SPREAD_OVERSCAN = 10; // Generous overscan left & right so scrolling across 200+ pages stays smooth
 
@@ -23,10 +14,13 @@ export const PageFilmstrip: React.FC = () => {
   const setActiveSpread = useBookStore((s) => s.setActiveSpread);
   const addPage = useBookStore((s) => s.addPage);
   const addSpread = useBookStore((s) => s.addSpread);
+  const duplicatePage = useBookStore((s) => s.duplicatePage);
   const duplicateSpread = useBookStore((s) => s.duplicateSpread);
+  const deletePage = useBookStore((s) => s.deletePage);
   const deleteSpread = useBookStore((s) => s.deleteSpread);
 
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [pageActionMode, setPageActionMode] = useState<'add' | 'duplicate' | 'delete'>('add');
+  const [pageActionTarget, setPageActionTarget] = useState<'page' | 'spread'>('page');
   const stripRef = useRef<HTMLDivElement>(null);
   const [scrollLeft, setScrollLeft] = useState(0);
   const [viewportWidth, setViewportWidth] = useState(1100);
@@ -267,94 +261,134 @@ export const PageFilmstrip: React.FC = () => {
         )}
       </div>
 
-      {/* Add Page / Spread Popover Button */}
-      <div className="relative shrink-0">
-        <button
-          type="button"
-          onClick={() => setAddMenuOpen((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-dashed border-amber-500/80 bg-amber-50/70 hover:bg-amber-100/70 text-xs font-semibold text-amber-900 transition-colors cursor-pointer whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          Add Page / Spread
-        </button>
+      {/* Vertical [Add | Dup | Del] [Page | Spread] + Execute Button */}
+      {(() => {
+        const curSpread = spreads.find((s) => s.index === activeSpreadIndex);
+        const isCover = !curSpread || curSpread.kind === 'cover';
+        const canExecute =
+          pageActionMode === 'add'
+            ? true
+            : pageActionMode === 'duplicate'
+            ? !isCover && Boolean(activePageId || curSpread?.leftPage || curSpread?.rightPage)
+            : !isCover &&
+              (pageActionTarget === 'page'
+                ? activeBook.pages.length > 2 && Boolean(activePageId)
+                : activeBook.pages.length > 4);
 
-        {addMenuOpen && (
-          <div
-            role="menu"
-            className="absolute bottom-full right-0 mb-2 w-60 bg-white rounded-xl border border-stone-200 shadow-xl py-1.5 z-40"
-          >
-            <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
-              Spread Actions
+        const handleExecute = () => {
+          if (!canExecute) return;
+          if (pageActionMode === 'add') {
+            if (pageActionTarget === 'page') {
+              addPage('body', activePageId ?? undefined, true);
+            } else {
+              addSpread(activePageId ?? undefined);
+            }
+          } else if (pageActionMode === 'duplicate') {
+            if (pageActionTarget === 'page' && activePageId) {
+              duplicatePage(activePageId);
+            } else if (curSpread && curSpread.kind !== 'cover') {
+              duplicateSpread(curSpread.leftPage?.id ?? null, curSpread.rightPage?.id ?? null);
+            }
+          } else if (pageActionMode === 'delete') {
+            if (pageActionTarget === 'page' && activePageId) {
+              deletePage(activePageId);
+            } else if (curSpread && curSpread.kind !== 'cover') {
+              deleteSpread(curSpread.leftPage?.id ?? null, curSpread.rightPage?.id ?? null);
+            }
+          }
+        };
+
+        const actionLabel =
+          pageActionMode === 'add'
+            ? `Add Blank ${pageActionTarget === 'page' ? 'Page' : 'Spread'}`
+            : pageActionMode === 'duplicate'
+            ? `Duplicate ${pageActionTarget === 'page' ? 'Page' : 'Spread'}`
+            : `Delete ${pageActionTarget === 'page' ? 'Page' : 'Spread'}`;
+
+        return (
+          <div className="shrink-0 flex items-center gap-1.5 pl-2 border-l border-stone-200">
+            {/* Vertical Action Toggle: Add | Dup | Del */}
+            <div
+              role="group"
+              aria-label="Page action mode"
+              className="flex flex-col rounded-lg border border-stone-200 bg-stone-100 p-0.5 gap-0.5"
+            >
+              {(
+                [
+                  { id: 'add', label: 'Add' },
+                  { id: 'duplicate', label: 'Dup' },
+                  { id: 'delete', label: 'Del' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setPageActionMode(m.id)}
+                  className={`px-2 py-0.5 rounded text-[10px] font-semibold leading-tight transition-colors cursor-pointer ${
+                    pageActionMode === m.id
+                      ? m.id === 'delete'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'bg-white text-stone-900 shadow-xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
             </div>
+
+            {/* Vertical Target Toggle: Page | Spread */}
+            <div
+              role="group"
+              aria-label="Page action target"
+              className="flex flex-col rounded-lg border border-stone-200 bg-stone-100 p-0.5 gap-0.5"
+            >
+              {(
+                [
+                  { id: 'page', label: 'Page' },
+                  { id: 'spread', label: 'Spread' },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setPageActionTarget(t.id)}
+                  className={`px-2 py-1 rounded text-[10px] font-semibold leading-tight transition-colors cursor-pointer ${
+                    pageActionTarget === t.id
+                      ? 'bg-white text-stone-900 shadow-xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Execute Button */}
             <button
               type="button"
-              role="menuitem"
-              onClick={() => {
-                addSpread(activePageId ?? undefined);
-                setAddMenuOpen(false);
-              }}
-              className="w-full text-left px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-50 transition-colors cursor-pointer flex items-center gap-2"
+              disabled={!canExecute}
+              onClick={handleExecute}
+              title={actionLabel}
+              aria-label={actionLabel}
+              className={`h-14 w-11 rounded-xl border flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                pageActionMode === 'delete'
+                  ? 'border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700'
+                  : 'border-amber-500/80 bg-amber-50 hover:bg-amber-100 text-amber-900'
+              }`}
             >
-              <BookOpen className="w-3.5 h-3.5 text-amber-700" />
-              + Add 2-Page Photo Spread
+              {pageActionMode === 'add' ? (
+                <Plus className="w-4 h-4" />
+              ) : pageActionMode === 'duplicate' ? (
+                <Copy className="w-3.5 h-3.5" />
+              ) : (
+                <Trash2 className="w-3.5 h-3.5" />
+              )}
+              <span>Go</span>
             </button>
-
-            {(() => {
-              const cur = spreads.find((s) => s.index === activeSpreadIndex);
-              if (!cur || cur.kind === 'cover') return null;
-              return (
-                <>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      duplicateSpread(cur.leftPage?.id ?? null, cur.rightPage?.id ?? null);
-                      setAddMenuOpen(false);
-                    }}
-                    className="w-full text-left px-3 py-1.5 text-xs text-stone-700 hover:bg-amber-50 hover:text-amber-900 transition-colors cursor-pointer flex items-center gap-2"
-                  >
-                    <Copy className="w-3.5 h-3.5 text-stone-500" />
-                    Duplicate Current Spread
-                  </button>
-                  {activeBook.pages.length > 4 && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        deleteSpread(cur.leftPage?.id ?? null, cur.rightPage?.id ?? null);
-                        setAddMenuOpen(false);
-                      }}
-                      className="w-full text-left px-3 py-1.5 text-xs text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer flex items-center gap-2"
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-rose-500" />
-                      Delete Current Spread
-                    </button>
-                  )}
-                </>
-              );
-            })()}
-
-            <div className="my-1 border-t border-stone-100" />
-            <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
-              Insert Single Page
-            </div>
-            {ADDABLE_SECTIONS.map((sec) => (
-              <button
-                key={sec.id}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  addPage(sec.id, activePageId ?? undefined);
-                  setAddMenuOpen(false);
-                }}
-                className="w-full text-left px-3 py-1.5 text-xs text-stone-800 hover:bg-amber-50 hover:text-amber-900 transition-colors cursor-pointer"
-              >
-                {sec.label}
-              </button>
-            ))}
           </div>
-        )}
-      </div>
+        );
+      })()}
     </nav>
   );
 };

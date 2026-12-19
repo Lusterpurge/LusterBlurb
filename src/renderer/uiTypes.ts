@@ -197,6 +197,7 @@ export interface BookPage {
   subsectionTitle?: string;
   tocAutoUpdate?: boolean;
   locked?: boolean;
+  framesLocked?: boolean;
   background: PageBackground;
   pageNumber: PageNumberSettings;
   strips: PageStripSettings;

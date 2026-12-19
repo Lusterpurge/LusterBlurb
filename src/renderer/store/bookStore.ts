@@ -119,7 +119,7 @@ interface BookStudioState {
   zoomMode: 'fit' | 'manual';
   zoomPercent: number;
   showPrintGuides: boolean;
-  inspectorTab: 'page' | 'element' | 'theme';
+  inspectorTab: 'layout' | 'page' | 'element' | 'theme';
   lightboxPhotoId: string | null;
 
   // Lifecycle & Library actions
@@ -139,7 +139,7 @@ interface BookStudioState {
   setActivePage: (pageId: string) => void;
   selectElement: (pageId: string, elementId: string | null) => void;
   selectSpanned: (spannedId: string | null) => void;
-  setInspectorTab: (tab: 'page' | 'element' | 'theme') => void;
+  setInspectorTab: (tab: 'layout' | 'page' | 'element' | 'theme') => void;
   setZoomFit: () => void;
   stepZoom: (delta: number) => void;
   togglePrintGuides: () => void;
@@ -186,7 +186,7 @@ interface BookStudioState {
   ) => Promise<boolean>;
 
   // Page & Section actions
-  addPage: (section?: Exclude<SectionType, 'cover'>, insertAfterPageId?: string) => void;
+  addPage: (section?: Exclude<SectionType, 'cover'>, insertAfterPageId?: string, blank?: boolean) => void;
   addSpread: (insertAfterPageId?: string) => void;
   duplicatePage: (pageId: string) => void;
   duplicateSpread: (leftPageId: string | null, rightPageId: string | null) => void;
@@ -200,14 +200,23 @@ interface BookStudioState {
   applyCustomLayoutToPage: (pageId: string, layoutId: string) => void;
   saveCurrentPageAsCustomLayout: (pageId: string, name: string) => void;
   updatePageBackground: (pageId: string, patch: Partial<PageBackground>, scope?: ApplyScope) => void;
-  updatePageNumberSettings: (pageId: string, patch: Partial<PageNumberSettings>) => void;
-  updatePageStrips: (pageId: string, patch: Partial<PageStripSettings>) => void;
+  updatePageNumberSettings: (pageId: string, patch: Partial<PageNumberSettings>, scope?: ApplyScope) => void;
+  updatePageStrips: (pageId: string, patch: Partial<PageStripSettings>, scope?: ApplyScope) => void;
   applyMarginSlotsToScope: (pageId: string, marginSlots: PageMarginSlots, scope: ApplyScope) => void;
+  applyElementStyleToScope: (
+    pageId: string,
+    elementId: string,
+    elementType: 'photo' | 'text',
+    patch: Partial<PhotoBoxElement> | Partial<TextBoxElement>,
+    scope: ApplyScope
+  ) => void;
 
   // Granular Lock actions
   updateBookLocks: (patch: Partial<BookLockState>) => void;
   togglePageLock: (pageId: string) => void;
   toggleElementLock: (pageId: string, elementId: string) => void;
+  setFrameLockScope: (pageId: string, locked: boolean, scope: ApplyScope) => void;
+  setElementLockScope: (pageId: string, elementId: string, locked: boolean, scope: ApplyScope) => void;
 
   // Element & Spanned Photo actions
   addPhotoBoxToPage: (pageId: string) => void;
@@ -317,7 +326,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   zoomMode: 'fit',
   zoomPercent: 100,
   showPrintGuides: false,
-  inspectorTab: 'page',
+  inspectorTab: 'layout',
   lightboxPhotoId: null,
 
   loadLibrary: async () => {
@@ -364,7 +373,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       activePageId: focusPage?.id ?? null,
       selectedElementId: null,
       selectedSpannedId: null,
-      inspectorTab: 'page',
+      inspectorTab: 'layout',
       zoomMode: 'fit',
       zoomPercent: 100,
     });
@@ -500,7 +509,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       activePageId: nextPageId,
       selectedElementId: null,
       selectedSpannedId: null,
-      inspectorTab: 'page',
+      inspectorTab: target.index === -1 ? 'page' : 'layout',
     });
   },
 
@@ -513,6 +522,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       activePageId: pageId,
       selectedElementId: null,
       selectedSpannedId: null,
+      inspectorTab: 'layout',
     });
   },
 
@@ -521,7 +531,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       activePageId: pageId,
       selectedElementId: elementId,
       selectedSpannedId: null,
-      inspectorTab: elementId ? 'element' : 'page',
+      inspectorTab: elementId ? 'element' : 'layout',
     });
   },
 
@@ -529,7 +539,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     set({
       selectedElementId: null,
       selectedSpannedId: spannedId,
-      inspectorTab: spannedId ? 'element' : 'page',
+      inspectorTab: spannedId ? 'element' : 'layout',
     });
   },
 
@@ -875,7 +885,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     return true;
   },
 
-  addPage: (section = 'body', insertAfterPageId) => {
+  addPage: (section = 'body', insertAfterPageId, blank = true) => {
     const state = get();
     const book = state.activeBook;
     if (!book) return;
@@ -888,12 +898,14 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       toc: 'toc-editorial',
       index: 'toc-editorial',
       subsection: 'subsection-centered',
-      body: 'body-2-side-by-side',
+      body: 'blank-canvas',
       misc: 'blank-canvas',
     };
 
+    const targetTemplateId = blank ? 'blank-canvas' : defaultTemplateMap[section];
     const template =
-      PAGE_TEMPLATES.find((t) => t.id === defaultTemplateMap[section]) ??
+      PAGE_TEMPLATES.find((t) => t.id === targetTemplateId) ??
+      PAGE_TEMPLATES.find((t) => t.id === 'blank-canvas') ??
       PAGE_TEMPLATES[0];
 
     const newPage: BookPage = {
@@ -938,6 +950,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         activePageId: newPage.id,
         selectedElementId: null,
         selectedSpannedId: null,
+        inspectorTab: 'layout',
       };
     });
   },
@@ -949,9 +962,9 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     const format = BLURB_FORMATS[book.formatId];
     const theme = BOOK_THEMES[book.themeId];
     const template =
-      PAGE_TEMPLATES.find((t) => t.id === 'body-2-side-by-side') ?? PAGE_TEMPLATES[0];
+      PAGE_TEMPLATES.find((t) => t.id === 'blank-canvas') ?? PAGE_TEMPLATES[0];
 
-    const makeBodyPage = (): BookPage => ({
+    const makeBlankPage = (): BookPage => ({
       id: createElementId('pg'),
       section: 'body',
       templateId: template.id,
@@ -968,8 +981,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       elements: template.buildElements(format.trimWidthIn, format.trimHeightIn, theme),
     });
 
-    const leftNew = makeBodyPage();
-    const rightNew = makeBodyPage();
+    const leftNew = makeBlankPage();
+    const rightNew = makeBlankPage();
 
     set((s) => {
       const patch = commitBookMutation(s, (b) => {
@@ -987,6 +1000,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         activePageId: leftNew.id,
         selectedElementId: null,
         selectedSpannedId: null,
+        inspectorTab: 'layout',
       };
     });
   },
@@ -1331,24 +1345,42 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       })
     ),
 
-  updatePageNumberSettings: (pageId, patch) =>
+  updatePageNumberSettings: (pageId, patch, scope = 'page') =>
     set((s) =>
-      commitBookMutation(s, (book) => ({
-        ...book,
-        pages: book.pages.map((p) =>
-          p.id === pageId ? { ...p, pageNumber: { ...p.pageNumber, ...patch } } : p
-        ),
-      }))
+      commitBookMutation(s, (book) => {
+        const targetPage = book.pages.find((p) => p.id === pageId);
+        return {
+          ...book,
+          pages: book.pages.map((p) => {
+            const matches =
+              scope === 'book'
+                ? true
+                : scope === 'section'
+                ? Boolean(targetPage && p.section === targetPage.section)
+                : p.id === pageId;
+            return matches ? { ...p, pageNumber: { ...p.pageNumber, ...patch } } : p;
+          }),
+        };
+      })
     ),
 
-  updatePageStrips: (pageId, patch) =>
+  updatePageStrips: (pageId, patch, scope = 'page') =>
     set((s) =>
-      commitBookMutation(s, (book) => ({
-        ...book,
-        pages: book.pages.map((p) =>
-          p.id === pageId ? { ...p, strips: { ...p.strips, ...patch } } : p
-        ),
-      }))
+      commitBookMutation(s, (book) => {
+        const targetPage = book.pages.find((p) => p.id === pageId);
+        return {
+          ...book,
+          pages: book.pages.map((p) => {
+            const matches =
+              scope === 'book'
+                ? true
+                : scope === 'section'
+                ? Boolean(targetPage && p.section === targetPage.section)
+                : p.id === pageId;
+            return matches ? { ...p, strips: { ...p.strips, ...patch } } : p;
+          }),
+        };
+      })
     ),
 
   applyMarginSlotsToScope: (pageId, marginSlots, scope) =>
@@ -1367,6 +1399,33 @@ export const useBookStore = create<BookStudioState>((set, get) => {
                 ? Boolean(targetPage && p.section === targetPage.section)
                 : p.id === pageId;
             return matches ? { ...p, marginSlots: JSON.parse(JSON.stringify(clonedSlots)) } : p;
+          }),
+        };
+      })
+    ),
+
+  applyElementStyleToScope: (pageId, elementId, elementType, patch, scope) =>
+    set((s) =>
+      commitBookMutation(s, (book) => {
+        const targetPage = book.pages.find((p) => p.id === pageId);
+        return {
+          ...book,
+          pages: book.pages.map((p) => {
+            const pageMatches =
+              scope === 'book'
+                ? true
+                : scope === 'section'
+                ? Boolean(targetPage && p.section === targetPage.section)
+                : p.id === pageId;
+            if (!pageMatches) return p;
+            return {
+              ...p,
+              elements: p.elements.map((el) => {
+                if (el.type !== elementType) return el;
+                if (scope === 'page' && el.id !== elementId) return el;
+                return { ...el, ...patch } as PageElement;
+              }),
+            };
           }),
         };
       })
@@ -1411,6 +1470,65 @@ export const useBookStore = create<BookStudioState>((set, get) => {
             : p
         ),
       }))
+    ),
+
+  setFrameLockScope: (pageId, locked, scope) =>
+    set((s) =>
+      commitBookMutation(s, (book) => {
+        const targetPage = book.pages.find((p) => p.id === pageId);
+        return {
+          ...book,
+          // Clear legacy global lockAllFrames so per-page/section unlocking always works cleanly
+          locks: book.locks ? { ...book.locks, lockAllFrames: false } : undefined,
+          pages: book.pages.map((p) => {
+            const matches =
+              scope === 'book'
+                ? true
+                : scope === 'section'
+                ? Boolean(targetPage && p.section === targetPage.section)
+                : p.id === pageId;
+            return matches ? { ...p, framesLocked: locked, locked: locked ? p.locked : false } : p;
+          }),
+        };
+      })
+    ),
+
+  setElementLockScope: (pageId, elementId, locked, scope) =>
+    set((s) =>
+      commitBookMutation(s, (book) => {
+        const targetPage = book.pages.find((p) => p.id === pageId);
+        const targetEl = targetPage?.elements.find((e) => e.id === elementId);
+        if (!targetEl) return book;
+        const targetType = targetEl.type;
+        return {
+          ...book,
+          // Clear legacy global type lock for this type so partial unlocks always work cleanly
+          locks: book.locks
+            ? {
+                ...book.locks,
+                lockAllPhotos: targetType === 'photo' ? false : book.locks.lockAllPhotos,
+                lockAllText: targetType === 'text' ? false : book.locks.lockAllText,
+              }
+            : undefined,
+          pages: book.pages.map((p) => {
+            const pageMatches =
+              scope === 'book'
+                ? true
+                : scope === 'section'
+                ? Boolean(targetPage && p.section === targetPage.section)
+                : p.id === pageId;
+            if (!pageMatches) return p;
+            return {
+              ...p,
+              elements: p.elements.map((el) => {
+                if (el.type !== targetType) return el;
+                if (scope === 'page' && el.id !== elementId) return el;
+                return { ...el, locked };
+              }),
+            };
+          }),
+        };
+      })
     ),
 
   addPhotoBoxToPage: (pageId) => {

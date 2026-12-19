@@ -863,6 +863,7 @@ export const SpreadCanvas: React.FC = () => {
             );
             const fontSizePx = Math.max(8, ((cfg.fontSizePt ?? 9) / 72) * effectivePpi);
             const isVertical = pos === 'outer-side';
+            const isVerticalFlourish = isVertical && cfg.kind === 'flourish';
             const justify =
               pos.endsWith('left')
                 ? 'justify-start'
@@ -881,8 +882,11 @@ export const SpreadCanvas: React.FC = () => {
                   color: cfg.color ?? theme.textMuted,
                   fontFamily: theme.bodyFont,
                   fontSize: `${fontSizePx}px`,
-                  writingMode: isVertical ? 'vertical-rl' : undefined,
-                  transform: isVertical && side === 'left' ? 'rotate(180deg)' : undefined,
+                  writingMode: isVertical && !isVerticalFlourish ? 'vertical-rl' : undefined,
+                  transform:
+                    isVertical && !isVerticalFlourish && side === 'left'
+                      ? 'rotate(180deg)'
+                      : undefined,
                 }}
                 className={`absolute flex items-center ${justify} pointer-events-none select-none ${
                   cfg.visibilityMode === 'always' ? 'z-30' : 'z-15'
@@ -900,10 +904,30 @@ export const SpreadCanvas: React.FC = () => {
                 )}
                 {cfg.kind === 'flourish' && (() => {
                   const fl = FLOURISH_LIBRARY[cfg.flourishId ?? 'classic-rule'];
+                  const wPx = isVerticalFlourish
+                    ? Math.max(24, rect.height * effectivePpi * 0.85)
+                    : undefined;
+                  const hPx = isVerticalFlourish
+                    ? Math.max(10, rect.width * effectivePpi * 0.85)
+                    : undefined;
                   return (
                     <svg
                       viewBox={fl.viewBox}
-                      className="max-w-full max-h-full stroke-current fill-none opacity-85"
+                      style={
+                        isVerticalFlourish
+                          ? {
+                              width: `${wPx}px`,
+                              height: `${hPx}px`,
+                              transform: side === 'left' ? 'rotate(-90deg)' : 'rotate(90deg)',
+                              flexShrink: 0,
+                            }
+                          : undefined
+                      }
+                      className={
+                        isVerticalFlourish
+                          ? 'stroke-current fill-none opacity-85'
+                          : 'max-w-full max-h-full stroke-current fill-none opacity-85'
+                      }
                       strokeWidth={1.6}
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -917,11 +941,11 @@ export const SpreadCanvas: React.FC = () => {
           });
         })()}
 
-        {/* Locked Page Indicator */}
-        {page.locked && (
+        {/* Locked Page / Frames Indicator */}
+        {(page.locked || page.framesLocked) && (
           <div className="absolute top-1.5 right-1.5 z-30 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-900/80 text-white text-[9px] font-medium pointer-events-none">
             <Lock className="w-2.5 h-2.5" />
-            Page Locked
+            {page.locked ? 'Page Locked' : 'Frames Locked'}
           </div>
         )}
 
