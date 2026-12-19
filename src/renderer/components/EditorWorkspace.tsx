@@ -15,6 +15,9 @@ import {
   X,
   History,
   Save,
+  Lock,
+  Unlock,
+  Sparkles,
 } from 'lucide-react';
 import { useBookStore } from '../store/bookStore';
 import { PhotoTray } from './PhotoTray';
@@ -27,6 +30,7 @@ import { PreflightModal } from './PreflightModal';
 import { LightboxModal } from './LightboxModal';
 import { VersionsModal } from './VersionsModal';
 import { CreationWizard } from './CreationWizard';
+import { MarginElementsModal } from './MarginElementsModal';
 
 export const EditorWorkspace: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
@@ -59,12 +63,15 @@ export const EditorWorkspace: React.FC = () => {
   const redo = useBookStore((s) => s.redo);
   const setZoomFit = useBookStore((s) => s.setZoomFit);
   const stepZoom = useBookStore((s) => s.stepZoom);
+  const activePageId = useBookStore((s) => s.activePageId);
+  const updateBookLocks = useBookStore((s) => s.updateBookLocks);
   const togglePrintGuides = useBookStore((s) => s.togglePrintGuides);
 
   const [autoFillOpen, setAutoFillOpen] = useState(false);
   const [organizeOpen, setOrganizeOpen] = useState(false);
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [marginModalPageId, setMarginModalPageId] = useState<string | null>(null);
   const [confirmExitOpen, setConfirmExitOpen] = useState(false);
   const [titleDraft, setTitleDraft] = useState(activeBook?.title ?? '');
 
@@ -341,6 +348,64 @@ export const EditorWorkspace: React.FC = () => {
         </div>
 
         <div className="hidden md:flex items-center gap-2 text-[11px] text-stone-500">
+          {/* Granular Type Locks */}
+          <div className="inline-flex items-center gap-1 pr-2 border-r border-stone-200">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 mr-0.5">
+              Locks:
+            </span>
+            {(
+              [
+                {
+                  key: 'lockAllFrames',
+                  label: 'Frames',
+                  active: Boolean(activeBook.locks?.lockAllFrames),
+                  title: 'Lock all box positions & sizes (allows swapping photos and editing text)',
+                },
+                {
+                  key: 'lockAllPhotos',
+                  label: 'Photos',
+                  active: Boolean(activeBook.locks?.lockAllPhotos),
+                  title: 'Lock all photo boxes and placed images',
+                },
+                {
+                  key: 'lockAllText',
+                  label: 'Text',
+                  active: Boolean(activeBook.locks?.lockAllText),
+                  title: 'Lock all text boxes from editing or moving',
+                },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                title={item.title}
+                onClick={() => updateBookLocks({ [item.key]: !item.active })}
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-medium transition-colors cursor-pointer ${
+                  item.active
+                    ? 'bg-amber-100 border-amber-400 text-amber-900'
+                    : 'bg-white border-stone-200 text-stone-600 hover:border-stone-300'
+                }`}
+              >
+                {item.active ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const pid = activePageId ?? activeBook.pages[0]?.id;
+              if (pid) setMarginModalPageId(pid);
+            }}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-stone-200 bg-white hover:border-amber-400 hover:text-amber-900 text-stone-700 font-medium cursor-pointer"
+            title="Configure 7-position page numbers, headers/footers/siders & flourishes"
+          >
+            <Sparkles className="w-3 h-3 text-amber-700" />
+            Margins &amp; Flourishes
+          </button>
+
+          <span>·</span>
           <button
             type="button"
             onClick={() => openCreationDialog('theme')}
@@ -355,14 +420,6 @@ export const EditorWorkspace: React.FC = () => {
             className="hover:text-amber-800 cursor-pointer"
           >
             Import Folder
-          </button>
-          <span>·</span>
-          <button
-            type="button"
-            onClick={() => openCreationDialog('sections')}
-            className="hover:text-amber-800 cursor-pointer"
-          >
-            Sections
           </button>
         </div>
       </div>
@@ -443,7 +500,7 @@ export const EditorWorkspace: React.FC = () => {
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <PhotoTray />
         <SpreadCanvas />
-        <InspectorPanel />
+        <InspectorPanel onOpenMarginElements={(pid) => setMarginModalPageId(pid)} />
       </div>
 
       {/* Bottom Filmstrip */}
@@ -458,6 +515,12 @@ export const EditorWorkspace: React.FC = () => {
           mode="edit-dialog"
           initialTab={creationDialogTab}
           onClose={() => openCreationDialog(null)}
+        />
+      )}
+      {marginModalPageId && (
+        <MarginElementsModal
+          pageId={marginModalPageId}
+          onClose={() => setMarginModalPageId(null)}
         />
       )}
       {versionsOpen && (

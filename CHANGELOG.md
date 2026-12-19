@@ -1,5 +1,16 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.1a] - 2026-12-19
+### Added
+- **3-Phase UI/UX Overhaul — Milestone B (Editing Phase Core Upgrades):**
+  - **Granular Lock System:** Added per-element locks, per-page locks, and book-wide type locks (`Lock Frames`, `Lock Photos`, `Lock Text`) in `EditorWorkspace.tsx`, `InspectorPanel.tsx`, and `SpreadCanvas.tsx` (locking frames still permits swapping photos and editing text).
+  - **7-Position Margin Elements & Flourishes Dialog (`MarginElementsModal.tsx`):** Configure Page Numbers, Running Margin Text, or 6 built-in SVG Flourishes in any of the 7 margin slots (`top-left`, `top-center`, `top-right`, `outer-side`, `bottom-left`, `bottom-center`, `bottom-right`), with *"Hide Under Photo"* vs *"Always Show on Top"* overlap rules and per-page / per-section / per-book application.
+  - **Per-Page / Per-Section / Per-Book Scope Bar:** Added scope selector in `InspectorPanel.tsx` for applying templates, backgrounds, and margin slots across a single page, matching section, or entire book.
+  - **Page & Spread Management:** Added **Add 2-Page Photo Spread** (defaults to photo layout), **Duplicate Page**, **Duplicate Spread**, and **Delete Spread** in `PageFilmstrip.tsx` and `InspectorPanel.tsx`.
+  - **Dual Canvas + Sidebar Text Editing & Enhanced Styling:** Added a live-synced spellchecked `<textarea>` in `InspectorPanel.tsx`, Text Box background fill/opacity/border/padding controls, and Photo Box corner radius slider.
+  - Greyed out the simplistic Auto-Populate checkbox in `CreationWizard.tsx` (`Coming Soon`) until a smarter layout engine is built.
+  - Added `tests/editingFeatures.test.ts`.
+
 ## [0.2.0a] - 2026-12-19
 ### Added
 - **3-Phase UI/UX Overhaul — Milestone A (Extensible Theme Packs & Creation Phase):**

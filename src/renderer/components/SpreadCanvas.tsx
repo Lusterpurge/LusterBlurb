@@ -7,11 +7,13 @@ import {
   Move,
   AlertTriangle,
   GripHorizontal,
+  Lock,
 } from 'lucide-react';
 import type {
   BookPage,
   BookProject,
   BookTheme,
+  MarginPosition,
   PageElement,
   PhotoAsset,
   RectInches,
@@ -26,6 +28,14 @@ import {
   SECTION_LABELS,
   snapValueIn,
 } from '../lib/blurbSpecs';
+import {
+  FLOURISH_LIBRARY,
+  getMarginSlotRect,
+  isFrameMoveLocked,
+  isMarginSlotCoveredByPhoto,
+  isPhotoContentLocked,
+  isTextContentLocked,
+} from '../lib/editingHelpers';
 import { BOOK_THEMES } from '../lib/themesAndTemplates';
 import { useBookStore } from '../store/bookStore';
 
@@ -372,6 +382,9 @@ export const SpreadCanvas: React.FC = () => {
   const renderElement = (page: BookPage, el: PageElement) => {
     const isSelected = selectedElementId === el.id && activePageId === page.id;
     const isLinkedPartner = linkedPartnerId === el.id && activePageId === page.id;
+    const frameLocked = isFrameMoveLocked(activeBook.locks, page, el);
+    const photoLocked = isPhotoContentLocked(activeBook.locks, page, el);
+    const textLocked = isTextContentLocked(activeBook.locks, page, el);
     const leftPx = el.rect.x * effectivePpi;
     const topPx = el.rect.y * effectivePpi;
     const widthPx = el.rect.width * effectivePpi;
@@ -384,6 +397,8 @@ export const SpreadCanvas: React.FC = () => {
     ) => {
       e.stopPropagation();
       selectElement(page.id, el.id);
+      if ((kind === 'move' || kind === 'resize') && frameLocked) return;
+      if (kind === 'pan' && photoLocked) return;
       interactionRef.current = {
         kind,
         pageId: page.id,
@@ -401,6 +416,7 @@ export const SpreadCanvas: React.FC = () => {
       const photo = el.photoId ? photoMap.get(el.photoId) : null;
       const dpi = computeEffectiveDpi(photo, el.rect, el.zoom, el.rotation);
       const isDropHover = dragHoverTarget === `${page.id}:${el.id}`;
+      const radiusPx = el.cornerRadiusIn ? `${el.cornerRadiusIn * effectivePpi}px` : undefined;
 
       return (
         <div
@@ -411,6 +427,7 @@ export const SpreadCanvas: React.FC = () => {
             top: topPx,
             width: widthPx,
             height: heightPx,
+            borderRadius: radiusPx,
             borderWidth: el.borderWidthIn > 0 ? `${Math.max(1, el.borderWidthIn * effectivePpi)}px` : undefined,
             borderColor: el.borderWidthIn > 0 ? el.borderColor : undefined,
             borderStyle: el.borderWidthIn > 0 ? 'solid' : undefined,
@@ -421,6 +438,7 @@ export const SpreadCanvas: React.FC = () => {
             selectElement(page.id, el.id);
           }}
           onDragOver={(e) => {
+            if (photoLocked) return;
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
             setDragHoverTarget(`${page.id}:${el.id}`);
@@ -429,6 +447,7 @@ export const SpreadCanvas: React.FC = () => {
           onDrop={(e) => {
             e.preventDefault();
             setDragHoverTarget(null);
+            if (photoLocked) return;
             const photoId =
               e.dataTransfer.getData('application/x-luster-photo-id') ||
               e.dataTransfer.getData('text/plain');
@@ -438,7 +457,11 @@ export const SpreadCanvas: React.FC = () => {
             }
           }}
           className={`absolute group transition-shadow ${
-            photo ? 'cursor-grab active:cursor-grabbing' : 'cursor-move'
+            frameLocked && photoLocked
+              ? 'cursor-default'
+              : photo
+              ? 'cursor-grab active:cursor-grabbing'
+              : 'cursor-move'
           } ${
             isDropHover
               ? 'ring-3 ring-amber-500 ring-offset-1 z-20'
@@ -449,7 +472,10 @@ export const SpreadCanvas: React.FC = () => {
               : 'hover:ring-1 hover:ring-amber-500/60 z-10'
           }`}
         >
-          <div className="w-full h-full overflow-hidden relative bg-stone-200/75">
+          <div
+            className="w-full h-full overflow-hidden relative bg-stone-200/75"
+            style={{ borderRadius: radiusPx }}
+          >
             {photo ? (
               <img
                 src={photo.previewSrc || photo.src}
@@ -491,10 +517,19 @@ export const SpreadCanvas: React.FC = () => {
                 Linked Caption
               </div>
             )}
+            {/* Lock badge */}
+            {(el.locked || (isSelected && frameLocked)) && (
+              <div
+                title="Locked"
+                className="absolute top-1.5 right-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full bg-amber-900/80 text-white pointer-events-none shadow-xs"
+              >
+                <Lock className="w-2.5 h-2.5" />
+              </div>
+            )}
           </div>
 
           {/* Selection Move Handle & Corner Resize Handles */}
-          {isSelected && (
+          {isSelected && !frameLocked && (
             <>
               <button
                 type="button"
@@ -530,8 +565,13 @@ export const SpreadCanvas: React.FC = () => {
     }
 
     // Text Box Element
-    const isEditing = editingTextId === el.id;
+    const isEditing = editingTextId === el.id && !textLocked;
     const fontSizePx = Math.max(8, (el.fontSizePt / 72) * effectivePpi);
+    const textPaddingPx = (el.paddingIn ?? 0.04) * effectivePpi;
+    const textBorderPx =
+      el.borderWidthIn && el.borderWidthIn > 0
+        ? Math.max(1, el.borderWidthIn * effectivePpi)
+        : 0;
 
     return (
       <div
@@ -542,6 +582,9 @@ export const SpreadCanvas: React.FC = () => {
           top: topPx,
           width: widthPx,
           height: heightPx,
+          borderWidth: textBorderPx > 0 ? `${textBorderPx}px` : undefined,
+          borderColor: textBorderPx > 0 ? el.borderColor || theme.borderDefault : undefined,
+          borderStyle: textBorderPx > 0 ? 'solid' : undefined,
         }}
         onPointerDown={(e) => {
           if (isEditing) {
@@ -553,11 +596,14 @@ export const SpreadCanvas: React.FC = () => {
         onClick={(e) => {
           e.stopPropagation();
           selectElement(page.id, el.id);
-          if (!(page.section === 'toc' && page.tocAutoUpdate !== false && el.role === 'toc-entry')) {
+          if (
+            !textLocked &&
+            !(page.section === 'toc' && page.tocAutoUpdate !== false && el.role === 'toc-entry')
+          ) {
             setEditingTextId(el.id);
           }
         }}
-        className={`absolute transition-shadow cursor-text ${
+        className={`absolute transition-shadow ${textLocked ? 'cursor-default' : 'cursor-text'} ${
           isSelected
             ? 'ring-2 ring-amber-600 bg-amber-50/15 z-20'
             : isLinkedPartner
@@ -565,6 +611,26 @@ export const SpreadCanvas: React.FC = () => {
             : 'hover:ring-1 hover:ring-amber-500/50 z-15'
         }`}
       >
+        {/* Optional Text Box Background Fill */}
+        {el.backgroundColor && (el.backgroundOpacity ?? 0) > 0 && (
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              backgroundColor: el.backgroundColor,
+              opacity: el.backgroundOpacity,
+            }}
+          />
+        )}
+
+        {(el.locked || (isSelected && textLocked)) && (
+          <div
+            title="Text Box Locked"
+            className="absolute -top-2 -right-2 z-30 inline-flex items-center justify-center w-4 h-4 rounded-full bg-amber-900/85 text-white pointer-events-none shadow-xs"
+          >
+            <Lock className="w-2.5 h-2.5" />
+          </div>
+        )}
+
         {el.linkedPhotoBoxId && (isSelected || isLinkedPartner) && (
           <div className="absolute -top-5 left-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-medium pointer-events-none whitespace-nowrap">
             <Link2 className="w-2.5 h-2.5" />
@@ -576,6 +642,7 @@ export const SpreadCanvas: React.FC = () => {
           <textarea
             aria-label="Edit text box content"
             autoFocus
+            spellCheck={true}
             value={el.content}
             onBlur={() => setEditingTextId(null)}
             onChange={(e) =>
@@ -595,8 +662,9 @@ export const SpreadCanvas: React.FC = () => {
               textAlign: el.align,
               color: el.color,
               lineHeight: 1.45,
+              padding: `${Math.max(2, textPaddingPx)}px`,
             }}
-            className="w-full h-full bg-white/85 resize-none outline-none p-1 rounded-[2px]"
+            className="relative z-10 w-full h-full bg-white/85 resize-none outline-none rounded-[2px]"
           />
         ) : (
           <div
@@ -609,8 +677,9 @@ export const SpreadCanvas: React.FC = () => {
               textAlign: el.align,
               color: el.color,
               lineHeight: 1.45,
+              padding: `${Math.max(2, textPaddingPx)}px`,
             }}
-            className="w-full h-full whitespace-pre-wrap break-words overflow-hidden p-0.5"
+            className="relative z-10 w-full h-full whitespace-pre-wrap break-words overflow-hidden"
           >
             {el.content || (
               <span className="opacity-45 italic">Click to edit text…</span>
@@ -618,7 +687,7 @@ export const SpreadCanvas: React.FC = () => {
           </div>
         )}
 
-        {isSelected && !isEditing && (
+        {isSelected && !isEditing && !frameLocked && (
           <>
             <button
               type="button"
@@ -764,6 +833,95 @@ export const SpreadCanvas: React.FC = () => {
             }`}
           >
             {pageNumber}
+          </div>
+        )}
+
+        {/* 7-Position Margin Slots (Page Numbers, Margin Text, Flourishes) */}
+        {(() => {
+          const slots = page.marginSlots ?? activeBook.defaultMarginSlots;
+          if (!slots) return null;
+          return (Object.keys(slots) as MarginPosition[]).map((pos) => {
+            const cfg = slots[pos];
+            if (!cfg || cfg.kind === 'none') return null;
+            if (
+              cfg.visibilityMode === 'hide-if-photo-covers' &&
+              isMarginSlotCoveredByPhoto(
+                page,
+                pos,
+                format.trimWidthIn,
+                format.trimHeightIn,
+                side
+              )
+            ) {
+              return null;
+            }
+            const rect = getMarginSlotRect(
+              pos,
+              format.trimWidthIn,
+              format.trimHeightIn,
+              side
+            );
+            const fontSizePx = Math.max(8, ((cfg.fontSizePt ?? 9) / 72) * effectivePpi);
+            const isVertical = pos === 'outer-side';
+            const justify =
+              pos.endsWith('left')
+                ? 'justify-start'
+                : pos.endsWith('right')
+                ? 'justify-end'
+                : 'justify-center';
+
+            return (
+              <div
+                key={pos}
+                style={{
+                  left: rect.x * effectivePpi,
+                  top: rect.y * effectivePpi,
+                  width: rect.width * effectivePpi,
+                  height: rect.height * effectivePpi,
+                  color: cfg.color ?? theme.textMuted,
+                  fontFamily: theme.bodyFont,
+                  fontSize: `${fontSizePx}px`,
+                  writingMode: isVertical ? 'vertical-rl' : undefined,
+                  transform: isVertical && side === 'left' ? 'rotate(180deg)' : undefined,
+                }}
+                className={`absolute flex items-center ${justify} pointer-events-none select-none ${
+                  cfg.visibilityMode === 'always' ? 'z-30' : 'z-15'
+                }`}
+              >
+                {cfg.kind === 'page-number' && pageNumber !== null && (
+                  <span className="font-mono-tabular px-1 rounded bg-white/50">
+                    {pageNumber}
+                  </span>
+                )}
+                {cfg.kind === 'text' && (
+                  <span className="truncate opacity-85 tracking-wide">
+                    {cfg.text || activeBook.title}
+                  </span>
+                )}
+                {cfg.kind === 'flourish' && (() => {
+                  const fl = FLOURISH_LIBRARY[cfg.flourishId ?? 'classic-rule'];
+                  return (
+                    <svg
+                      viewBox={fl.viewBox}
+                      className="max-w-full max-h-full stroke-current fill-none opacity-85"
+                      strokeWidth={1.6}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d={fl.svgPath} />
+                    </svg>
+                  );
+                })()}
+              </div>
+            );
+          });
+        })()}
+
+        {/* Locked Page Indicator */}
+        {page.locked && (
+          <div className="absolute top-1.5 right-1.5 z-30 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-900/80 text-white text-[9px] font-medium pointer-events-none">
+            <Lock className="w-2.5 h-2.5" />
+            Page Locked
           </div>
         )}
 

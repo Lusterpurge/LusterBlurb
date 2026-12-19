@@ -73,6 +73,44 @@ export interface PhotoAsset {
   sizeBytes?: number;
 }
 
+export type MarginPosition =
+  | 'top-left'
+  | 'top-center'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-center'
+  | 'bottom-right'
+  | 'outer-side';
+
+export type FlourishId =
+  | 'botanical'
+  | 'classic-rule'
+  | 'corner-bracket'
+  | 'star-trio'
+  | 'heart'
+  | 'diamond-divider';
+
+export type MarginSlotKind = 'none' | 'page-number' | 'text' | 'flourish';
+
+export interface MarginSlotConfig {
+  kind: MarginSlotKind;
+  text?: string;
+  flourishId?: FlourishId;
+  color?: string;
+  fontSizePt?: number;
+  visibilityMode: 'always' | 'hide-if-photo-covers';
+}
+
+export type PageMarginSlots = Partial<Record<MarginPosition, MarginSlotConfig>>;
+
+export type ApplyScope = 'page' | 'section' | 'book';
+
+export interface BookLockState {
+  lockAllFrames: boolean; // Locks box positions & sizes (allows photo swap & text edit)
+  lockAllPhotos: boolean; // Locks photo boxes & photo swapping (allows text editing)
+  lockAllText: boolean;   // Locks text boxes & text editing
+}
+
 export interface PhotoBoxElement {
   id: string;
   type: 'photo';
@@ -84,6 +122,8 @@ export interface PhotoBoxElement {
   rotation: RotationDegrees;
   borderWidthIn: number;
   borderColor: string;
+  cornerRadiusIn?: number;
+  locked?: boolean;
   linkedCaptionId?: string;
 }
 
@@ -99,6 +139,12 @@ export interface TextBoxElement {
   underline: boolean;
   align: TextAlign;
   color: string;
+  backgroundColor?: string;
+  backgroundOpacity?: number; // 0..1
+  borderWidthIn?: number;
+  borderColor?: string;
+  paddingIn?: number;
+  locked?: boolean;
   linkedPhotoBoxId?: string;
   role?: 'title' | 'subtitle' | 'body' | 'caption' | 'toc-entry' | 'copyright' | 'spine';
 }
@@ -150,9 +196,11 @@ export interface BookPage {
   templateId: string;
   subsectionTitle?: string;
   tocAutoUpdate?: boolean;
+  locked?: boolean;
   background: PageBackground;
   pageNumber: PageNumberSettings;
   strips: PageStripSettings;
+  marginSlots?: PageMarginSlots;
   elements: PageElement[];
 }
 
@@ -243,6 +291,8 @@ export interface BookProject {
   paperType: PaperType;
   themeId: ThemeId;
   themeSelection?: BookThemeSelection;
+  locks?: BookLockState;
+  defaultMarginSlots?: PageMarginSlots;
   previewQuality?: PreviewQuality;
   latestEditionNumber?: number;
   pendingRecovery?: PendingRecoveryInfo;

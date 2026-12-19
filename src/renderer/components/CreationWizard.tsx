@@ -160,13 +160,12 @@ export const CreationWizard: React.FC<CreationWizardProps> = ({
     'subsection',
     'body',
   ]);
-  const [autoPopulate, setAutoPopulate] = useState(false);
+  const autoPopulate = false;
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const stepIndex = TABS.findIndex((t) => t.id === tab);
-  const canAutoPopulate =
-    stagedPhotos.length > 0 && includedSections.includes('body') && targetPageCount >= 4;
+  const canAutoPopulate = false; // Deferred until full smart layout engine is built
 
   const toggleSection = (sec: Exclude<SectionType, 'cover'>) => {
     setIncludedSections((prev) =>
@@ -1017,25 +1016,26 @@ export const CreationWizard: React.FC<CreationWizardProps> = ({
                 </div>
               </div>
 
-              {/* Prerequisite-Gated Auto-Populate */}
-              <div className="p-4 rounded-xl border border-stone-200 bg-stone-50 flex items-start justify-between gap-4">
+              {/* Auto-Populate (temporarily disabled pending full layout engine) */}
+              <div className="p-4 rounded-xl border border-stone-200 bg-stone-100/70 opacity-65 flex items-start justify-between gap-4">
                 <div className="space-y-1">
-                  <div className="text-xs font-semibold text-stone-900 flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4 text-amber-700" />
+                  <div className="text-xs font-semibold text-stone-700 flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-stone-400" />
                     Auto-Populate Main Body Pages
+                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-stone-200 text-stone-600">
+                      Coming Soon
+                    </span>
                   </div>
-                  <p className="text-[11px] text-stone-600">
-                    {canAutoPopulate
-                      ? `Automatically flows your ${stagedPhotos.length} imported photos into ${resolvedTheme.templateFamilyId} layouts (chronologically oldest → newest).`
-                      : 'Import at least 1 photo in Step 3 and include the Main Body section to enable Auto-Populate.'}
+                  <p className="text-[11px] text-stone-500">
+                    Temporarily disabled while a smarter layout engine is developed. Use manual placement or Smart Auto-Fill inside the Editing phase.
                   </p>
                 </div>
                 <input
                   type="checkbox"
-                  disabled={!canAutoPopulate}
-                  checked={autoPopulate && canAutoPopulate}
-                  onChange={(e) => setAutoPopulate(e.target.checked)}
-                  className="mt-1 h-4 w-4 rounded border-stone-300 text-amber-700 disabled:opacity-40 cursor-pointer"
+                  disabled
+                  checked={false}
+                  readOnly
+                  className="mt-1 h-4 w-4 rounded border-stone-300 text-stone-400 cursor-not-allowed"
                 />
               </div>
             </div>
