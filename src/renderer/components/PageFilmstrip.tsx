@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, BookOpen, Copy, Trash2 } from 'lucide-react';
+import { Plus, BookOpen, Copy, Trash2, MoreHorizontal } from 'lucide-react';
 import type { BookPage, PhotoAsset } from '../uiTypes';
 import { BLURB_FORMATS, buildSpreads } from '../lib/blurbSpecs';
 import { BOOK_THEMES } from '../lib/themesAndTemplates';
@@ -21,6 +21,7 @@ export const PageFilmstrip: React.FC = () => {
 
   const [pageActionMode, setPageActionMode] = useState<'add' | 'duplicate' | 'delete'>('add');
   const [pageActionTarget, setPageActionTarget] = useState<'page' | 'spread'>('page');
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const stripRef = useRef<HTMLDivElement>(null);
   const [scrollLeft, setScrollLeft] = useState(0);
   const [viewportWidth, setViewportWidth] = useState(1100);
@@ -305,76 +306,25 @@ export const PageFilmstrip: React.FC = () => {
             ? `Duplicate ${pageActionTarget === 'page' ? 'Page' : 'Spread'}`
             : `Delete ${pageActionTarget === 'page' ? 'Page' : 'Spread'}`;
 
+        const buttonText =
+          pageActionMode === 'add'
+            ? `Add ${pageActionTarget === 'page' ? 'Page' : 'Spread'}`
+            : pageActionMode === 'duplicate'
+            ? `Duplicate ${pageActionTarget === 'page' ? 'Page' : 'Spread'}`
+            : `Delete ${pageActionTarget === 'page' ? 'Page' : 'Spread'}`;
+
         return (
-          <div className="shrink-0 flex items-center gap-1.5 pl-2 border-l border-stone-200">
-            {/* Vertical Action Toggle: Add | Dup | Del */}
-            <div
-              role="group"
-              aria-label="Page action mode"
-              className="flex flex-col rounded-lg border border-stone-200 bg-stone-100 p-0.5 gap-0.5"
-            >
-              {(
-                [
-                  { id: 'add', label: 'Add' },
-                  { id: 'duplicate', label: 'Dup' },
-                  { id: 'delete', label: 'Del' },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setPageActionMode(m.id)}
-                  className={`px-2 py-0.5 rounded text-[10px] font-semibold leading-tight transition-colors cursor-pointer ${
-                    pageActionMode === m.id
-                      ? m.id === 'delete'
-                        ? 'bg-rose-600 text-white shadow-xs'
-                        : 'bg-white text-stone-900 shadow-xs'
-                      : 'text-stone-600 hover:text-stone-900'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Vertical Target Toggle: Page | Spread */}
-            <div
-              role="group"
-              aria-label="Page action target"
-              className="flex flex-col rounded-lg border border-stone-200 bg-stone-100 p-0.5 gap-0.5"
-            >
-              {(
-                [
-                  { id: 'page', label: 'Page' },
-                  { id: 'spread', label: 'Spread' },
-                ] as const
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setPageActionTarget(t.id)}
-                  className={`px-2 py-1 rounded text-[10px] font-semibold leading-tight transition-colors cursor-pointer ${
-                    pageActionTarget === t.id
-                      ? 'bg-white text-stone-900 shadow-xs'
-                      : 'text-stone-600 hover:text-stone-900'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Execute Button */}
+          <div className="relative shrink-0 flex items-center gap-1.5 pl-2 border-l border-stone-200">
+            {/* Primary Action Button (updates dynamically with popup selection) */}
             <button
               type="button"
               disabled={!canExecute}
               onClick={handleExecute}
               title={actionLabel}
-              aria-label={actionLabel}
-              className={`h-14 w-11 rounded-xl border flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
                 pageActionMode === 'delete'
                   ? 'border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700'
-                  : 'border-amber-500/80 bg-amber-50 hover:bg-amber-100 text-amber-900'
+                  : 'border-dashed border-amber-500/80 bg-amber-50/70 hover:bg-amber-100/80 text-amber-900'
               }`}
             >
               {pageActionMode === 'add' ? (
@@ -384,8 +334,101 @@ export const PageFilmstrip: React.FC = () => {
               ) : (
                 <Trash2 className="w-3.5 h-3.5" />
               )}
-              <span>Go</span>
+              <span>{buttonText}</span>
             </button>
+
+            {/* Small "More..." button opening popup with Add/Dup/Del & Page/Spread toggles */}
+            <button
+              type="button"
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              aria-label="More page actions"
+              aria-expanded={moreMenuOpen}
+              className={`inline-flex items-center gap-1 px-2 py-2.5 rounded-xl border text-[11px] font-medium transition-colors cursor-pointer ${
+                moreMenuOpen
+                  ? 'border-amber-500 bg-amber-50 text-amber-900'
+                  : 'border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-600'
+              }`}
+            >
+              <MoreHorizontal className="w-3.5 h-3.5" />
+              <span>More…</span>
+            </button>
+
+            {moreMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setMoreMenuOpen(false)}
+                />
+                <div
+                  role="dialog"
+                  aria-label="Configure page action"
+                  className="absolute bottom-full right-0 mb-2 w-56 bg-white rounded-xl border border-stone-200 shadow-xl p-3 z-40 space-y-2.5"
+                >
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                    Action Mode
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-stone-100 border border-stone-200">
+                    {(
+                      [
+                        { id: 'add', label: 'Add' },
+                        { id: 'duplicate', label: 'Duplicate' },
+                        { id: 'delete', label: 'Delete' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setPageActionMode(m.id)}
+                        className={`py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                          pageActionMode === m.id
+                            ? m.id === 'delete'
+                              ? 'bg-rose-600 text-white shadow-xs'
+                              : 'bg-white text-stone-900 shadow-xs'
+                            : 'text-stone-600 hover:text-stone-900'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 pt-0.5">
+                    Target
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-stone-100 border border-stone-200">
+                    {(
+                      [
+                        { id: 'page', label: 'Page' },
+                        { id: 'spread', label: 'Spread' },
+                      ] as const
+                    ).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setPageActionTarget(t.id)}
+                        className={`py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                          pageActionTarget === t.id
+                            ? 'bg-white text-stone-900 shadow-xs'
+                            : 'text-stone-600 hover:text-stone-900'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="pt-1 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setMoreMenuOpen(false)}
+                      className="px-2.5 py-1 rounded-md bg-amber-700 hover:bg-amber-800 text-white text-[11px] font-medium cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         );
       })()}

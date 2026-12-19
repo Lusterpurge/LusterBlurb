@@ -243,7 +243,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
   const updatePageStrips = useBookStore((s) => s.updatePageStrips);
   const applyMarginSlotsToScope = useBookStore((s) => s.applyMarginSlotsToScope);
   const applyElementStyleToScope = useBookStore((s) => s.applyElementStyleToScope);
-  const setFrameLockScope = useBookStore((s) => s.setFrameLockScope);
   const setElementLockScope = useBookStore((s) => s.setElementLockScope);
   const updateElement = useBookStore((s) => s.updateElement);
   const updateSpanned = useBookStore((s) => s.updateSpanned);
@@ -255,6 +254,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
 
   const [photoCountFilter, setPhotoCountFilter] = useState<'all' | '0' | '1' | '2' | '3' | '4'>('all');
   const [captionFilter, setCaptionFilter] = useState<'all' | 'with' | 'without'>('all');
+  const [selectedThemeId, setSelectedThemeId] = useState<ThemeId>(activeBook?.themeId ?? 'modern-gallery');
   const fontFileRef = useRef<HTMLInputElement>(null);
 
   const activePage = useMemo(
@@ -664,31 +664,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
               </div>
             ) : activePage ? (
               <>
-                {/* Page Header + Scoped Frame Lock */}
+                {/* Page Header */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold text-stone-900">
-                        Page {pageNumber} Settings
-                      </h3>
-                      <span className="text-[11px] font-mono-tabular text-stone-500">
-                        {pageNumber && pageNumber % 2 === 0 ? 'Left Page' : 'Right Page'}
-                      </span>
-                    </div>
-                    <ScopedLockButton
-                      isLocked={Boolean(
-                        activePage.framesLocked ||
-                          activePage.locked ||
-                          activeBook.locks?.lockAllFrames
-                      )}
-                      labelLocked="Frames Locked"
-                      labelUnlocked="Lock Frames"
-                      singular="page"
-                      plural="pages"
-                      onApplyLock={(nextLocked, scope) =>
-                        setFrameLockScope(activePage.id, nextLocked, scope)
-                      }
-                    />
+                    <h3 className="text-sm font-semibold text-stone-900">
+                      Page {pageNumber} Settings
+                    </h3>
+                    <span className="text-[11px] font-mono-tabular text-stone-500">
+                      {pageNumber && pageNumber % 2 === 0 ? 'Left Page' : 'Right Page'}
+                    </span>
                   </div>
 
                   {/* Section Type */}
@@ -1085,8 +1069,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     isLocked={Boolean(
                       selectedElement.locked || activeBook.locks?.lockAllPhotos
                     )}
-                    labelLocked="Photo Locked"
-                    labelUnlocked="Lock Photo"
+                    labelLocked="Unlock…"
+                    labelUnlocked="Lock…"
                     singular="photo box"
                     plural="photo boxes"
                     onApplyLock={(nextLocked, scope) =>
@@ -1308,8 +1292,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     isLocked={Boolean(
                       selectedElement.locked || activeBook.locks?.lockAllText
                     )}
-                    labelLocked="Text Locked"
-                    labelUnlocked="Lock Text"
+                    labelLocked="Unlock…"
+                    labelUnlocked="Lock…"
                     singular="text box"
                     plural="text boxes"
                     onApplyLock={(nextLocked, scope) =>
@@ -1739,19 +1723,26 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
             <div>
               <h3 className="text-sm font-semibold text-stone-900">Book Modern Theme</h3>
               <p className="text-xs text-stone-500 mt-0.5">
-                Updates paper tone, typography pairings, and cover accents across the entire book.
+                Pick a theme to preview/apply to this page, or use Apply to all… for a section or the entire book.
               </p>
             </div>
 
             <div className="space-y-2.5">
               {THEME_OPTIONS.map((id) => {
                 const t = BOOK_THEMES[id];
-                const active = activeBook.themeId === id;
+                const active = selectedThemeId === id;
                 return (
                   <button
                     key={id}
                     type="button"
-                    onClick={() => switchTheme(id)}
+                    onClick={() => {
+                      setSelectedThemeId(id);
+                      if (activePage) {
+                        switchTheme(id, 'page', activePage.id);
+                      } else {
+                        switchTheme(id, 'book');
+                      }
+                    }}
                     className={`w-full text-left rounded-xl border overflow-hidden transition-all cursor-pointer ${
                       active
                         ? 'border-amber-600 ring-1 ring-amber-600'
@@ -1792,6 +1783,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                 );
               })}
             </div>
+
+            <ApplyToAllButton
+              singular="page"
+              plural="pages"
+              onApply={(scope) =>
+                switchTheme(selectedThemeId, scope, activePage?.id)
+              }
+            />
           </div>
         )}
       </div>

@@ -160,7 +160,7 @@ interface BookStudioState {
   saveAsNewProjectWithFormat: (newFormatId: BlurbFormatId, newTitle: string) => Promise<boolean>;
   updateCover: (patch: Partial<CoverPanelContent>) => void;
   updateCoverOverride: (patch: Partial<CoverCalculatorOverride>) => void;
-  switchTheme: (themeId: ThemeId) => void;
+  switchTheme: (themeId: ThemeId, scope?: ApplyScope, pageId?: string) => void;
   addPhotos: (newPhotos: PhotoAsset[]) => void;
   addCustomFont: (fontName: string) => void;
   setPreviewQuality: (quality: PreviewQuality) => void;
@@ -660,32 +660,46 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       }))
     ),
 
-  switchTheme: (themeId) =>
+  switchTheme: (themeId, scope = 'book', pageId) =>
     set((s) =>
       commitBookMutation(s, (book) => {
         const nextTheme = BOOK_THEMES[themeId];
+        const targetPage = pageId ? book.pages.find((p) => p.id === pageId) : null;
         return {
           ...book,
-          themeId,
-          pages: book.pages.map((page) => ({
-            ...page,
-            elements: page.elements.map((el) => {
-              if (el.type === 'text') {
-                const fontFamily =
-                  el.role === 'title'
-                    ? nextTheme.headingFont
-                    : el.role === 'caption' || el.role === 'subtitle'
-                    ? nextTheme.captionFont
-                    : nextTheme.bodyFont;
-                const color =
-                  el.role === 'caption' || el.role === 'subtitle' || el.role === 'copyright'
-                    ? nextTheme.textMuted
-                    : nextTheme.textPrimary;
-                return { ...el, fontFamily, color };
-              }
-              return el;
-            }),
-          })),
+          themeId: scope === 'book' ? themeId : book.themeId,
+          pages: book.pages.map((page) => {
+            const matches =
+              scope === 'book'
+                ? true
+                : scope === 'section'
+                ? Boolean(targetPage && page.section === targetPage.section)
+                : Boolean(pageId && page.id === pageId);
+            if (!matches) return page;
+            return {
+              ...page,
+              background:
+                scope === 'book'
+                  ? page.background
+                  : { mode: 'solid', color: nextTheme.pageBg },
+              elements: page.elements.map((el) => {
+                if (el.type === 'text') {
+                  const fontFamily =
+                    el.role === 'title'
+                      ? nextTheme.headingFont
+                      : el.role === 'caption' || el.role === 'subtitle'
+                      ? nextTheme.captionFont
+                      : nextTheme.bodyFont;
+                  const color =
+                    el.role === 'caption' || el.role === 'subtitle' || el.role === 'copyright'
+                      ? nextTheme.textMuted
+                      : nextTheme.textPrimary;
+                  return { ...el, fontFamily, color };
+                }
+                return { ...el, borderColor: nextTheme.borderDefault };
+              }),
+            };
+          }),
         };
       })
     ),

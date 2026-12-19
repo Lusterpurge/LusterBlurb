@@ -1,5 +1,12 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.3u] - 2026-12-19
+### Changed
+- **Lock Buttons, Theme Scope & Filmstrip `More…` Popup Polish:**
+  - Simplified Element lock buttons to `Lock…` / `Unlock…` with lock icon, and removed the redundant `Lock Frames` button from the **Page** tab.
+  - Added per-page / per-section / per-book **`Apply to all…`** scoping to the **Theme** tab (`switchTheme(themeId, scope, pageId)`).
+  - Updated the Filmstrip action control to a large dynamic **`Add Page`** button paired with a compact **`More…`** button that opens a popup to switch between `[Add | Duplicate | Delete]` and `[Page | Spread]`.
+
 ## [0.2.2u] - 2026-12-19
 ### Changed
 - **Editing Panel & Filmstrip UX Polish:**
