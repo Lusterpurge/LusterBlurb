@@ -10,7 +10,7 @@ import {
   rebuildBookPreviews,
   PhotoBatchProgress,
 } from '../src/main/photoManager';
-import { BACKUPS_DIR, PROJECT_FILENAME } from '../src/main/projectStore';
+import { BACKUPS_DIR } from '../src/main/projectStore';
 import { pushCoalescedHistory, MAX_HISTORY } from '../src/renderer/store/bookStore';
 import { syncAutoTocPages } from '../src/renderer/lib/blurbSpecs';
 import type { BookPage } from '../src/renderer/uiTypes';
@@ -193,27 +193,31 @@ describe('Backend Hardening & 220-Page / 12+ MP Scalability Suite', () => {
     }
 
     const backups = await queue.listBackups('book-stress-220');
-    expect(backups).toHaveLength(10); // Pruned oldest 2
+    expect(backups).toHaveLength(3); // Retains 3 most recent manual saves per version scope
 
     // Verify gzip compression significantly shrinks the 220-page JSON
-    const rawSize = (await fs.stat(path.join(folderPath, PROJECT_FILENAME))).size;
+    const rawSize = (await fs.stat(path.join(folderPath, 'Grand-Family-Anthology-Rev-1.booksmith'))).size;
     expect(backups[0].sizeBytes).toBeLessThan(rawSize * 0.25);
 
-    // Intentionally corrupt primary project.json (simulating power-loss truncation)
-    await fs.writeFile(path.join(folderPath, PROJECT_FILENAME), '{"id":"corrupted', 'utf-8');
+    // Intentionally corrupt primary .booksmith save file (simulating power-loss truncation)
+    await fs.writeFile(
+      path.join(folderPath, 'Grand-Family-Anthology-Rev-1.booksmith'),
+      '{"id":"corrupted',
+      'utf-8'
+    );
 
-    // loadBookSafe must automatically recover the intact 220-page book from the newest backup
+    // loadBookSafe must automatically recover the intact 220-page book from the newest manual snapshot
     const recovered = await queue.loadBookSafe('book-stress-220');
     expect(recovered).not.toBeNull();
     expect(recovered!.recoveredFromBackup).toBe(true);
-    expect(recovered!.backupFilename).toMatch(/^backup-.*\.json\.gz$/);
+    expect(recovered!.backupFilename).toMatch(/^manual-.*\.json\.gz$/);
     expect((recovered!.project.pages as unknown[]).length).toBe(220);
 
-    // Verify auto rolling backups stay <= 10 (plus 1 tagged recovery-*.json.gz snapshot)
-    const autoBackupFiles = (await fs.readdir(path.join(folderPath, BACKUPS_DIR))).filter(
-      (f) => f.startsWith('backup-') && f.endsWith('.json.gz')
+    // Verify manual snapshots stay <= 3 for this version scope
+    const manualFiles = (await fs.readdir(path.join(folderPath, BACKUPS_DIR))).filter(
+      (f) => f.startsWith('manual-') && f.endsWith('.json.gz')
     );
-    expect(autoBackupFiles.length).toBeLessThanOrEqual(10);
+    expect(manualFiles.length).toBeLessThanOrEqual(3);
   });
 
   it('imports a 12 MP (4000x3000) photo into 3 tiers, supports Optimize Library downscaling, and cancels cleanly', async () => {

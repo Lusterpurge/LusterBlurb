@@ -1,6 +1,8 @@
 export type BookVersionKind =
   | 'edition'
   | 'alternate'
+  | 'manual'
+  | 'autosave'
   | 'auto'
   | 'open'
   | 'pre-restore'
@@ -12,13 +14,21 @@ export interface BookVersionMeta {
   kind: BookVersionKind;
   label: string;
   description?: string;
-  editionNumber?: number; // Linear 1, 2, 3... for kind === 'edition'
+  editionNumber?: number;       // Linear 1, 2, 3... for kind === 'edition'
   parentEditionNumber?: number;
-  pinned: boolean; // True for editions, alternates, pre-restore, recovery
+  versionScope?: number;        // 0 = pre-publish draft, 1 = Ed 1, 2 = Ed 2 (keeps 3 recent manual saves per version)
+  pinned: boolean;              // True for editions, alternates, pre-restore, recovery
   createdAtIso: string;
   sizeBytes: number;
   pageCount: number;
   photoCount: number;
+  placedPhotoCount: number;
+  title: string;
+}
+
+export interface AutosaveRecoveryMeta {
+  savedAtIso: string;
+  pageCount: number;
   placedPhotoCount: number;
   title: string;
 }

@@ -11,14 +11,49 @@ import { SCHEMA_VERSION } from '../shared/version';
 import { getThemeById } from '../shared/themes';
 import { PAGE_TEMPLATES, instantiateTemplateElements } from '../shared/templates';
 
+export const BOOKSMITH_EXTENSION = '.booksmith';
 export const PROJECT_FILENAME = 'project.json';
 export const SUMMARY_FILENAME = 'summary.json';
+export const AUTOSAVE_FILENAME = 'autosave.json.gz';
+export const AUTOSAVE_META_FILENAME = 'autosave-meta.json';
 export const PHOTOS_DIR = 'photos';
 export const PREVIEWS_DIR = 'previews';
 export const THUMBNAILS_DIR = 'thumbnails';
 export const BACKUPS_DIR = 'backups';
 export const FONTS_DIR = 'fonts';
 export const EXPORTS_DIR = 'exports';
+
+/**
+ * Finds the primary save file inside a book folder.
+ * Prefers `*.booksmith` (human-recognizable plain JSON save file), falling back to legacy `project.json`.
+ */
+export async function findPrimarySaveFile(folderPath: string): Promise<string | null> {
+  try {
+    const entries = await fs.readdir(folderPath, { withFileTypes: true });
+    const booksmithFile = entries.find(
+      (e) => e.isFile() && e.name.toLowerCase().endsWith(BOOKSMITH_EXTENSION)
+    );
+    if (booksmithFile) {
+      return path.join(folderPath, booksmithFile.name);
+    }
+    const legacyFile = entries.find((e) => e.isFile() && e.name === PROJECT_FILENAME);
+    if (legacyFile) {
+      return path.join(folderPath, legacyFile.name);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function getBooksmithFilename(title: string): string {
+  const slug = title
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
+    .replace(/\s+/g, '-')
+    .slice(0, 64);
+  return `${slug || 'Untitled-Book'}${BOOKSMITH_EXTENSION}`;
+}
 
 function sanitizeFolderName(title: string): string {
   const cleaned = title

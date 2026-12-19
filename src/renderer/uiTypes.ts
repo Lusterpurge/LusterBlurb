@@ -41,7 +41,7 @@ export interface RectInches {
 }
 
 export type PreviewQuality = 'performance' | 'balanced' | 'high';
-export type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error';
+export type SaveStatus = 'saved' | 'dirty' | 'autosaving' | 'saving' | 'error';
 
 export interface PhotoBatchProgress {
   phase: 'scanning' | 'importing' | 'optimizing' | 'complete' | 'cancelled';
@@ -197,6 +197,7 @@ export interface CustomLayoutPreset {
 }
 
 export type {
+  AutosaveRecoveryMeta,
   BookVersionKind,
   BookVersionMeta,
   BookDiffSummary,

@@ -5,21 +5,26 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import {
+  AUTOSAVE_FILENAME,
+  AUTOSAVE_META_FILENAME,
   BACKUPS_DIR,
   FONTS_DIR,
   PHOTOS_DIR,
   PREVIEWS_DIR,
-  PROJECT_FILENAME,
   SUMMARY_FILENAME,
   THUMBNAILS_DIR,
+  findPrimarySaveFile,
+  getBooksmithFilename,
 } from './projectStore';
 import {
   BookIndex,
   ensureBookDirectories,
   extractSummaryFromRawProject,
   rewriteProjectMediaUrls,
+  stripMediaUrlsToRelative,
 } from './bookIndex';
 import {
+  AutosaveRecoveryMeta,
   BookVersionKind,
   BookVersionMeta,
   DiffableBook,
@@ -31,11 +36,14 @@ const gunzipAsync = promisify(zlib.gunzip);
 
 const VERSIONS_INDEX_FILENAME = 'versions-index.json';
 const RETRYABLE_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'EMFILE']);
+export const MAX_MANUAL_SAVES_PER_VERSION = 3;
 
 export interface SaveQueueOptions {
-  /** Minimum interval between automatic rolling gzip backups (default: 5 minutes) */
+  /** Maximum manual save snapshots retained per version scope (default: 3) */
+  maxManualSavesPerVersion?: number;
+  /** Legacy option retained for compatibility with older tests */
   backupIntervalMs?: number;
-  /** Maximum rolling AUTO backups retained per book (default: 10). Editions & Alternates are never pruned. */
+  /** Legacy option retained for compatibility */
   maxBackups?: number;
 }
 
@@ -47,9 +55,12 @@ export interface BackupEntry {
 
 export interface LoadBookResult {
   folderPath: string;
+  saveFilePath?: string;
   project: Record<string, unknown>;
   recoveredFromBackup: boolean;
   backupFilename?: string;
+  hasAutosaveRecovery?: boolean;
+  autosaveMeta?: AutosaveRecoveryMeta;
 }
 
 export interface BookDiskSizeEstimate {
@@ -62,9 +73,6 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/**
- * Atomic compact-JSON write with fsync and Windows EPERM/EBUSY retry backoff.
- */
 export async function writeFileAtomic(filePath: string, payload: string | Buffer): Promise<void> {
   const dir = path.dirname(filePath);
   await fs.mkdir(dir, { recursive: true });
@@ -97,10 +105,6 @@ export async function writeFileAtomic(filePath: string, payload: string | Buffer
   throw lastErr;
 }
 
-/**
- * Copies a file using OS Copy-on-Write (APFS clonefile on macOS via COPYFILE_FICLONE)
- * with transparent fallback to a full independent byte copy on Windows / non-CoW drives.
- */
 export async function copyFileWithCowFallback(srcPath: string, destPath: string): Promise<void> {
   try {
     await fs.copyFile(srcPath, destPath, fsConstants.COPYFILE_FICLONE);
@@ -143,7 +147,7 @@ async function computeDirSizeBytes(dirPath: string): Promise<number> {
       }
     }
   } catch {
-    // Missing directory is 0 bytes
+    // Missing dir is 0 bytes
   }
   return total;
 }
@@ -156,28 +160,47 @@ function formatBackupTimestamp(date = new Date()): string {
   );
 }
 
+/**
+ * Computes the active version scope:
+ * - 0 before Edition 1 is published (draft)
+ * - latestEditionNumber + 1 after Edition 1 is published (e.g. working on Edition 2 Draft)
+ */
+export function getActiveVersionScope(project: Record<string, unknown>): number {
+  const latest =
+    typeof project.latestEditionNumber === 'number' && project.latestEditionNumber > 0
+      ? project.latestEditionNumber
+      : 0;
+  return latest === 0 ? 0 : latest + 1;
+}
+
 interface PendingJob {
   titleHint: string;
   project: Record<string, unknown>;
-  forceBackup: boolean;
+  recordManualSnapshot: boolean;
   resolvers: Array<{
-    resolve: (result: { folderPath: string; bytesWritten: number; backupCreated: boolean }) => void;
+    resolve: (result: {
+      folderPath: string;
+      saveFilePath: string;
+      bytesWritten: number;
+      backupCreated: boolean;
+      savedAtIso: string;
+    }) => void;
     reject: (err: unknown) => void;
   }>;
 }
 
 /**
- * Single-flight, coalescing, crash-safe SaveQueue & 3-Tier Version Manager:
- * - Editions (permanent linear published milestones)
- * - Alternate Versions (permanent user-described branches)
- * - Rolling Auto-Backups (5-minute gzipped snapshots, capped at 10) + Tagged Crash Recovery
+ * Single-flight, crash-safe SaveQueue & 3-Tier Version Manager:
+ * - Primary save file: `<BookTitle>.booksmith` (plain compact JSON with strictly relative media paths)
+ * - Manual Saves: official writes + retains 3 most recent manual saves per version scope
+ * - Temporary Autosave: single `backups/autosave.json.gz` strictly for unexpected quit recovery,
+ *   NEVER overwriting `.booksmith`, cleared on manual save or clean "Don't Save" exit
+ * - Published Editions (permanent linear Ed. 1, Ed. 2...) & Alternate Versions (permanent user-described)
  */
 export class SaveQueue {
-  private readonly backupIntervalMs: number;
-  private readonly maxBackups: number;
+  private readonly maxManualSavesPerVersion: number;
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly pending = new Map<string, PendingJob>();
-  private readonly lastBackupAt = new Map<string, number>();
 
   public totalDiskWrites = 0;
 
@@ -185,28 +208,80 @@ export class SaveQueue {
     private readonly bookIndex: BookIndex,
     options: SaveQueueOptions = {}
   ) {
-    this.backupIntervalMs = options.backupIntervalMs ?? 5 * 60 * 1000;
-    this.maxBackups = options.maxBackups ?? 10;
+    this.maxManualSavesPerVersion =
+      options.maxManualSavesPerVersion ?? MAX_MANUAL_SAVES_PER_VERSION;
   }
 
+  private async resolveSaveFilePath(folderPath: string, titleHint: string): Promise<string> {
+    const existing = await findPrimarySaveFile(folderPath);
+    if (existing && existing.toLowerCase().endsWith('.booksmith')) {
+      return existing;
+    }
+    // New book or migrating from legacy project.json -> write `<Title>.booksmith`
+    return path.join(folderPath, getBooksmithFilename(titleHint));
+  }
+
+  /**
+   * Explicit manual save: writes `<Title>.booksmith` (with relative photo paths),
+   * updates `summary.json`, records a manual save snapshot (keeping 3 most recent per version),
+   * and clears any temporary autosave file.
+   */
+  manualSave(
+    bookId: string,
+    titleHint: string,
+    project: Record<string, unknown>
+  ): Promise<{
+    folderPath: string;
+    saveFilePath: string;
+    bytesWritten: number;
+    backupCreated: boolean;
+    savedAtIso: string;
+  }> {
+    return this.enqueueSaveInternal(bookId, titleHint, project, true);
+  }
+
+  /**
+   * Writes official save file. Used by tests/createBook/manual saves.
+   */
   enqueueSave(
     bookId: string,
     titleHint: string,
     project: Record<string, unknown>,
-    forceBackup = false
-  ): Promise<{ folderPath: string; bytesWritten: number; backupCreated: boolean }> {
+    recordManualSnapshot = true
+  ): Promise<{
+    folderPath: string;
+    saveFilePath: string;
+    bytesWritten: number;
+    backupCreated: boolean;
+    savedAtIso: string;
+  }> {
+    return this.enqueueSaveInternal(bookId, titleHint, project, recordManualSnapshot);
+  }
+
+  private enqueueSaveInternal(
+    bookId: string,
+    titleHint: string,
+    project: Record<string, unknown>,
+    recordManualSnapshot: boolean
+  ): Promise<{
+    folderPath: string;
+    saveFilePath: string;
+    bytesWritten: number;
+    backupCreated: boolean;
+    savedAtIso: string;
+  }> {
     return new Promise((resolve, reject) => {
       const existing = this.pending.get(bookId);
       if (existing) {
         existing.titleHint = titleHint;
         existing.project = project;
-        existing.forceBackup = existing.forceBackup || forceBackup;
+        existing.recordManualSnapshot = existing.recordManualSnapshot || recordManualSnapshot;
         existing.resolvers.push({ resolve, reject });
       } else {
         this.pending.set(bookId, {
           titleHint,
           project,
-          forceBackup,
+          recordManualSnapshot,
           resolvers: [{ resolve, reject }],
         });
       }
@@ -226,11 +301,11 @@ export class SaveQueue {
       this.pending.delete(bookId);
 
       try {
-        const result = await this.executeWrite(
+        const result = await this.executeManualWrite(
           bookId,
           job.titleHint,
           job.project,
-          job.forceBackup
+          job.recordManualSnapshot
         );
         for (const r of job.resolvers) r.resolve(result);
       } catch (err) {
@@ -239,21 +314,34 @@ export class SaveQueue {
     }
   }
 
-  private async executeWrite(
+  private async executeManualWrite(
     bookId: string,
     titleHint: string,
     project: Record<string, unknown>,
-    forceBackup: boolean
-  ): Promise<{ folderPath: string; bytesWritten: number; backupCreated: boolean }> {
+    recordManualSnapshot: boolean
+  ): Promise<{
+    folderPath: string;
+    saveFilePath: string;
+    bytesWritten: number;
+    backupCreated: boolean;
+    savedAtIso: string;
+  }> {
     const folderPath = await this.bookIndex.resolveOrCreateFolder(bookId, titleHint);
     await ensureBookDirectories(folderPath);
 
-    const compactJson = JSON.stringify(project);
-    const projectPath = path.join(folderPath, PROJECT_FILENAME);
-    await writeFileAtomic(projectPath, compactJson);
+    const savedAtIso = new Date().toISOString();
+    const portableProject = stripMediaUrlsToRelative({
+      ...project,
+      updatedAt: savedAtIso,
+      pendingRecovery: undefined,
+    });
+
+    const compactJson = JSON.stringify(portableProject);
+    const saveFilePath = await this.resolveSaveFilePath(folderPath, titleHint);
+    await writeFileAtomic(saveFilePath, compactJson);
     this.totalDiskWrites += 1;
 
-    const summary = extractSummaryFromRawProject(project, folderPath);
+    const summary = extractSummaryFromRawProject(portableProject, folderPath);
     if (summary) {
       await writeFileAtomic(
         path.join(folderPath, SUMMARY_FILENAME),
@@ -262,25 +350,108 @@ export class SaveQueue {
     }
 
     let backupCreated = false;
-    const now = Date.now();
-    const lastAt = this.lastBackupAt.get(bookId) ?? 0;
-    if (forceBackup || now - lastAt >= this.backupIntervalMs) {
-      const meta = await this.writeSnapshot(folderPath, project, compactJson, {
-        kind: 'auto',
-        label: 'Automatic Backup',
+    if (recordManualSnapshot) {
+      const versionScope = getActiveVersionScope(portableProject);
+      const label =
+        versionScope === 0 ? 'Manual Save (Draft)' : `Manual Save (Ed. ${versionScope} Draft)`;
+      const meta = await this.writeSnapshot(folderPath, portableProject, compactJson, {
+        kind: 'manual',
+        label,
+        versionScope,
         pinned: false,
       });
-      if (meta) {
-        backupCreated = true;
-        this.lastBackupAt.set(bookId, now);
-      }
+      backupCreated = Boolean(meta);
     }
+
+    // Overwriting/clearing temporary autosave on every manual save
+    await this.clearTempAutosaveByFolder(folderPath);
 
     return {
       folderPath,
+      saveFilePath,
       bytesWritten: Buffer.byteLength(compactJson, 'utf-8'),
       backupCreated,
+      savedAtIso,
     };
+  }
+
+  /**
+   * Writes ONLY the temporary recovery autosave (`backups/autosave.json.gz`).
+   * NEVER touches the user's official `.booksmith` save file!
+   */
+  async writeTempAutosave(
+    bookId: string,
+    titleHint: string,
+    project: Record<string, unknown>
+  ): Promise<AutosaveRecoveryMeta> {
+    const folderPath = await this.bookIndex.resolveOrCreateFolder(bookId, titleHint);
+    await ensureBookDirectories(folderPath);
+
+    const backupsDir = path.join(folderPath, BACKUPS_DIR);
+    await fs.mkdir(backupsDir, { recursive: true });
+
+    const savedAtIso = new Date().toISOString();
+    const portableProject = stripMediaUrlsToRelative(project);
+    const compactJson = JSON.stringify(portableProject);
+    const gzBuffer = await gzipAsync(Buffer.from(compactJson, 'utf-8'), {
+      level: zlib.constants.Z_DEFAULT_COMPRESSION,
+    });
+
+    await writeFileAtomic(path.join(backupsDir, AUTOSAVE_FILENAME), gzBuffer);
+
+    const meta: AutosaveRecoveryMeta = {
+      savedAtIso,
+      pageCount: Array.isArray(portableProject.pages) ? portableProject.pages.length : 0,
+      placedPhotoCount: countPlacedPhotos(portableProject as unknown as DiffableBook),
+      title: typeof portableProject.title === 'string' ? portableProject.title : titleHint,
+    };
+    await writeFileAtomic(path.join(backupsDir, AUTOSAVE_META_FILENAME), JSON.stringify(meta));
+    return meta;
+  }
+
+  private async clearTempAutosaveByFolder(folderPath: string): Promise<void> {
+    const backupsDir = path.join(folderPath, BACKUPS_DIR);
+    await Promise.all([
+      fs.unlink(path.join(backupsDir, AUTOSAVE_FILENAME)).catch(() => {}),
+      fs.unlink(path.join(backupsDir, AUTOSAVE_META_FILENAME)).catch(() => {}),
+    ]);
+  }
+
+  async clearTempAutosave(bookId: string): Promise<void> {
+    const folderPath = await this.bookIndex.getFolderForBook(bookId);
+    if (!folderPath) return;
+    await this.clearTempAutosaveByFolder(folderPath);
+  }
+
+  private async readTempAutosaveMeta(folderPath: string): Promise<AutosaveRecoveryMeta | null> {
+    const backupsDir = path.join(folderPath, BACKUPS_DIR);
+    try {
+      await fs.access(path.join(backupsDir, AUTOSAVE_FILENAME));
+      const raw = await fs.readFile(path.join(backupsDir, AUTOSAVE_META_FILENAME), 'utf-8');
+      return JSON.parse(raw) as AutosaveRecoveryMeta;
+    } catch {
+      return null;
+    }
+  }
+
+  async recoverAutosave(bookId: string): Promise<LoadBookResult | null> {
+    const folderPath = await this.bookIndex.getFolderForBook(bookId);
+    if (!folderPath) return null;
+    const autosavePath = path.join(folderPath, BACKUPS_DIR, AUTOSAVE_FILENAME);
+    try {
+      const gz = await fs.readFile(autosavePath);
+      const raw = (await gunzipAsync(gz)).toString('utf-8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const hydrated = rewriteProjectMediaUrls(parsed, folderPath);
+      return {
+        folderPath,
+        project: hydrated,
+        recoveredFromBackup: true,
+        backupFilename: AUTOSAVE_FILENAME,
+      };
+    } catch {
+      return null;
+    }
   }
 
   private async readVersionIndex(folderPath: string): Promise<BookVersionMeta[]> {
@@ -295,10 +466,11 @@ export class SaveQueue {
       indexed = [];
     }
 
-    // Reconcile with actual files on disk (handles legacy backup-*.json.gz files gracefully)
     let filesOnDisk: Set<string>;
     try {
-      const names = (await fs.readdir(backupsDir)).filter((f) => f.endsWith('.json.gz'));
+      const names = (await fs.readdir(backupsDir)).filter(
+        (f) => f.endsWith('.json.gz') && f !== AUTOSAVE_FILENAME
+      );
       filesOnDisk = new Set(names);
     } catch {
       return [];
@@ -314,8 +486,8 @@ export class SaveQueue {
       try {
         const stat = await fs.stat(path.join(backupsDir, filename));
         const edMatch = /^edition-(\d+)-/.exec(filename);
-        let kind: BookVersionKind = 'auto';
-        let label = 'Automatic Backup';
+        let kind: BookVersionKind = 'manual';
+        let label = 'Saved Version';
         let pinned = false;
         let editionNumber: number | undefined;
 
@@ -344,6 +516,7 @@ export class SaveQueue {
           kind,
           label,
           editionNumber,
+          versionScope: 0,
           pinned,
           createdAtIso: stat.mtime.toISOString(),
           sizeBytes: stat.size,
@@ -380,6 +553,7 @@ export class SaveQueue {
       description?: string;
       editionNumber?: number;
       parentEditionNumber?: number;
+      versionScope?: number;
       pinned: boolean;
     }
   ): Promise<BookVersionMeta | null> {
@@ -394,13 +568,16 @@ export class SaveQueue {
           ? `edition-${metaInput.editionNumber ?? 1}`
           : metaInput.kind === 'alternate'
             ? 'alt'
-            : metaInput.kind === 'pre-restore'
-              ? 'prerestore'
-              : metaInput.kind === 'recovery'
-                ? 'recovery'
-                : 'backup';
+            : metaInput.kind === 'manual'
+              ? `manual-v${metaInput.versionScope ?? 0}`
+              : metaInput.kind === 'pre-restore'
+                ? 'prerestore'
+                : metaInput.kind === 'recovery'
+                  ? 'recovery'
+                  : 'backup';
       const filename = `${prefix}-${stamp}-${rand}.json.gz`;
 
+      // Read index BEFORE writing the new file so reconciliation never duplicates it
       const index = await this.readVersionIndex(folderPath);
 
       const gzBuffer = await gzipAsync(Buffer.from(compactJson, 'utf-8'), {
@@ -417,6 +594,7 @@ export class SaveQueue {
         description: metaInput.description,
         editionNumber: metaInput.editionNumber,
         parentEditionNumber: metaInput.parentEditionNumber,
+        versionScope: metaInput.versionScope,
         pinned: metaInput.pinned,
         createdAtIso: new Date().toISOString(),
         sizeBytes: gzBuffer.byteLength,
@@ -428,7 +606,7 @@ export class SaveQueue {
 
       const deduped = index.filter((item) => item.filename !== filename);
       deduped.unshift(entry);
-      const pruned = await this.pruneAutoBackups(folderPath, deduped);
+      const pruned = await this.pruneSnapshots(folderPath, deduped);
       await this.writeVersionIndex(folderPath, pruned);
       return entry;
     } catch (err) {
@@ -438,30 +616,30 @@ export class SaveQueue {
   }
 
   /**
-   * Prunes ONLY unpinned automatic backups ('auto' / 'open') beyond maxBackups.
-   * Permanent Editions, Alternate Versions, Pre-Restore, and Recovery snapshots are NEVER auto-pruned.
+   * Retains ONLY the 3 most recent manual saves per version scope (`versionScope`).
+   * Published Editions, Alternate Versions, Pre-Restore, and Recovery snapshots are NEVER auto-pruned.
    */
-  private async pruneAutoBackups(
+  private async pruneSnapshots(
     folderPath: string,
     index: BookVersionMeta[]
   ): Promise<BookVersionMeta[]> {
     const backupsDir = path.join(folderPath, BACKUPS_DIR);
-    let autoSeen = 0;
+    const manualCountByScope = new Map<number, number>();
     const keep: BookVersionMeta[] = [];
     const remove: BookVersionMeta[] = [];
 
     for (const item of index) {
-      const isAutoRotatable =
-        !item.pinned &&
-        (item.kind === 'auto' || item.kind === 'open') &&
-        item.filename.startsWith('backup-');
-      if (!isAutoRotatable) {
-        keep.push(item);
-      } else if (autoSeen < this.maxBackups) {
-        autoSeen += 1;
-        keep.push(item);
+      if (item.kind === 'manual' && !item.pinned && item.filename.startsWith('manual-')) {
+        const scope = item.versionScope ?? 0;
+        const seen = manualCountByScope.get(scope) ?? 0;
+        if (seen < this.maxManualSavesPerVersion) {
+          manualCountByScope.set(scope, seen + 1);
+          keep.push(item);
+        } else {
+          remove.push(item);
+        }
       } else {
-        remove.push(item);
+        keep.push(item);
       }
     }
 
@@ -479,7 +657,6 @@ export class SaveQueue {
     return this.readVersionIndex(folderPath);
   }
 
-  /** Backward-compatible helper returning auto/all backup entries */
   async listBackups(bookId: string): Promise<BackupEntry[]> {
     const versions = await this.listVersions(bookId);
     return versions.map((v) => ({
@@ -489,10 +666,6 @@ export class SaveQueue {
     }));
   }
 
-  /**
-   * Publishes a permanent linear Edition (Ed. 1 -> Ed. 2 -> Ed. 3...), stamps
-   * latestEditionNumber onto project.json & summary.json, and clears pending recovery.
-   */
   async publishEdition(
     bookId: string,
     notes: string,
@@ -513,38 +686,43 @@ export class SaveQueue {
     const nextEdition = Math.max(highestIndexed, currentEd) + 1;
     const parentEditionNumber = nextEdition > 1 ? nextEdition - 1 : undefined;
 
-    const updatedProject: Record<string, unknown> = {
+    const portableProject = stripMediaUrlsToRelative({
       ...project,
       latestEditionNumber: nextEdition,
       pendingRecovery: undefined,
       updatedAt: new Date().toISOString(),
-    };
+    });
 
-    const compactJson = JSON.stringify(updatedProject);
-    await writeFileAtomic(path.join(folderPath, PROJECT_FILENAME), compactJson);
-    const summary = extractSummaryFromRawProject(updatedProject, folderPath);
+    const compactJson = JSON.stringify(portableProject);
+    const saveFilePath = await this.resolveSaveFilePath(folderPath, titleHint);
+    await writeFileAtomic(saveFilePath, compactJson);
+    const summary = extractSummaryFromRawProject(portableProject, folderPath);
     if (summary) {
       await writeFileAtomic(path.join(folderPath, SUMMARY_FILENAME), JSON.stringify(summary));
     }
 
-    const meta = await this.writeSnapshot(folderPath, updatedProject, compactJson, {
+    const meta = await this.writeSnapshot(folderPath, portableProject, compactJson, {
       kind: 'edition',
       label: `Edition ${nextEdition}`,
       description: notes.trim() || undefined,
       editionNumber: nextEdition,
       parentEditionNumber,
+      versionScope: nextEdition,
       pinned: true,
     });
     if (!meta) {
       throw new Error('Failed to write Edition snapshot.');
     }
 
-    return { meta, latestEditionNumber: nextEdition, project: updatedProject };
+    await this.clearTempAutosaveByFolder(folderPath);
+
+    return {
+      meta,
+      latestEditionNumber: nextEdition,
+      project: rewriteProjectMediaUrls(portableProject, folderPath),
+    };
   }
 
-  /**
-   * Saves a permanent user-described Alternate Version inside the book folder (zero photo duplication).
-   */
   async createAlternateVersion(
     bookId: string,
     label: string,
@@ -556,12 +734,14 @@ export class SaveQueue {
     const folderPath = await this.bookIndex.resolveOrCreateFolder(bookId, titleHint);
     await ensureBookDirectories(folderPath);
 
+    const portableProject = stripMediaUrlsToRelative(project);
     const cleanLabel = label.trim() || 'Alternate Version';
-    const compactJson = JSON.stringify(project);
-    const meta = await this.writeSnapshot(folderPath, project, compactJson, {
+    const compactJson = JSON.stringify(portableProject);
+    const meta = await this.writeSnapshot(folderPath, portableProject, compactJson, {
       kind: 'alternate',
       label: cleanLabel,
       description: description.trim() || undefined,
+      versionScope: getActiveVersionScope(portableProject),
       pinned: true,
     });
     if (!meta) {
@@ -585,7 +765,7 @@ export class SaveQueue {
     const versions = await this.readVersionIndex(folderPath);
     const meta = versions.find((v) => v.filename === safeName) ?? null;
 
-    return { meta, project: parsed };
+    return { meta, project: rewriteProjectMediaUrls(parsed, folderPath) };
   }
 
   async renameVersion(
@@ -626,10 +806,6 @@ export class SaveQueue {
     await this.writeVersionIndex(folderPath, next);
   }
 
-  /**
-   * Restores any Edition, Alternate, Backup, or Recovery snapshot safely:
-   * automatically writes a permanent 'pre-restore' safety snapshot of current project.json first!
-   */
   async restoreVersion(
     bookId: string,
     backupFilename: string,
@@ -641,9 +817,8 @@ export class SaveQueue {
 
     const safeName = path.basename(backupFilename);
     const backupPath = path.join(folderPath, BACKUPS_DIR, safeName);
-    const projectPath = path.join(folderPath, PROJECT_FILENAME);
+    const existingSave = await findPrimarySaveFile(folderPath);
 
-    // 1. Read and validate target snapshot BEFORE touching project.json
     const gz = await fs.readFile(backupPath);
     const raw = (await gunzipAsync(gz)).toString('utf-8');
     const parsed = JSON.parse(raw) as Record<string, unknown>;
@@ -651,13 +826,12 @@ export class SaveQueue {
       throw new Error(`Snapshot file ${safeName} is not a valid BookSmith project.`);
     }
 
-    // 2. Capture automatic 'pre-restore' snapshot of current working state if valid
     let preservedMaxEdition =
       typeof parsed.latestEditionNumber === 'number' ? parsed.latestEditionNumber : 0;
 
-    if (createSafetySnapshot) {
+    if (createSafetySnapshot && existingSave) {
       try {
-        const currentRaw = await fs.readFile(projectPath, 'utf-8');
+        const currentRaw = await fs.readFile(existingSave, 'utf-8');
         const currentParsed = JSON.parse(currentRaw) as Record<string, unknown>;
         if (currentParsed && typeof currentParsed.id === 'string' && Array.isArray(currentParsed.pages)) {
           if (
@@ -674,11 +848,10 @@ export class SaveQueue {
           });
         }
       } catch {
-        // Current project.json was corrupted — proceed cleanly without pre-restore snapshot
+        // Primary file corrupted; continue without pre-restore snapshot
       }
     }
 
-    // Keep highest published edition number intact across rollbacks
     const versions = await this.readVersionIndex(folderPath);
     for (const v of versions) {
       if (v.kind === 'edition' && v.editionNumber && v.editionNumber > preservedMaxEdition) {
@@ -686,15 +859,25 @@ export class SaveQueue {
       }
     }
 
-    const restoredProject: Record<string, unknown> = {
+    const portableRestored = stripMediaUrlsToRelative({
       ...parsed,
       latestEditionNumber: preservedMaxEdition,
       updatedAt: new Date().toISOString(),
-    };
-    const finalJson = JSON.stringify(restoredProject);
+    });
+    const finalJson = JSON.stringify(portableRestored);
 
-    await writeFileAtomic(projectPath, finalJson);
-    const summary = extractSummaryFromRawProject(restoredProject, folderPath);
+    const targetSavePath =
+      existingSave && existingSave.toLowerCase().endsWith('.booksmith')
+        ? existingSave
+        : path.join(
+            folderPath,
+            getBooksmithFilename(
+              typeof portableRestored.title === 'string' ? portableRestored.title : bookId
+            )
+          );
+
+    await writeFileAtomic(targetSavePath, finalJson);
+    const summary = extractSummaryFromRawProject(portableRestored, folderPath);
     if (summary) {
       await writeFileAtomic(
         path.join(folderPath, SUMMARY_FILENAME),
@@ -702,44 +885,45 @@ export class SaveQueue {
       ).catch(() => {});
     }
 
+    await this.clearTempAutosaveByFolder(folderPath);
+
     return {
       folderPath,
-      project: restoredProject,
+      saveFilePath: targetSavePath,
+      project: rewriteProjectMediaUrls(portableRestored, folderPath),
       recoveredFromBackup: true,
       backupFilename: safeName,
     };
   }
 
-  /** Backward-compatible alias */
   async restoreBackup(bookId: string, backupFilename: string): Promise<LoadBookResult | null> {
     return this.restoreVersion(bookId, backupFilename, true);
   }
 
-  /**
-   * Officially rolls a tagged Recovery state into the main book version.
-   */
   async promoteRecoveryToMain(bookId: string): Promise<Record<string, unknown> | null> {
     await this.flushAll();
     const folderPath = await this.bookIndex.getFolderForBook(bookId);
     if (!folderPath) return null;
 
-    const projectPath = path.join(folderPath, PROJECT_FILENAME);
-    const raw = await fs.readFile(projectPath, 'utf-8');
+    const savePath = await findPrimarySaveFile(folderPath);
+    if (!savePath) return null;
+
+    const raw = await fs.readFile(savePath, 'utf-8');
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const promoted: Record<string, unknown> = {
+    const promoted = stripMediaUrlsToRelative({
       ...parsed,
       pendingRecovery: undefined,
       updatedAt: new Date().toISOString(),
-    };
+    });
 
     const compact = JSON.stringify(promoted);
-    await writeFileAtomic(projectPath, compact);
+    await writeFileAtomic(savePath, compact);
     const summary = extractSummaryFromRawProject(promoted, folderPath);
     if (summary) {
       await writeFileAtomic(path.join(folderPath, SUMMARY_FILENAME), JSON.stringify(summary));
     }
+    await this.clearTempAutosaveByFolder(folderPath);
 
-    // Tag any recovery version metadata entries as rolled into main
     const versions = await this.readVersionIndex(folderPath);
     let touched = false;
     const nextVersions = versions.map((v) => {
@@ -756,74 +940,55 @@ export class SaveQueue {
       await this.writeVersionIndex(folderPath, nextVersions);
     }
 
-    return promoted;
+    return rewriteProjectMediaUrls(promoted, folderPath);
   }
 
   /**
-   * Loads a book safely. If project.json is missing or corrupted, recovers from the newest valid
-   * snapshot, tags a 'recovery' entry + pendingRecovery flag so the user can inspect and roll it in.
+   * Loads the official `.booksmith` (or legacy `project.json`) save file and checks whether
+   * a temporary `autosave.json.gz` was left behind by an unexpected quit/crash.
    */
-  async loadBookSafe(bookId: string, createOpenBackup = false): Promise<LoadBookResult | null> {
+  async loadBookSafe(bookId: string): Promise<LoadBookResult | null> {
     const folderPath = await this.bookIndex.getFolderForBook(bookId);
     if (!folderPath) return null;
 
-    const projectPath = path.join(folderPath, PROJECT_FILENAME);
-    try {
-      const raw = await fs.readFile(projectPath, 'utf-8');
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      if (parsed && typeof parsed.id === 'string' && Array.isArray(parsed.pages)) {
-        if (createOpenBackup && !this.lastBackupAt.has(bookId)) {
-          await this.writeSnapshot(folderPath, parsed, raw, {
-            kind: 'open',
-            label: 'Session Start Backup',
-            pinned: false,
-          });
-          this.lastBackupAt.set(bookId, Date.now());
+    const savePath = await findPrimarySaveFile(folderPath);
+    if (savePath) {
+      try {
+        const raw = await fs.readFile(savePath, 'utf-8');
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        if (parsed && typeof parsed.id === 'string' && Array.isArray(parsed.pages)) {
+          const autosaveMeta = await this.readTempAutosaveMeta(folderPath);
+          const hydrated = rewriteProjectMediaUrls(parsed, folderPath);
+          return {
+            folderPath,
+            saveFilePath: savePath,
+            project: hydrated,
+            recoveredFromBackup: false,
+            hasAutosaveRecovery: Boolean(autosaveMeta),
+            autosaveMeta: autosaveMeta ?? undefined,
+          };
         }
-        return { folderPath, project: parsed, recoveredFromBackup: false };
+      } catch (err) {
+        console.error(
+          `[BookSmith] Primary save file corrupted for ${bookId}, attempting recovery:`,
+          err
+        );
       }
-    } catch (err) {
-      console.error(
-        `[BookSmith] Primary project.json corrupted for ${bookId}, attempting backup recovery:`,
-        err
-      );
     }
 
+    // Fallback 1: temporary autosave if present
+    const recoveredAuto = await this.recoverAutosave(bookId);
+    if (recoveredAuto) {
+      return recoveredAuto;
+    }
+
+    // Fallback 2: newest valid snapshot in versions index
     const versions = await this.listVersions(bookId);
     for (const ver of versions) {
       try {
         const restored = await this.restoreVersion(bookId, ver.filename, false);
         if (restored) {
-          const taggedProject: Record<string, unknown> = {
-            ...restored.project,
-            pendingRecovery: {
-              recoveredAtIso: new Date().toISOString(),
-              sourceFilename: ver.filename,
-              sourceLabel: ver.label,
-            },
-          };
-          const taggedJson = JSON.stringify(taggedProject);
-          await writeFileAtomic(projectPath, taggedJson);
-          const summary = extractSummaryFromRawProject(taggedProject, folderPath);
-          if (summary) {
-            await writeFileAtomic(
-              path.join(folderPath, SUMMARY_FILENAME),
-              JSON.stringify(summary)
-            ).catch(() => {});
-          }
-          await this.writeSnapshot(folderPath, taggedProject, taggedJson, {
-            kind: 'recovery',
-            label: `Recovered (${ver.label})`,
-            description: `Automatically recovered from ${ver.filename}`,
-            pinned: true,
-          });
-          console.warn(`[BookSmith] Recovered book ${bookId} from ${ver.filename}`);
-          return {
-            folderPath,
-            project: taggedProject,
-            recoveredFromBackup: true,
-            backupFilename: ver.filename,
-          };
+          return restored;
         }
       } catch {
         // Try next older snapshot
@@ -834,8 +999,21 @@ export class SaveQueue {
   }
 
   /**
-   * Estimates the disk footprint of a book's quarantined media for the Separate Copy warning dialog.
+   * Re-links a book's photo library folder if the user moved a `.booksmith` file separately.
    */
+  async relinkPhotoLibrary(
+    bookId: string,
+    newLibraryFolderPath: string
+  ): Promise<Record<string, unknown> | null> {
+    const folderPath = await this.bookIndex.getFolderForBook(bookId);
+    if (!folderPath) return null;
+    const savePath = await findPrimarySaveFile(folderPath);
+    if (!savePath) return null;
+    const raw = await fs.readFile(savePath, 'utf-8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return rewriteProjectMediaUrls(parsed, newLibraryFolderPath);
+  }
+
   async estimateBookDiskSize(bookId: string): Promise<BookDiskSizeEstimate> {
     const folderPath = await this.bookIndex.getFolderForBook(bookId);
     if (!folderPath) {
@@ -863,10 +1041,6 @@ export class SaveQueue {
     };
   }
 
-  /**
-   * Forks any version (or 'current') into a brand-new independent book folder on the My Books shelf.
-   * Uses APFS Copy-on-Write on macOS (COPYFILE_FICLONE) with full byte-copy fallback on Windows.
-   */
   async forkVersionToNewBook(
     bookId: string,
     filename: string,
@@ -880,13 +1054,13 @@ export class SaveQueue {
 
     let sourceProject: Record<string, unknown>;
     if (filename === 'current') {
-      const raw = await fs.readFile(path.join(srcFolder, PROJECT_FILENAME), 'utf-8');
+      const savePath = await findPrimarySaveFile(srcFolder);
+      if (!savePath) throw new Error(`Save file not found in ${srcFolder}.`);
+      const raw = await fs.readFile(savePath, 'utf-8');
       sourceProject = JSON.parse(raw) as Record<string, unknown>;
     } else {
       const inspected = await this.inspectVersion(bookId, filename);
-      if (!inspected) {
-        throw new Error(`Snapshot ${filename} not found.`);
-      }
+      if (!inspected) throw new Error(`Snapshot ${filename} not found.`);
       sourceProject = inspected.project;
     }
 
@@ -896,7 +1070,6 @@ export class SaveQueue {
       `${typeof sourceProject.title === 'string' ? sourceProject.title : 'Untitled Book'} (Copy)`;
     const destFolder = await this.bookIndex.resolveOrCreateFolder(newBookId, cleanTitle);
 
-    // Independently clone media folders using APFS CoW on macOS / full copy on Windows
     await Promise.all([
       copyDirectoryWithCow(path.join(srcFolder, PHOTOS_DIR), path.join(destFolder, PHOTOS_DIR)),
       copyDirectoryWithCow(path.join(srcFolder, PREVIEWS_DIR), path.join(destFolder, PREVIEWS_DIR)),
@@ -908,27 +1081,29 @@ export class SaveQueue {
     ]);
 
     const now = new Date().toISOString();
-    const forkedProject = rewriteProjectMediaUrls(
-      {
-        ...sourceProject,
-        id: newBookId,
-        title: cleanTitle,
-        latestEditionNumber: 0,
-        pendingRecovery: undefined,
-        createdAt: now,
-        updatedAt: now,
-      },
-      destFolder
-    );
+    const portableFork = stripMediaUrlsToRelative({
+      ...sourceProject,
+      id: newBookId,
+      title: cleanTitle,
+      latestEditionNumber: 0,
+      pendingRecovery: undefined,
+      createdAt: now,
+      updatedAt: now,
+    });
 
-    const compactJson = JSON.stringify(forkedProject);
-    await writeFileAtomic(path.join(destFolder, PROJECT_FILENAME), compactJson);
-    const summary = extractSummaryFromRawProject(forkedProject, destFolder);
+    const compactJson = JSON.stringify(portableFork);
+    const savePath = path.join(destFolder, getBooksmithFilename(cleanTitle));
+    await writeFileAtomic(savePath, compactJson);
+    const summary = extractSummaryFromRawProject(portableFork, destFolder);
     if (summary) {
       await writeFileAtomic(path.join(destFolder, SUMMARY_FILENAME), JSON.stringify(summary));
     }
 
-    return { newBookId, folderPath: destFolder, project: forkedProject };
+    return {
+      newBookId,
+      folderPath: destFolder,
+      project: rewriteProjectMediaUrls(portableFork, destFolder),
+    };
   }
 
   async flushAll(): Promise<void> {

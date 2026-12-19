@@ -1,4 +1,5 @@
 import type {
+  AutosaveRecoveryMeta,
   BlurbFormatId,
   BookDiskSizeEstimate,
   BookPage,
@@ -1096,13 +1097,30 @@ interface ElectronDesktopBridge {
     project: Record<string, unknown>;
     recoveredFromBackup?: boolean;
     backupFilename?: string;
+    hasAutosaveRecovery?: boolean;
+    autosaveMeta?: AutosaveRecoveryMeta;
   } | null>;
   saveRawBook?: (
     bookId: string,
     titleHint: string,
     project: Record<string, unknown>,
     forceBackup?: boolean
-  ) => Promise<{ folderPath: string; bytesWritten?: number; backupCreated?: boolean }>;
+  ) => Promise<{ folderPath: string; bytesWritten?: number; backupCreated?: boolean; savedAtIso?: string }>;
+  manualSaveBook?: (
+    bookId: string,
+    titleHint: string,
+    project: Record<string, unknown>
+  ) => Promise<{ folderPath: string; saveFilePath?: string; bytesWritten?: number; backupCreated?: boolean; savedAtIso: string }>;
+  writeTempAutosave?: (
+    bookId: string,
+    titleHint: string,
+    project: Record<string, unknown>
+  ) => Promise<AutosaveRecoveryMeta>;
+  clearTempAutosave?: (bookId: string) => Promise<void>;
+  recoverAutosave?: (
+    bookId: string
+  ) => Promise<{ folderPath: string; project: Record<string, unknown> } | null>;
+  relinkPhotoLibraryDialog?: (bookId: string) => Promise<Record<string, unknown> | null>;
   deleteRawBook?: (bookId: string) => Promise<void>;
   importPhotosFromFolder?: (
     folderPath: string,
@@ -1189,6 +1207,9 @@ interface ElectronDesktopBridge {
   checkForUpdates?: () => Promise<UpdateCheckResult>;
   openExternalUrl?: (url: string) => Promise<boolean>;
   onOpenAboutModal?: (callback: () => void) => () => void;
+  onMenuSaveBook?: (callback: () => void) => () => void;
+  setWindowDirtyState?: (dirty: boolean, bookId: string | null, title?: string) => void;
+  onRequestSaveForClose?: (callback: () => Promise<void> | void) => () => void;
 }
 
 const BROWSER_VERSIONS_PREFIX = 'lusterblurb_versions_v1_';
@@ -1245,16 +1266,20 @@ export interface LoadBookWithMeta {
   book: BookProject;
   recoveredFromBackup: boolean;
   backupFilename?: string;
+  hasAutosaveRecovery?: boolean;
+  autosaveMeta?: AutosaveRecoveryMeta;
 }
 
-// Gentle coalesced save scheduler (3s idle debounce, 15s max wait ceiling)
-const SAVE_DEBOUNCE_MS = 3000;
-const SAVE_MAX_WAIT_MS = 15000;
+// Temporary crash-recovery autosave scheduler (NEVER overwrites official .booksmith save file)
+const AUTOSAVE_DEBOUNCE_MS = 10000;
+const AUTOSAVE_MAX_WAIT_MS = 60000;
 
-let pendingBookToSave: BookProject | null = null;
+let pendingBookToAutosave: BookProject | null = null;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
-let saveStatusListener: ((status: SaveStatus, savedAtIso?: string) => void) | null = null;
+let saveStatusListener:
+  | ((status: SaveStatus, saveKind?: 'manual' | 'auto', savedAtIso?: string) => void)
+  | null = null;
 
 function clearSaveTimers(): void {
   if (debounceTimer) {
@@ -1267,19 +1292,50 @@ function clearSaveTimers(): void {
   }
 }
 
+async function performTempAutosave(book: BookProject): Promise<void> {
+  const bridge = getDesktopBridge();
+  saveStatusListener?.('autosaving');
+  try {
+    if (bridge?.writeTempAutosave) {
+      const meta = await bridge.writeTempAutosave(
+        book.id,
+        book.title,
+        book as unknown as Record<string, unknown>
+      );
+      saveStatusListener?.('dirty', 'auto', meta.savedAtIso);
+    } else {
+      try {
+        localStorage.setItem(`lusterblurb_autosave_${book.id}`, JSON.stringify(book));
+      } catch {
+        // Ignore quota errors
+      }
+      saveStatusListener?.('dirty', 'auto', new Date().toISOString());
+    }
+  } catch {
+    saveStatusListener?.('dirty');
+  }
+}
+
 async function performImmediateSave(
   book: BookProject,
-  forceBackup = false
+  forceBackup = true
 ): Promise<BookProject> {
+  const savedAtIso = new Date().toISOString();
   const updated: BookProject = {
     ...book,
-    updatedAt: new Date().toISOString(),
+    updatedAt: savedAtIso,
   };
 
   saveStatusListener?.('saving');
   try {
     const bridge = getDesktopBridge();
-    if (bridge?.saveRawBook) {
+    if (bridge?.manualSaveBook) {
+      await bridge.manualSaveBook(
+        updated.id,
+        updated.title,
+        updated as unknown as Record<string, unknown>
+      );
+    } else if (bridge?.saveRawBook) {
       await bridge.saveRawBook(
         updated.id,
         updated.title,
@@ -1295,8 +1351,13 @@ async function performImmediateSave(
         books.unshift(updated);
       }
       writeAllBooks(books);
+      try {
+        localStorage.removeItem(`lusterblurb_autosave_${updated.id}`);
+      } catch {
+        // Ignore
+      }
     }
-    saveStatusListener?.('saved', updated.updatedAt);
+    saveStatusListener?.('saved', 'manual', savedAtIso);
     return updated;
   } catch (err) {
     saveStatusListener?.('error');
@@ -1316,33 +1377,79 @@ export const lusterClient = {
   },
 
   setSaveStatusListener(
-    listener: ((status: SaveStatus, savedAtIso?: string) => void) | null
+    listener: ((status: SaveStatus, saveKind?: 'manual' | 'auto', savedAtIso?: string) => void) | null
   ): void {
     saveStatusListener = listener;
   },
 
   scheduleSave(book: BookProject): void {
-    pendingBookToSave = book;
+    pendingBookToAutosave = book;
     saveStatusListener?.('dirty');
 
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
-      void this.flushPendingSave(false);
-    }, SAVE_DEBOUNCE_MS);
+      const target = pendingBookToAutosave;
+      pendingBookToAutosave = null;
+      clearSaveTimers();
+      if (target) {
+        void performTempAutosave(target);
+      }
+    }, AUTOSAVE_DEBOUNCE_MS);
 
     if (!maxWaitTimer) {
       maxWaitTimer = setTimeout(() => {
-        void this.flushPendingSave(false);
-      }, SAVE_MAX_WAIT_MS);
+        const target = pendingBookToAutosave;
+        pendingBookToAutosave = null;
+        clearSaveTimers();
+        if (target) {
+          void performTempAutosave(target);
+        }
+      }, AUTOSAVE_MAX_WAIT_MS);
     }
   },
 
-  async flushPendingSave(forceBackup = false): Promise<void> {
+  async flushPendingSave(forceBackup = true): Promise<void> {
     clearSaveTimers();
-    const target = pendingBookToSave;
+    const target = pendingBookToAutosave;
     if (!target) return;
-    pendingBookToSave = null;
+    pendingBookToAutosave = null;
     await performImmediateSave(target, forceBackup);
+  },
+
+  async clearTempAutosave(bookId: string): Promise<void> {
+    clearSaveTimers();
+    pendingBookToAutosave = null;
+    const bridge = getDesktopBridge();
+    if (bridge?.clearTempAutosave) {
+      await bridge.clearTempAutosave(bookId);
+    } else {
+      try {
+        localStorage.removeItem(`lusterblurb_autosave_${bookId}`);
+      } catch {
+        // Ignore
+      }
+    }
+  },
+
+  async recoverAutosave(bookId: string): Promise<BookProject | null> {
+    const bridge = getDesktopBridge();
+    if (bridge?.recoverAutosave) {
+      const res = await bridge.recoverAutosave(bookId);
+      return res ? (res.project as unknown as BookProject) : null;
+    }
+    try {
+      const raw = localStorage.getItem(`lusterblurb_autosave_${bookId}`);
+      return raw ? (JSON.parse(raw) as BookProject) : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async relinkPhotoLibrary(bookId: string): Promise<BookProject | null> {
+    const bridge = getDesktopBridge();
+    if (!bridge?.relinkPhotoLibraryDialog) return null;
+    const res = await bridge.relinkPhotoLibraryDialog(bookId);
+    return res ? (res as unknown as BookProject) : null;
   },
 
   async listBooks(): Promise<BookSummary[]> {
@@ -1385,6 +1492,8 @@ export const lusterClient = {
         book: loaded.project as unknown as BookProject,
         recoveredFromBackup: Boolean(loaded.recoveredFromBackup),
         backupFilename: loaded.backupFilename,
+        hasAutosaveRecovery: Boolean(loaded.hasAutosaveRecovery),
+        autosaveMeta: loaded.autosaveMeta,
       };
     }
 
@@ -1393,9 +1502,9 @@ export const lusterClient = {
     return found ? { book: found, recoveredFromBackup: false } : null;
   },
 
-  async saveBook(book: BookProject, forceBackup = false): Promise<BookProject> {
+  async saveBook(book: BookProject, forceBackup = true): Promise<BookProject> {
     clearSaveTimers();
-    pendingBookToSave = null;
+    pendingBookToAutosave = null;
     return performImmediateSave(book, forceBackup);
   },
 
@@ -1405,9 +1514,9 @@ export const lusterClient = {
   },
 
   async deleteBook(bookId: string): Promise<void> {
-    if (pendingBookToSave?.id === bookId) {
+    if (pendingBookToAutosave?.id === bookId) {
       clearSaveTimers();
-      pendingBookToSave = null;
+      pendingBookToAutosave = null;
     }
     const bridge = getDesktopBridge();
     if (bridge?.deleteRawBook) {
@@ -1547,6 +1656,21 @@ export const lusterClient = {
   onOpenAboutModal(callback: () => void): () => void {
     const bridge = getDesktopBridge();
     return bridge?.onOpenAboutModal?.(callback) ?? (() => {});
+  },
+
+  onMenuSaveBook(callback: () => void): () => void {
+    const bridge = getDesktopBridge();
+    return bridge?.onMenuSaveBook?.(callback) ?? (() => {});
+  },
+
+  setWindowDirtyState(dirty: boolean, bookId: string | null, title?: string): void {
+    const bridge = getDesktopBridge();
+    bridge?.setWindowDirtyState?.(dirty, bookId, title);
+  },
+
+  onRequestSaveForClose(callback: () => Promise<void> | void): () => void {
+    const bridge = getDesktopBridge();
+    return bridge?.onRequestSaveForClose?.(callback) ?? (() => {});
   },
 
   // --- 3-Tier Version Management (Editions / Alternate Versions / Backups & Recovery) ---

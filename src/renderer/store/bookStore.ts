@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  AutosaveRecoveryMeta,
   BookPage,
   BookProject,
   BookSummary,
@@ -84,10 +85,14 @@ interface BookStudioState {
   books: BookSummary[];
   loadingLibrary: boolean;
   activeBook: BookProject | null;
+  isDirty: boolean;
   saveStatus: SaveStatus;
+  lastSaveKind: 'manual' | 'auto' | null;
   lastSavedAt: string | null;
+  saveFlashVisible: boolean;
   importProgress: PhotoBatchProgress | null;
   recoveredFromBackup: string | null;
+  pendingAutosaveRecovery: AutosaveRecoveryMeta | null;
 
   // Undo / Redo snapshots of activeBook (structurally shared, max 30 steps)
   past: BookProject[];
@@ -139,6 +144,11 @@ interface BookStudioState {
   setImportProgress: (progress: PhotoBatchProgress | null) => void;
   cancelImport: () => Promise<void>;
   flushSave: (forceBackup?: boolean) => Promise<void>;
+  manualSave: () => Promise<void>;
+  discardAndCloseToLibrary: () => Promise<void>;
+  recoverFromAutosave: () => Promise<void>;
+  discardAutosaveRecovery: () => Promise<void>;
+  relinkPhotoLibrary: () => Promise<void>;
   dismissRecoveryBanner: () => void;
   publishEdition: (notes: string) => Promise<number>;
   saveAlternateVersion: (label: string, description: string) => Promise<void>;
@@ -223,16 +233,30 @@ function commitBookMutation(
     activeBook: next,
     past,
     future: skipHistory ? state.future : [],
+    isDirty: skipHistory ? state.isDirty : true,
     saveStatus: skipHistory ? state.saveStatus : 'dirty',
   };
 }
 
+let saveFlashTimer: ReturnType<typeof setTimeout> | null = null;
+
 export const useBookStore = create<BookStudioState>((set, get) => {
-  lusterClient.setSaveStatusListener((status, savedAtIso) => {
-    set((s) => ({
-      saveStatus: status,
-      lastSavedAt: savedAtIso ?? s.lastSavedAt,
-    }));
+  lusterClient.setSaveStatusListener((status, saveKind, savedAtIso) => {
+    set((s) => {
+      const nextDirty = status === 'saved' ? false : s.isDirty;
+      const activeBook = s.activeBook;
+      lusterClient.setWindowDirtyState(
+        Boolean(activeBook && nextDirty),
+        activeBook?.id ?? null,
+        activeBook?.title
+      );
+      return {
+        saveStatus: status,
+        isDirty: nextDirty,
+        lastSaveKind: saveKind ?? s.lastSaveKind,
+        lastSavedAt: savedAtIso ?? s.lastSavedAt,
+      };
+    });
   });
 
   return {
@@ -240,10 +264,14 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   books: [],
   loadingLibrary: true,
   activeBook: null,
+  isDirty: false,
   saveStatus: 'saved',
+  lastSaveKind: null,
   lastSavedAt: null,
+  saveFlashVisible: false,
   importProgress: null,
   recoveredFromBackup: null,
+  pendingAutosaveRecovery: null,
   past: [],
   future: [],
   activeSpreadIndex: 1,
@@ -279,14 +307,21 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       spreads.find((s) => s.index === defaultSpreadIdx) ?? spreads[0];
     const focusPage = targetSpread.leftPage ?? targetSpread.rightPage ?? book.pages[0] ?? null;
 
+    lusterClient.setWindowDirtyState(false, book.id, book.title);
     set({
       view: 'editor',
       activeBook: book,
+      isDirty: false,
       saveStatus: 'saved',
+      lastSaveKind: 'manual',
       lastSavedAt: book.updatedAt,
+      saveFlashVisible: false,
       recoveredFromBackup: loaded.recoveredFromBackup
         ? loaded.backupFilename ?? 'automatic backup'
         : book.pendingRecovery?.sourceLabel ?? null,
+      pendingAutosaveRecovery: loaded.hasAutosaveRecovery
+        ? loaded.autosaveMeta ?? null
+        : null,
       past: [],
       future: [],
       activeSpreadIndex: targetSpread.index,
@@ -300,19 +335,46 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   },
 
   closeToLibrary: async () => {
-    await lusterClient.flushPendingSave(false);
-    const current = get().activeBook;
-    if (current && get().saveStatus === 'dirty') {
-      await lusterClient.saveBook(current, false);
+    if (get().isDirty) {
+      await get().manualSave();
     }
     const books = await lusterClient.listBooks();
     lastHistoryMeta = { key: null, timestampMs: 0 };
+    lusterClient.setWindowDirtyState(false, null);
     set({
       view: 'library',
       books,
       activeBook: null,
+      isDirty: false,
       saveStatus: 'saved',
+      lastSaveKind: null,
+      saveFlashVisible: false,
       recoveredFromBackup: null,
+      pendingAutosaveRecovery: null,
+      selectedElementId: null,
+      selectedSpannedId: null,
+      lightboxPhotoId: null,
+    });
+  },
+
+  discardAndCloseToLibrary: async () => {
+    const current = get().activeBook;
+    if (current) {
+      await lusterClient.clearTempAutosave(current.id);
+    }
+    const books = await lusterClient.listBooks();
+    lastHistoryMeta = { key: null, timestampMs: 0 };
+    lusterClient.setWindowDirtyState(false, null);
+    set({
+      view: 'library',
+      books,
+      activeBook: null,
+      isDirty: false,
+      saveStatus: 'saved',
+      lastSaveKind: null,
+      saveFlashVisible: false,
+      recoveredFromBackup: null,
+      pendingAutosaveRecovery: null,
       selectedElementId: null,
       selectedSpannedId: null,
       lightboxPhotoId: null,
@@ -568,11 +630,66 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     await lusterClient.cancelPhotoBatch();
   },
 
-  flushSave: async (forceBackup = false) => {
-    await lusterClient.flushPendingSave(forceBackup);
+  manualSave: async () => {
     const current = get().activeBook;
-    if (current && (forceBackup || get().saveStatus === 'dirty')) {
-      await lusterClient.saveBook(current, forceBackup);
+    if (!current) return;
+    const saved = await lusterClient.saveBook(current, true);
+    const books = await lusterClient.listBooks();
+    lusterClient.setWindowDirtyState(false, saved.id, saved.title);
+    if (saveFlashTimer) clearTimeout(saveFlashTimer);
+    set({
+      activeBook: saved,
+      books,
+      isDirty: false,
+      saveStatus: 'saved',
+      lastSaveKind: 'manual',
+      lastSavedAt: saved.updatedAt,
+      saveFlashVisible: true,
+      pendingAutosaveRecovery: null,
+    });
+    saveFlashTimer = setTimeout(() => {
+      set({ saveFlashVisible: false });
+    }, 2400);
+  },
+
+  flushSave: async () => {
+    await get().manualSave();
+  },
+
+  recoverFromAutosave: async () => {
+    const current = get().activeBook;
+    if (!current) return;
+    const recovered = await lusterClient.recoverAutosave(current.id);
+    if (!recovered) {
+      set({ pendingAutosaveRecovery: null });
+      return;
+    }
+    lusterClient.setWindowDirtyState(true, recovered.id, recovered.title);
+    set({
+      activeBook: recovered,
+      isDirty: true,
+      saveStatus: 'dirty',
+      pendingAutosaveRecovery: null,
+      recoveredFromBackup: 'Temporary Autosave (save manually to keep)',
+      past: [],
+      future: [],
+    });
+  },
+
+  discardAutosaveRecovery: async () => {
+    const current = get().activeBook;
+    if (current) {
+      await lusterClient.clearTempAutosave(current.id);
+    }
+    set({ pendingAutosaveRecovery: null });
+  },
+
+  relinkPhotoLibrary: async () => {
+    const current = get().activeBook;
+    if (!current) return;
+    const relinked = await lusterClient.relinkPhotoLibrary(current.id);
+    if (relinked) {
+      set({ activeBook: relinked });
     }
   },
 

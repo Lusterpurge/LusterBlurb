@@ -41,6 +41,10 @@ let saveQueue: SaveQueue;
 let crashLogger: CrashLogger;
 let activeImportAbort: AbortController | null = null;
 let isFlushingBeforeClose = false;
+let windowDirtyState: { dirty: boolean; bookId: string | null; title?: string } = {
+  dirty: false,
+  bookId: null,
+};
 
 function getDefaultBooksDir(): string {
   return path.join(app.getPath('documents'), 'PhotoBooks');
@@ -136,7 +140,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('luster:loadRawBook', (_event, bookId: string) =>
-    saveQueue.loadBookSafe(bookId, true)
+    saveQueue.loadBookSafe(bookId)
   );
 
   ipcMain.handle(
@@ -146,8 +150,52 @@ function registerIpcHandlers(): void {
       bookId: string,
       titleHint: string,
       project: Record<string, unknown>,
-      forceBackup = false
+      forceBackup = true
     ) => saveQueue.enqueueSave(bookId, titleHint, project, forceBackup)
+  );
+
+  ipcMain.handle(
+    'luster:manualSaveBook',
+    (_event, bookId: string, titleHint: string, project: Record<string, unknown>) =>
+      saveQueue.manualSave(bookId, titleHint, project)
+  );
+
+  ipcMain.handle(
+    'luster:writeTempAutosave',
+    (_event, bookId: string, titleHint: string, project: Record<string, unknown>) =>
+      saveQueue.writeTempAutosave(bookId, titleHint, project)
+  );
+
+  ipcMain.handle('luster:clearTempAutosave', (_event, bookId: string) =>
+    saveQueue.clearTempAutosave(bookId)
+  );
+
+  ipcMain.handle('luster:recoverAutosave', (_event, bookId: string) =>
+    saveQueue.recoverAutosave(bookId)
+  );
+
+  ipcMain.handle('luster:relinkPhotoLibraryDialog', async (_event, bookId: string) => {
+    if (!mainWindow) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Locate Photo Library Folder for This Book',
+      defaultPath: getDefaultBooksDir(),
+      properties: ['openDirectory'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return saveQueue.relinkPhotoLibrary(bookId, result.filePaths[0]);
+  });
+
+  ipcMain.on(
+    'luster:setWindowDirtyState',
+    (_event, payload: { dirty: boolean; bookId: string | null; title?: string }) => {
+      windowDirtyState = payload;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const titleSuffix = payload.title ? ` — ${payload.title}` : '';
+        mainWindow.setTitle(
+          `${APP_NAME} ${APP_VERSION}${titleSuffix}${payload.dirty ? ' *' : ''}`
+        );
+      }
+    }
   );
 
   ipcMain.handle('luster:deleteRawBook', async (_event, bookId: string) => {
@@ -404,6 +452,11 @@ function buildAppMenu(): void {
       mainWindow.webContents.send('luster:openAboutModal');
     }
   };
+  const sendSaveBook = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('luster:menuSaveBook');
+    }
+  };
 
   const isMac = process.platform === 'darwin';
   const template: Electron.MenuItemConstructorOptions[] = [
@@ -424,7 +477,18 @@ function buildAppMenu(): void {
           },
         ]
       : []),
-    { role: 'fileMenu' },
+    {
+      label: 'File',
+      submenu: [
+        {
+          label: 'Save Book',
+          accelerator: 'CmdOrCtrl+S',
+          click: sendSaveBook,
+        },
+        { type: 'separator' },
+        isMac ? { role: 'close' } : { role: 'quit' },
+      ],
+    },
     { role: 'editMenu' },
     { role: 'viewMenu' },
     { role: 'windowMenu' },
@@ -443,6 +507,26 @@ function buildAppMenu(): void {
   ];
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function requestRendererSaveForClose(win: BrowserWindow, timeoutMs = 4000): Promise<void> {
+  return new Promise((resolve) => {
+    if (win.isDestroyed()) {
+      resolve();
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      ipcMain.removeListener('luster:saveForCloseComplete', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    ipcMain.once('luster:saveForCloseComplete', finish);
+    win.webContents.send('luster:requestSaveForClose');
+  });
 }
 
 function createWindow(): void {
@@ -468,18 +552,43 @@ function createWindow(): void {
     mainWindow.loadFile(path.join(__dirname, '../../dist/index.html'));
   }
 
-  // Graceful flush before closing window so pending debounced edits are never lost
+  // Warn on unsaved changes before closing window; Don't Save clears temp autosave cleanly
   mainWindow.on('close', (e) => {
     if (isFlushingBeforeClose || !mainWindow) return;
+    if (!windowDirtyState.dirty) {
+      activeImportAbort?.abort();
+      return;
+    }
+
     e.preventDefault();
-    isFlushingBeforeClose = true;
     const win = mainWindow;
+    const bookLabel = windowDirtyState.title ? `"${windowDirtyState.title}"` : 'your book';
 
     void (async () => {
+      const choice = await dialog.showMessageBox(win, {
+        type: 'warning',
+        title: `Unsaved Changes — ${APP_NAME}`,
+        message: `Do you want to save your changes to ${bookLabel} before closing?`,
+        detail: 'Temporary autosaves are only for crash recovery and will be discarded if you choose Don\u2019t Save.',
+        buttons: ['Save', "Don't Save", 'Cancel'],
+        defaultId: 0,
+        cancelId: 2,
+      });
+
+      if (choice.response === 2) {
+        return; // Cancel close
+      }
+
+      isFlushingBeforeClose = true;
       try {
         activeImportAbort?.abort();
-        await requestRendererFlush(win);
-        await saveQueue.flushAll();
+        if (choice.response === 0) {
+          await requestRendererSaveForClose(win);
+          await saveQueue.flushAll();
+        } else if (windowDirtyState.bookId) {
+          // Don't Save -> cleanly remove temp autosave so next launch opens last manual save
+          await saveQueue.clearTempAutosave(windowDirtyState.bookId);
+        }
       } catch (err) {
         crashLogger.writeLog('close-flush-error', err);
       } finally {

@@ -10,6 +10,7 @@ import {
   PROJECT_FILENAME,
   SUMMARY_FILENAME,
   THUMBNAILS_DIR,
+  findPrimarySaveFile,
 } from './projectStore';
 
 export interface FastBookSummary {
@@ -107,33 +108,122 @@ export function extractSummaryFromRawProject(
 }
 
 /**
- * Rewrites luster-media:// URLs inside a project's photos array so they point
- * to the project's actual folderPath (used when forking or resolving copied folders).
+ * Strips absolute folder paths before saving to `.booksmith` / `project.json` so moving a book
+ * folder across drives or between macOS and Windows never breaks photo links.
+ */
+export function stripMediaUrlsToRelative(
+  project: Record<string, unknown>
+): Record<string, unknown> {
+  if (!Array.isArray(project.photos)) return project;
+
+  const toRel = (val: unknown): string | undefined => {
+    if (typeof val !== 'string' || val.length === 0) return undefined;
+    if (val.startsWith('luster-media://')) {
+      try {
+        const parsed = new URL(val);
+        return parsed.searchParams.get('file') ?? undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    if (
+      val.startsWith('photos/') ||
+      val.startsWith('previews/') ||
+      val.startsWith('thumbnails/')
+    ) {
+      return val;
+    }
+    return undefined;
+  };
+
+  return {
+    ...project,
+    photos: (project.photos as Array<Record<string, unknown>>).map((p) => {
+      const quarantinedFile =
+        typeof p.quarantinedFile === 'string' && p.quarantinedFile.length > 0
+          ? p.quarantinedFile
+          : toRel(p.src);
+      const previewFile =
+        typeof p.previewFile === 'string' && p.previewFile.length > 0
+          ? p.previewFile
+          : toRel(p.previewSrc);
+      const thumbnailFile =
+        typeof p.thumbnailFile === 'string' && p.thumbnailFile.length > 0
+          ? p.thumbnailFile
+          : toRel(p.thumbnailSrc);
+
+      // Keep built-in demo asset URLs / data URLs untouched; replace luster-media:// with clean relative paths
+      const cleanSrc =
+        typeof p.src === 'string' && p.src.startsWith('luster-media://')
+          ? quarantinedFile ?? p.src
+          : p.src;
+      const cleanPreview =
+        typeof p.previewSrc === 'string' && p.previewSrc.startsWith('luster-media://')
+          ? previewFile ?? p.previewSrc
+          : p.previewSrc;
+      const cleanThumb =
+        typeof p.thumbnailSrc === 'string' && p.thumbnailSrc.startsWith('luster-media://')
+          ? thumbnailFile ?? p.thumbnailSrc
+          : p.thumbnailSrc;
+
+      return {
+        ...p,
+        ...(quarantinedFile ? { quarantinedFile } : {}),
+        ...(previewFile ? { previewFile } : {}),
+        ...(thumbnailFile ? { thumbnailFile } : {}),
+        src: cleanSrc,
+        ...(cleanPreview ? { previewSrc: cleanPreview } : {}),
+        thumbnailSrc: cleanThumb,
+      };
+    }),
+  };
+}
+
+/**
+ * Rewrites relative photo paths (or stale luster-media:// URLs) inside a project's photos array
+ * to point dynamically to the active folderPath on the current machine/drive.
  */
 export function rewriteProjectMediaUrls(
   project: Record<string, unknown>,
   newFolderPath: string
 ): Record<string, unknown> {
   if (!Array.isArray(project.photos)) return project;
-  const rewriteUrl = (val: unknown): unknown => {
-    if (typeof val !== 'string' || !val.startsWith('luster-media://')) return val;
-    try {
-      const parsed = new URL(val);
-      parsed.searchParams.set('book', newFolderPath);
-      return parsed.toString();
-    } catch {
-      return val;
+
+  const toMedia = (relOrUrl: unknown): unknown => {
+    if (typeof relOrUrl !== 'string' || relOrUrl.length === 0) return relOrUrl;
+    if (relOrUrl.startsWith('luster-media://')) {
+      try {
+        const parsed = new URL(relOrUrl);
+        parsed.searchParams.set('book', newFolderPath);
+        return parsed.toString();
+      } catch {
+        return relOrUrl;
+      }
     }
+    if (
+      relOrUrl.startsWith('photos/') ||
+      relOrUrl.startsWith('previews/') ||
+      relOrUrl.startsWith('thumbnails/')
+    ) {
+      const params = new URLSearchParams({ book: newFolderPath, file: relOrUrl });
+      return `luster-media://local?${params.toString()}`;
+    }
+    return relOrUrl;
   };
 
   return {
     ...project,
-    photos: (project.photos as Array<Record<string, unknown>>).map((p) => ({
-      ...p,
-      src: rewriteUrl(p.src),
-      previewSrc: rewriteUrl(p.previewSrc),
-      thumbnailSrc: rewriteUrl(p.thumbnailSrc),
-    })),
+    photos: (project.photos as Array<Record<string, unknown>>).map((p) => {
+      const srcVal = p.quarantinedFile ?? p.src;
+      const prevVal = p.previewFile ?? p.previewSrc ?? srcVal;
+      const thumbVal = p.thumbnailFile ?? p.thumbnailSrc ?? srcVal;
+      return {
+        ...p,
+        src: toMedia(srcVal),
+        previewSrc: toMedia(prevVal),
+        thumbnailSrc: toMedia(thumbVal),
+      };
+    }),
   };
 }
 
@@ -155,7 +245,8 @@ export class BookIndex {
     folderPath: string,
     existingFolderPath: string
   ): Promise<string | null> {
-    const projectPath = path.join(folderPath, PROJECT_FILENAME);
+    const projectPath =
+      (await findPrimarySaveFile(folderPath)) ?? path.join(folderPath, PROJECT_FILENAME);
     try {
       const raw = await fs.readFile(projectPath, 'utf-8');
       const parsed = JSON.parse(raw) as Record<string, unknown>;
@@ -224,9 +315,12 @@ export class BookIndex {
 
       if (!detectedId) {
         try {
-          const raw = await fs.readFile(path.join(folderPath, PROJECT_FILENAME), 'utf-8');
-          const parsed = JSON.parse(raw) as Record<string, unknown>;
-          if (typeof parsed?.id === 'string') detectedId = parsed.id;
+          const savePath = await findPrimarySaveFile(folderPath);
+          if (savePath) {
+            const raw = await fs.readFile(savePath, 'utf-8');
+            const parsed = JSON.parse(raw) as Record<string, unknown>;
+            if (typeof parsed?.id === 'string') detectedId = parsed.id;
+          }
         } catch {
           // Skip non-project folder
         }
@@ -320,7 +414,12 @@ export class BookIndex {
       }
 
       try {
-        const rawProj = await fs.readFile(path.join(folderPath, PROJECT_FILENAME), 'utf-8');
+        const savePath = await findPrimarySaveFile(folderPath);
+        if (!savePath) {
+          this.idToFolder.delete(bookId);
+          continue;
+        }
+        const rawProj = await fs.readFile(savePath, 'utf-8');
         const parsedProj = JSON.parse(rawProj) as Record<string, unknown>;
         const summary = extractSummaryFromRawProject(parsedProj, folderPath);
         if (summary) {

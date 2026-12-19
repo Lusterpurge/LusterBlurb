@@ -254,7 +254,7 @@ export const LibraryHome: React.FC = () => {
                           <span>{book.title}</span>
                           {book.latestEditionNumber && book.latestEditionNumber > 0 ? (
                             <span className="text-[11px] font-sans font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 align-middle">
-                              Ed. {book.latestEditionNumber}
+                              Ed. {book.latestEditionNumber} · Ed. {book.latestEditionNumber + 1} Draft
                             </span>
                           ) : null}
                         </h2>

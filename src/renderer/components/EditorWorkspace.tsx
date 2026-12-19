@@ -14,6 +14,7 @@ import {
   AlertCircle,
   X,
   History,
+  Save,
 } from 'lucide-react';
 import { useBookStore } from '../store/bookStore';
 import { PhotoTray } from './PhotoTray';
@@ -33,9 +34,17 @@ export const EditorWorkspace: React.FC = () => {
   const zoomMode = useBookStore((s) => s.zoomMode);
   const zoomPercent = useBookStore((s) => s.zoomPercent);
   const showPrintGuides = useBookStore((s) => s.showPrintGuides);
+  const isDirty = useBookStore((s) => s.isDirty);
   const saveStatus = useBookStore((s) => s.saveStatus);
+  const lastSaveKind = useBookStore((s) => s.lastSaveKind);
+  const lastSavedAt = useBookStore((s) => s.lastSavedAt);
+  const saveFlashVisible = useBookStore((s) => s.saveFlashVisible);
   const recoveredFromBackup = useBookStore((s) => s.recoveredFromBackup);
-  const flushSave = useBookStore((s) => s.flushSave);
+  const pendingAutosaveRecovery = useBookStore((s) => s.pendingAutosaveRecovery);
+  const manualSave = useBookStore((s) => s.manualSave);
+  const discardAndCloseToLibrary = useBookStore((s) => s.discardAndCloseToLibrary);
+  const recoverFromAutosave = useBookStore((s) => s.recoverFromAutosave);
+  const discardAutosaveRecovery = useBookStore((s) => s.discardAutosaveRecovery);
   const dismissRecoveryBanner = useBookStore((s) => s.dismissRecoveryBanner);
   const promoteRecoveryToMain = useBookStore((s) => s.promoteRecoveryToMain);
 
@@ -51,6 +60,7 @@ export const EditorWorkspace: React.FC = () => {
   const [organizeOpen, setOrganizeOpen] = useState(false);
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [confirmExitOpen, setConfirmExitOpen] = useState(false);
   const [titleDraft, setTitleDraft] = useState(activeBook?.title ?? '');
 
   useEffect(() => {
@@ -87,7 +97,10 @@ export const EditorWorkspace: React.FC = () => {
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
-            onClick={() => void closeToLibrary()}
+            onClick={() => {
+              if (isDirty) setConfirmExitOpen(true);
+              else void closeToLibrary();
+            }}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-stone-600 hover:text-stone-900 hover:bg-stone-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -118,33 +131,55 @@ export const EditorWorkspace: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => void flushSave(true)}
-            title="Click or press Ctrl+S to save and snapshot a backup now"
-            className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer shrink-0 ${
-              saveStatus === 'error'
-                ? 'bg-red-50 text-red-700 border border-red-200'
+            onClick={() => void manualSave()}
+            disabled={saveStatus === 'saving'}
+            title="Save your book manually (Ctrl/Cmd+S). Temporary autosaves do not overwrite your saved .booksmith file."
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-all cursor-pointer shrink-0 whitespace-nowrap ${
+              saveFlashVisible
+                ? 'bg-emerald-600 border-emerald-700 text-white shadow-xs'
+                : saveStatus === 'error'
+                ? 'bg-red-50 text-red-700 border-red-200'
                 : saveStatus === 'saving'
-                ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                : saveStatus === 'dirty'
-                ? 'bg-stone-100 text-stone-600 hover:bg-stone-200'
-                : 'text-emerald-700 hover:bg-emerald-50'
+                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                : isDirty
+                ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
             }`}
           >
             {saveStatus === 'saving' ? (
-              <Loader2 className="w-3 h-3 animate-spin" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : saveFlashVisible ? (
+              <CheckCircle2 className="w-3.5 h-3.5" />
             ) : saveStatus === 'error' ? (
-              <AlertCircle className="w-3 h-3" />
+              <AlertCircle className="w-3.5 h-3.5" />
             ) : (
-              <CheckCircle2 className="w-3 h-3" />
+              <Save className="w-3.5 h-3.5" />
             )}
             <span>
-              {saveStatus === 'saving'
+              {saveFlashVisible
+                ? 'Saved!'
+                : saveStatus === 'saving'
                 ? 'Saving…'
-                : saveStatus === 'dirty'
-                ? 'Autosave pending'
                 : saveStatus === 'error'
-                ? 'Save failed — retry'
-                : 'Saved'}
+                ? 'Save Failed — Retry'
+                : (() => {
+                    const timeStr = lastSavedAt
+                      ? new Intl.DateTimeFormat('en-US', {
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        }).format(new Date(lastSavedAt))
+                      : '';
+                    const kindLabel =
+                      lastSaveKind === 'auto'
+                        ? 'Auto'
+                        : lastSaveKind === 'manual'
+                        ? 'Manual'
+                        : '';
+                    if (isDirty) {
+                      return `Save*${kindLabel && timeStr ? ` · ${kindLabel} ${timeStr}` : ''}`;
+                    }
+                    return `Saved${kindLabel && timeStr ? ` · ${kindLabel} ${timeStr}` : ''}`;
+                  })()}
             </span>
           </button>
         </div>
@@ -233,7 +268,7 @@ export const EditorWorkspace: React.FC = () => {
             <History className="w-3.5 h-3.5 text-amber-700" />
             <span>
               {activeBook.latestEditionNumber && activeBook.latestEditionNumber > 0
-                ? `Ed. ${activeBook.latestEditionNumber}`
+                ? `Ed. ${activeBook.latestEditionNumber + 1} (Draft)`
                 : 'Versions'}
             </span>
           </button>
@@ -266,6 +301,42 @@ export const EditorWorkspace: React.FC = () => {
           </button>
         </div>
       </header>
+
+      {pendingAutosaveRecovery && (
+        <div className="bg-sky-50 border-b border-sky-200 px-4 py-2 flex items-center justify-between gap-3 text-xs text-sky-950 shrink-0">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-sky-700 shrink-0" />
+            <span>
+              BookSmith found unsaved changes from a previous session (autosaved{' '}
+              <strong>
+                {new Intl.DateTimeFormat('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                  hour: 'numeric',
+                  minute: '2-digit',
+                }).format(new Date(pendingAutosaveRecovery.savedAtIso))}
+              </strong>
+              ). Your last manually saved file is untouched.
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void discardAutosaveRecovery()}
+              className="px-2.5 py-1 rounded-md border border-sky-300 bg-white hover:bg-sky-100 text-sky-900 font-medium cursor-pointer"
+            >
+              Discard Autosave
+            </button>
+            <button
+              type="button"
+              onClick={() => void recoverFromAutosave()}
+              className="px-2.5 py-1 rounded-md bg-sky-700 hover:bg-sky-800 text-white font-medium cursor-pointer"
+            >
+              Recover Unsaved Changes
+            </button>
+          </div>
+        </div>
+      )}
 
       {recoveredFromBackup && (
         <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 flex items-center justify-between gap-3 text-xs text-amber-900 shrink-0">
@@ -324,6 +395,54 @@ export const EditorWorkspace: React.FC = () => {
           isEditorContext={true}
           onClose={() => setVersionsOpen(false)}
         />
+      )}
+      {confirmExitOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl border border-stone-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="space-y-1">
+              <h2 className="font-display text-lg font-semibold text-stone-900">
+                Save changes before returning to My Books?
+              </h2>
+              <p className="text-xs text-stone-600 leading-relaxed">
+                You have unsaved edits in <strong>{activeBook.title}</strong>. Temporary autosaves
+                are only for crash recovery and will be discarded if you choose Don&apos;t Save.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmExitOpen(false)}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium text-stone-600 hover:bg-stone-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmExitOpen(false);
+                  void discardAndCloseToLibrary();
+                }}
+                className="px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800 cursor-pointer"
+              >
+                Don&apos;t Save
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmExitOpen(false);
+                  void closeToLibrary();
+                }}
+                className="px-4 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold cursor-pointer"
+              >
+                Save &amp; Return
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       <LightboxModal />
     </div>

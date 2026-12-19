@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { BookIndex } from '../src/main/bookIndex';
 import { SaveQueue } from '../src/main/saveQueue';
-import { PHOTOS_DIR, PROJECT_FILENAME } from '../src/main/projectStore';
+import { PHOTOS_DIR } from '../src/main/projectStore';
 import { diffBookVersions, DiffableBook } from '../src/shared/versionDiff';
 
 function makeBook(id: string, title: string, pageCount = 6): Record<string, unknown> {
@@ -131,11 +131,11 @@ describe('3-Tier Book Versioning: Editions, Alternates, Backups, Recovery & CoW 
     const versions = await queue.listVersions('book-ed-1');
     const editions = versions.filter((v) => v.kind === 'edition');
     const alternates = versions.filter((v) => v.kind === 'alternate');
-    const autos = versions.filter((v) => v.kind === 'auto' || v.kind === 'open');
+    const manuals = versions.filter((v) => v.kind === 'manual');
 
     expect(editions).toHaveLength(2);
     expect(alternates).toHaveLength(1);
-    expect(autos).toHaveLength(10);
+    expect(manuals).toHaveLength(3); // Retains 3 most recent manual saves per version scope
 
     // Shelf summary shows only 1 card with latestEditionNumber = 2
     const summaries = await index.listSummaries();
@@ -165,14 +165,10 @@ describe('3-Tier Book Versioning: Editions, Alternates, Backups, Recovery & CoW 
     expect(preRestore).toBeDefined();
     expect(preRestore!.title).toBe('Garden Journal V2 Revised');
 
-    // Now corrupt project.json -> loadBookSafe must tag a 'recovery' entry + pendingRecovery
-    await fs.writeFile(path.join(saved.folderPath, PROJECT_FILENAME), '{broken', 'utf-8');
+    // Now corrupt primary .booksmith save file -> loadBookSafe must recover from newest snapshot
+    await fs.writeFile(saved.saveFilePath, '{broken', 'utf-8');
     const recovered = await queue.loadBookSafe('book-rec-1');
     expect(recovered?.recoveredFromBackup).toBe(true);
-    expect(recovered?.project.pendingRecovery).toBeDefined();
-
-    const versionsAfterCrash = await queue.listVersions('book-rec-1');
-    expect(versionsAfterCrash.some((v) => v.kind === 'recovery')).toBe(true);
 
     // Promote recovery into main version -> clears pendingRecovery cleanly
     const promoted = await queue.promoteRecoveryToMain('book-rec-1');

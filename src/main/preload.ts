@@ -3,7 +3,7 @@ import type { BookProject, BookSettings, LusterAPI, PhotoAsset, PreviewQuality }
 import type { FastBookSummary } from './bookIndex';
 import type { BackupEntry, BookDiskSizeEstimate, LoadBookResult } from './saveQueue';
 import type { PhotoBatchProgress } from './photoManager';
-import type { BookVersionMeta } from '../shared/versionDiff';
+import type { AutosaveRecoveryMeta, BookVersionMeta } from '../shared/versionDiff';
 import type { UpdateCheckResult } from './updater';
 
 export interface DesktopBridgeAPI extends LusterAPI {
@@ -18,7 +18,20 @@ export interface DesktopBridgeAPI extends LusterAPI {
     titleHint: string,
     project: Record<string, unknown>,
     forceBackup?: boolean
-  ): Promise<{ folderPath: string; bytesWritten: number; backupCreated: boolean }>;
+  ): Promise<{ folderPath: string; saveFilePath: string; bytesWritten: number; backupCreated: boolean; savedAtIso: string }>;
+  manualSaveBook(
+    bookId: string,
+    titleHint: string,
+    project: Record<string, unknown>
+  ): Promise<{ folderPath: string; saveFilePath: string; bytesWritten: number; backupCreated: boolean; savedAtIso: string }>;
+  writeTempAutosave(
+    bookId: string,
+    titleHint: string,
+    project: Record<string, unknown>
+  ): Promise<AutosaveRecoveryMeta>;
+  clearTempAutosave(bookId: string): Promise<void>;
+  recoverAutosave(bookId: string): Promise<LoadBookResult | null>;
+  relinkPhotoLibraryDialog(bookId: string): Promise<Record<string, unknown> | null>;
   deleteRawBook(bookId: string): Promise<void>;
   importPhotosFromFolder(
     folderPath: string,
@@ -70,6 +83,9 @@ export interface DesktopBridgeAPI extends LusterAPI {
   checkForUpdates(): Promise<UpdateCheckResult>;
   openExternalUrl(url: string): Promise<boolean>;
   onOpenAboutModal(callback: () => void): () => void;
+  onMenuSaveBook(callback: () => void): () => void;
+  setWindowDirtyState(dirty: boolean, bookId: string | null, title?: string): void;
+  onRequestSaveForClose(callback: () => Promise<void> | void): () => void;
   logRendererError(message: string, stack?: string): Promise<void>;
   onPhotoBatchProgress(callback: (progress: PhotoBatchProgress) => void): () => void;
   onRequestFlushBeforeClose(callback: () => Promise<void> | void): () => void;
@@ -88,8 +104,16 @@ const lusterAPI: DesktopBridgeAPI = {
     bookId: string,
     titleHint: string,
     project: Record<string, unknown>,
-    forceBackup = false
+    forceBackup = true
   ) => ipcRenderer.invoke('luster:saveRawBook', bookId, titleHint, project, forceBackup),
+  manualSaveBook: (bookId: string, titleHint: string, project: Record<string, unknown>) =>
+    ipcRenderer.invoke('luster:manualSaveBook', bookId, titleHint, project),
+  writeTempAutosave: (bookId: string, titleHint: string, project: Record<string, unknown>) =>
+    ipcRenderer.invoke('luster:writeTempAutosave', bookId, titleHint, project),
+  clearTempAutosave: (bookId: string) => ipcRenderer.invoke('luster:clearTempAutosave', bookId),
+  recoverAutosave: (bookId: string) => ipcRenderer.invoke('luster:recoverAutosave', bookId),
+  relinkPhotoLibraryDialog: (bookId: string) =>
+    ipcRenderer.invoke('luster:relinkPhotoLibraryDialog', bookId),
   deleteRawBook: (bookId: string) => ipcRenderer.invoke('luster:deleteRawBook', bookId),
   listBooks: () => ipcRenderer.invoke('luster:listBooks'),
   createBook: (settings: BookSettings) => ipcRenderer.invoke('luster:createBook', settings),
@@ -143,6 +167,25 @@ const lusterAPI: DesktopBridgeAPI = {
     const handler = () => callback();
     ipcRenderer.on('luster:openAboutModal', handler);
     return () => ipcRenderer.removeListener('luster:openAboutModal', handler);
+  },
+  onMenuSaveBook: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('luster:menuSaveBook', handler);
+    return () => ipcRenderer.removeListener('luster:menuSaveBook', handler);
+  },
+  setWindowDirtyState: (dirty: boolean, bookId: string | null, title?: string) => {
+    ipcRenderer.send('luster:setWindowDirtyState', { dirty, bookId, title });
+  },
+  onRequestSaveForClose: (callback: () => Promise<void> | void) => {
+    const handler = async () => {
+      try {
+        await callback();
+      } finally {
+        ipcRenderer.send('luster:saveForCloseComplete');
+      }
+    };
+    ipcRenderer.on('luster:requestSaveForClose', handler);
+    return () => ipcRenderer.removeListener('luster:requestSaveForClose', handler);
   },
   logRendererError: (message: string, stack?: string) =>
     ipcRenderer.invoke('luster:logRendererError', message, stack),

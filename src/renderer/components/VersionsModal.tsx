@@ -14,6 +14,7 @@ import {
   Pencil,
   Loader2,
   ShieldAlert,
+  Save,
 } from 'lucide-react';
 import type {
   BookDiskSizeEstimate,
@@ -166,6 +167,7 @@ export const VersionsModal: React.FC<VersionsModalProps> = ({
   const restoreBookVersion = useBookStore((s) => s.restoreBookVersion);
   const promoteRecoveryToMain = useBookStore((s) => s.promoteRecoveryToMain);
   const forkVersionToNewBook = useBookStore((s) => s.forkVersionToNewBook);
+  const manualSave = useBookStore((s) => s.manualSave);
 
   const [currentBook, setCurrentBook] = useState<BookProject | null>(
     activeBook?.id === bookId ? activeBook : null
@@ -280,12 +282,15 @@ export const VersionsModal: React.FC<VersionsModalProps> = ({
     [versions]
   );
 
-  const autoBackups = useMemo(
-    () => versions.filter((v) => v.kind === 'auto' || v.kind === 'open'),
+  const manualSaves = useMemo(
+    () =>
+      versions.filter(
+        (v) => v.kind === 'manual' || v.kind === 'auto' || v.kind === 'open'
+      ),
     [versions]
   );
 
-  const visibleAutoBackups = showAllBackups ? autoBackups : autoBackups.slice(0, 1);
+  const visibleAutoBackups = showAllBackups ? manualSaves : manualSaves.slice(0, 3);
 
   const diff: BookDiffSummary | null = useMemo(() => {
     if (!currentBook || !inspectedBook) return null;
@@ -296,6 +301,17 @@ export const VersionsModal: React.FC<VersionsModalProps> = ({
     const maxFromList = editions.reduce((m, e) => Math.max(m, e.editionNumber ?? 0), 0);
     return Math.max(maxFromList, currentBook?.latestEditionNumber ?? 0) + 1;
   }, [editions, currentBook?.latestEditionNumber]);
+
+  const handleManualSaveNow = async () => {
+    setBusyAction('manual-save');
+    try {
+      await manualSave();
+      setStatusMessage('Book saved manually (.booksmith updated & temporary autosave cleared).');
+      await refreshData();
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const handlePublishEdition = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -449,25 +465,38 @@ export const VersionsModal: React.FC<VersionsModalProps> = ({
               id="versions-modal-title"
               className="font-display text-xl font-semibold text-stone-900 flex items-center gap-2"
             >
-              <span>Editions &amp; Versions</span>
-              {currentBook?.latestEditionNumber ? (
+              <span>{editions.length > 0 ? 'Editions & Versions' : 'Versions & Saved History'}</span>
+              {currentBook?.latestEditionNumber && currentBook.latestEditionNumber > 0 ? (
                 <span className="text-xs font-sans font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
-                  Edition {currentBook.latestEditionNumber}
+                  Ed. {currentBook.latestEditionNumber} · Ed. {currentBook.latestEditionNumber + 1} Draft
                 </span>
               ) : null}
             </h2>
             <p className="text-xs text-stone-500 mt-0.5">
-              {currentBook?.title ?? bookTitle} — all editions, alternate layouts, and automatic backups share one photo library cleanly under this book.
+              {currentBook?.title ?? bookTitle} — retains your 3 most recent manual saves per version, permanent alternate layouts, and published editions.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Editions and Versions"
-            className="p-2 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-200/70 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {isEditorContext && (
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void handleManualSaveNow()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {busyAction === 'manual-save' ? 'Saving…' : 'Save Book Now'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Editions and Versions"
+              className="p-2 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-200/70 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Status / Pending Recovery Banner */}
@@ -628,23 +657,32 @@ export const VersionsModal: React.FC<VersionsModalProps> = ({
               </div>
             ) : (
               <>
-                {/* Tier 1: Published Editions */}
-                <section className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-[11px] font-semibold uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
-                      <BookMarked className="w-3.5 h-3.5" />
-                      Editions ({editions.length})
-                    </h3>
-                    <span className="text-[10px] text-stone-400">Permanent</span>
-                  </div>
-                  {editions.length === 0 ? (
-                    <p className="text-[11px] text-stone-500 bg-white border border-dashed border-stone-200 rounded-lg p-2.5">
-                      No published editions yet. Publish Edition 1 whenever a draft is ready to archive.
-                    </p>
-                  ) : (
+                {/* Tier 1: Published Editions (hidden until Edition 1 is published) */}
+                {editions.length > 0 && (
+                  <section className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
+                        <BookMarked className="w-3.5 h-3.5" />
+                        Editions ({editions.length})
+                      </h3>
+                      <span className="text-[10px] text-stone-400">Permanent</span>
+                    </div>
+                    <div className="p-2.5 rounded-xl border border-amber-300 bg-amber-50/70">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-amber-950">
+                          Edition {nextEditionNum} (Current Draft)
+                        </span>
+                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950">
+                          Editing
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-amber-900/80 mt-0.5">
+                        Builds linearly upon Edition {nextEditionNum - 1}.
+                      </p>
+                    </div>
                     <div className="space-y-2">{editions.map(renderVersionButton)}</div>
-                  )}
-                </section>
+                  </section>
+                )}
 
                 {/* Tier 2: Alternate Versions */}
                 <section className="space-y-2">
@@ -664,14 +702,14 @@ export const VersionsModal: React.FC<VersionsModalProps> = ({
                   )}
                 </section>
 
-                {/* Tier 3: Recovery & Rolling Backups (Latest Only Unless Expanded) */}
+                {/* Tier 3: Recent Manual Saves (3 most recent per version) & Recovery */}
                 <section className="space-y-2">
                   <div className="flex items-center justify-between">
                     <h3 className="text-[11px] font-semibold uppercase tracking-wider text-stone-600 flex items-center gap-1.5">
                       <History className="w-3.5 h-3.5" />
-                      Recovery &amp; Backups
+                      Manual Saves &amp; Recovery
                     </h3>
-                    <span className="text-[10px] text-stone-400">Every 5 min</span>
+                    <span className="text-[10px] text-stone-400">3 per version</span>
                   </div>
 
                   {recoveryAndSafety.length > 0 && (
@@ -680,12 +718,12 @@ export const VersionsModal: React.FC<VersionsModalProps> = ({
 
                   {visibleAutoBackups.length === 0 && recoveryAndSafety.length === 0 ? (
                     <p className="text-[11px] text-stone-500 bg-white border border-dashed border-stone-200 rounded-lg p-2.5">
-                      Automatic backups will appear here as you edit.
+                      Click &ldquo;Save Book Now&rdquo; or press Ctrl+S to record a manual save.
                     </p>
                   ) : (
                     <div className="space-y-2">
                       {visibleAutoBackups.map(renderVersionButton)}
-                      {autoBackups.length > 1 && (
+                      {manualSaves.length > 3 && (
                         <button
                           type="button"
                           onClick={() => setShowAllBackups((v) => !v)}
@@ -694,12 +732,12 @@ export const VersionsModal: React.FC<VersionsModalProps> = ({
                           {showAllBackups ? (
                             <>
                               <ChevronUp className="w-3.5 h-3.5" />
-                              Show Only Newest Backup
+                              Show Only Latest 3 Saves
                             </>
                           ) : (
                             <>
                               <ChevronDown className="w-3.5 h-3.5" />
-                              Show All Backups ({autoBackups.length})
+                              Show All Saved History ({manualSaves.length})
                             </>
                           )}
                         </button>

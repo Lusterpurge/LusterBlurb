@@ -1,5 +1,18 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.1.9a] - 2026-12-19
+### Added
+- **Portable `.booksmith` Save Format & Relative Photo Paths:**
+  - Official saves now write human-recognizable `<BookTitle>.booksmith` files (compact UTF-8 JSON inside) while keeping full backward compatibility for legacy `project.json` files.
+  - Media URLs are stripped to strictly relative paths (`photos/`, `previews/`, `thumbnails/`) on save and hydrated dynamically on load so book folders move cleanly across drives and between macOS and Windows.
+  - Added `relinkPhotoLibrary` / `relinkPhotoLibraryDialog` IPC for re-linking a `.booksmith` file if moved separately from its photo library.
+- **Manual Save vs. Temporary Autosave Recovery Split:**
+  - Temporary autosaves (`backups/autosave.json.gz` + `autosave-meta.json`) are strictly for unexpected-quit crash recovery and **never** overwrite the official `.booksmith` file.
+  - Explicit manual saves update `.booksmith`, clear the temp autosave, and retain the **3 most recent manual saves per version scope**.
+  - Added **Unsaved Changes** warning (`Save` / `Don't Save` / `Cancel`) on both window close and returning to **My Books** (`Don't Save` clears the temp autosave cleanly).
+  - Added **File → Save Book** (`CmdOrCtrl+S`), a dedicated toolbar **Save button** displaying exact timestamp + `Manual`/`Auto` state and `"Saved!"` confirmation flash, and a **Save Book Now** button inside `VersionsModal.tsx`.
+  - Editions are now hidden until **Edition 1** is published; once published, both **Edition 1** and **Edition 2 (Current Draft)** are shown.
+
 ## [0.1.8a] - 2026-12-19
 ### Added
 - **About & Preliminary GitHub Update Checker:**

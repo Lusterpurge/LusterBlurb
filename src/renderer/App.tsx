@@ -10,7 +10,7 @@ export default function App() {
   const loadLibrary = useBookStore((s) => s.loadLibrary);
   const openBook = useBookStore((s) => s.openBook);
   const setImportProgress = useBookStore((s) => s.setImportProgress);
-  const flushSave = useBookStore((s) => s.flushSave);
+  const manualSave = useBookStore((s) => s.manualSave);
   const [aboutOpen, setAboutOpen] = useState(false);
 
   useEffect(() => {
@@ -40,8 +40,12 @@ export default function App() {
       }
     });
 
-    const unsubCloseFlush = lusterClient.onRequestFlushBeforeClose(async () => {
-      await flushSave();
+    const unsubCloseFlush = lusterClient.onRequestSaveForClose(async () => {
+      await manualSave();
+    });
+
+    const unsubMenuSave = lusterClient.onMenuSaveBook(() => {
+      void manualSave();
     });
 
     const unsubAbout = lusterClient.onOpenAboutModal(() => {
@@ -51,7 +55,7 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        void flushSave(true);
+        void manualSave();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -60,10 +64,11 @@ export default function App() {
       active = false;
       unsubProgress();
       unsubCloseFlush();
+      unsubMenuSave();
       unsubAbout();
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [loadLibrary, openBook, setImportProgress, flushSave]);
+  }, [loadLibrary, openBook, setImportProgress, manualSave]);
 
   return (
     <>
