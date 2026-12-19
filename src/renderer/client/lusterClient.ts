@@ -1,8 +1,10 @@
 import type {
   BlurbFormatId,
+  BookDiskSizeEstimate,
   BookPage,
   BookProject,
   BookSummary,
+  BookVersionMeta,
   CoverType,
   PaperType,
   PhotoAsset,
@@ -12,6 +14,7 @@ import type {
   SpannedPhotoElement,
   ThemeId,
 } from '../uiTypes';
+import { countPlacedPhotos } from '@shared/versionDiff';
 import { BLURB_FORMATS, computeCoverDimensions, syncAutoTocPages } from '../lib/blurbSpecs';
 import { BOOK_THEMES, createElementId, PAGE_TEMPLATES } from '../lib/themesAndTemplates';
 
@@ -1024,6 +1027,8 @@ function toSummary(book: BookProject): BookSummary {
     themeId: book.themeId,
     pageCount: book.pages.length,
     photoCount: book.photos.length,
+    latestEditionNumber: book.latestEditionNumber ?? 0,
+    hasPendingRecovery: Boolean(book.pendingRecovery),
     updatedAt: book.updatedAt,
     coverThumbnailSrc: coverPhoto?.thumbnailSrc ?? null,
   };
@@ -1135,6 +1140,66 @@ interface ElectronDesktopBridge {
   logRendererError?: (message: string, stack?: string) => Promise<void>;
   onPhotoBatchProgress?: (callback: (progress: PhotoBatchProgress) => void) => () => void;
   onRequestFlushBeforeClose?: (callback: () => Promise<void> | void) => () => void;
+  listVersions?: (bookId: string) => Promise<BookVersionMeta[]>;
+  publishEdition?: (
+    bookId: string,
+    notes: string,
+    project: Record<string, unknown>
+  ) => Promise<{ meta: BookVersionMeta; latestEditionNumber: number; project: Record<string, unknown> }>;
+  createAlternateVersion?: (
+    bookId: string,
+    label: string,
+    description: string,
+    project: Record<string, unknown>
+  ) => Promise<BookVersionMeta>;
+  renameVersion?: (
+    bookId: string,
+    filename: string,
+    label: string,
+    description?: string
+  ) => Promise<BookVersionMeta | null>;
+  deleteVersion?: (bookId: string, filename: string) => Promise<void>;
+  inspectVersion?: (
+    bookId: string,
+    filename: string
+  ) => Promise<{ meta: BookVersionMeta | null; project: Record<string, unknown> } | null>;
+  restoreVersion?: (
+    bookId: string,
+    filename: string
+  ) => Promise<{ folderPath: string; project: Record<string, unknown>; backupFilename?: string } | null>;
+  promoteRecoveryToMain?: (bookId: string) => Promise<Record<string, unknown> | null>;
+  estimateBookDiskSize?: (bookId: string) => Promise<BookDiskSizeEstimate>;
+  forkVersionToNewBook?: (
+    bookId: string,
+    filename: string,
+    newTitle: string
+  ) => Promise<{ newBookId: string; folderPath: string; project: Record<string, unknown> }>;
+}
+
+const BROWSER_VERSIONS_PREFIX = 'lusterblurb_versions_v1_';
+
+interface BrowserVersionStoreItem {
+  meta: BookVersionMeta;
+  project: BookProject;
+}
+
+function readBrowserVersions(bookId: string): BrowserVersionStoreItem[] {
+  try {
+    const raw = localStorage.getItem(BROWSER_VERSIONS_PREFIX + bookId);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as BrowserVersionStoreItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeBrowserVersions(bookId: string, items: BrowserVersionStoreItem[]): void {
+  try {
+    localStorage.setItem(BROWSER_VERSIONS_PREFIX + bookId, JSON.stringify(items));
+  } catch {
+    // Ignore browser quota errors
+  }
 }
 
 function getDesktopBridge(): ElectronDesktopBridge | null {
@@ -1437,6 +1502,250 @@ export const lusterClient = {
   async logError(message: string, stack?: string): Promise<void> {
     const bridge = getDesktopBridge();
     await bridge?.logRendererError?.(message, stack);
+  },
+
+  // --- 3-Tier Version Management (Editions / Alternate Versions / Backups & Recovery) ---
+
+  async listVersions(bookId: string): Promise<BookVersionMeta[]> {
+    const bridge = getDesktopBridge();
+    if (bridge?.listVersions) {
+      return bridge.listVersions(bookId);
+    }
+    return readBrowserVersions(bookId)
+      .map((item) => item.meta)
+      .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
+  },
+
+  async publishEdition(
+    book: BookProject,
+    notes: string
+  ): Promise<{ meta: BookVersionMeta; latestEditionNumber: number; book: BookProject }> {
+    const bridge = getDesktopBridge();
+    if (bridge?.publishEdition) {
+      const res = await bridge.publishEdition(
+        book.id,
+        notes,
+        book as unknown as Record<string, unknown>
+      );
+      return {
+        meta: res.meta,
+        latestEditionNumber: res.latestEditionNumber,
+        book: res.project as unknown as BookProject,
+      };
+    }
+
+    const items = readBrowserVersions(book.id);
+    const maxEd = items.reduce(
+      (m, it) => (it.meta.kind === 'edition' && it.meta.editionNumber ? Math.max(m, it.meta.editionNumber) : m),
+      book.latestEditionNumber ?? 0
+    );
+    const nextEdition = maxEd + 1;
+    const updated: BookProject = {
+      ...book,
+      latestEditionNumber: nextEdition,
+      pendingRecovery: undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    await performImmediateSave(updated, false);
+
+    const filename = `edition-${nextEdition}-${Date.now()}.json.gz`;
+    const meta: BookVersionMeta = {
+      id: createElementId('ver'),
+      filename,
+      kind: 'edition',
+      label: `Edition ${nextEdition}`,
+      description: notes.trim() || undefined,
+      editionNumber: nextEdition,
+      parentEditionNumber: nextEdition > 1 ? nextEdition - 1 : undefined,
+      pinned: true,
+      createdAtIso: new Date().toISOString(),
+      sizeBytes: JSON.stringify(updated).length,
+      pageCount: updated.pages.length,
+      photoCount: updated.photos.length,
+      placedPhotoCount: countPlacedPhotos(updated),
+      title: updated.title,
+    };
+    items.unshift({ meta, project: updated });
+    writeBrowserVersions(book.id, items);
+    return { meta, latestEditionNumber: nextEdition, book: updated };
+  },
+
+  async createAlternateVersion(
+    book: BookProject,
+    label: string,
+    description: string
+  ): Promise<BookVersionMeta> {
+    const bridge = getDesktopBridge();
+    if (bridge?.createAlternateVersion) {
+      return bridge.createAlternateVersion(
+        book.id,
+        label,
+        description,
+        book as unknown as Record<string, unknown>
+      );
+    }
+
+    const items = readBrowserVersions(book.id);
+    const meta: BookVersionMeta = {
+      id: createElementId('ver'),
+      filename: `alt-${Date.now()}.json.gz`,
+      kind: 'alternate',
+      label: label.trim() || 'Alternate Version',
+      description: description.trim() || undefined,
+      pinned: true,
+      createdAtIso: new Date().toISOString(),
+      sizeBytes: JSON.stringify(book).length,
+      pageCount: book.pages.length,
+      photoCount: book.photos.length,
+      placedPhotoCount: countPlacedPhotos(book),
+      title: book.title,
+    };
+    items.unshift({ meta, project: book });
+    writeBrowserVersions(book.id, items);
+    return meta;
+  },
+
+  async renameVersion(
+    bookId: string,
+    filename: string,
+    label: string,
+    description?: string
+  ): Promise<BookVersionMeta | null> {
+    const bridge = getDesktopBridge();
+    if (bridge?.renameVersion) {
+      return bridge.renameVersion(bookId, filename, label, description);
+    }
+    const items = readBrowserVersions(bookId);
+    let updated: BookVersionMeta | null = null;
+    for (const it of items) {
+      if (it.meta.filename === filename) {
+        it.meta = {
+          ...it.meta,
+          label: label.trim() || it.meta.label,
+          description: description !== undefined ? description.trim() || undefined : it.meta.description,
+        };
+        updated = it.meta;
+      }
+    }
+    writeBrowserVersions(bookId, items);
+    return updated;
+  },
+
+  async deleteVersion(bookId: string, filename: string): Promise<void> {
+    const bridge = getDesktopBridge();
+    if (bridge?.deleteVersion) {
+      await bridge.deleteVersion(bookId, filename);
+      return;
+    }
+    const items = readBrowserVersions(bookId).filter((it) => it.meta.filename !== filename);
+    writeBrowserVersions(bookId, items);
+  },
+
+  async inspectVersion(
+    bookId: string,
+    filename: string
+  ): Promise<{ meta: BookVersionMeta | null; book: BookProject } | null> {
+    const bridge = getDesktopBridge();
+    if (bridge?.inspectVersion) {
+      const res = await bridge.inspectVersion(bookId, filename);
+      return res ? { meta: res.meta, book: res.project as unknown as BookProject } : null;
+    }
+    const found = readBrowserVersions(bookId).find((it) => it.meta.filename === filename);
+    return found ? { meta: found.meta, book: found.project } : null;
+  },
+
+  async restoreVersion(bookId: string, filename: string): Promise<BookProject | null> {
+    const bridge = getDesktopBridge();
+    if (bridge?.restoreVersion) {
+      const res = await bridge.restoreVersion(bookId, filename);
+      return res ? (res.project as unknown as BookProject) : null;
+    }
+    const items = readBrowserVersions(bookId);
+    const found = items.find((it) => it.meta.filename === filename);
+    if (!found) return null;
+    const current = await this.loadBook(bookId);
+    if (current) {
+      items.unshift({
+        meta: {
+          id: createElementId('ver'),
+          filename: `prerestore-${Date.now()}.json.gz`,
+          kind: 'pre-restore',
+          label: 'Before Restore',
+          description: `Safety snapshot before restoring ${found.meta.label}`,
+          pinned: true,
+          createdAtIso: new Date().toISOString(),
+          sizeBytes: JSON.stringify(current).length,
+          pageCount: current.pages.length,
+          photoCount: current.photos.length,
+          placedPhotoCount: countPlacedPhotos(current),
+          title: current.title,
+        },
+        project: current,
+      });
+      writeBrowserVersions(bookId, items);
+    }
+    const restored: BookProject = {
+      ...found.project,
+      updatedAt: new Date().toISOString(),
+    };
+    await performImmediateSave(restored, false);
+    return restored;
+  },
+
+  async promoteRecoveryToMain(bookId: string): Promise<BookProject | null> {
+    const bridge = getDesktopBridge();
+    if (bridge?.promoteRecoveryToMain) {
+      const promoted = await bridge.promoteRecoveryToMain(bookId);
+      return promoted ? (promoted as unknown as BookProject) : null;
+    }
+    const current = await this.loadBook(bookId);
+    if (!current) return null;
+    const next: BookProject = { ...current, pendingRecovery: undefined };
+    await performImmediateSave(next, false);
+    return next;
+  },
+
+  async estimateBookDiskSize(bookId: string): Promise<BookDiskSizeEstimate> {
+    const bridge = getDesktopBridge();
+    if (bridge?.estimateBookDiskSize) {
+      return bridge.estimateBookDiskSize(bookId);
+    }
+    const book = await this.loadBook(bookId);
+    return {
+      totalBytes: (book?.photos.length ?? 0) * 4_500_000,
+      photoCount: book?.photos.length ?? 0,
+      usesCopyOnWriteHint: false,
+    };
+  },
+
+  async forkVersionToNewBook(
+    bookId: string,
+    filename: string,
+    newTitle: string
+  ): Promise<BookProject | null> {
+    const bridge = getDesktopBridge();
+    if (bridge?.forkVersionToNewBook) {
+      const res = await bridge.forkVersionToNewBook(bookId, filename, newTitle);
+      return res.project as unknown as BookProject;
+    }
+
+    const base =
+      filename === 'current'
+        ? await this.loadBook(bookId)
+        : (await this.inspectVersion(bookId, filename))?.book ?? null;
+    if (!base) return null;
+    const now = new Date().toISOString();
+    const forked: BookProject = {
+      ...base,
+      id: createElementId('book'),
+      title: newTitle.trim() || `${base.title} (Copy)`,
+      latestEditionNumber: 0,
+      pendingRecovery: undefined,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await performImmediateSave(forked, false);
+    return forked;
   },
 
   async importLocalPhotos(files: FileList | File[]): Promise<PhotoAsset[]> {

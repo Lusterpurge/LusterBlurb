@@ -13,6 +13,7 @@ import {
   Loader2,
   AlertCircle,
   X,
+  History,
 } from 'lucide-react';
 import { useBookStore } from '../store/bookStore';
 import { PhotoTray } from './PhotoTray';
@@ -23,6 +24,7 @@ import { AutoFillModal } from './AutoFillModal';
 import { OrganizePagesModal } from './OrganizePagesModal';
 import { PreflightModal } from './PreflightModal';
 import { LightboxModal } from './LightboxModal';
+import { VersionsModal } from './VersionsModal';
 
 export const EditorWorkspace: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
@@ -35,6 +37,7 @@ export const EditorWorkspace: React.FC = () => {
   const recoveredFromBackup = useBookStore((s) => s.recoveredFromBackup);
   const flushSave = useBookStore((s) => s.flushSave);
   const dismissRecoveryBanner = useBookStore((s) => s.dismissRecoveryBanner);
+  const promoteRecoveryToMain = useBookStore((s) => s.promoteRecoveryToMain);
 
   const closeToLibrary = useBookStore((s) => s.closeToLibrary);
   const updateBookTitle = useBookStore((s) => s.updateBookTitle);
@@ -47,6 +50,7 @@ export const EditorWorkspace: React.FC = () => {
   const [autoFillOpen, setAutoFillOpen] = useState(false);
   const [organizeOpen, setOrganizeOpen] = useState(false);
   const [preflightOpen, setPreflightOpen] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const [titleDraft, setTitleDraft] = useState(activeBook?.title ?? '');
 
   useEffect(() => {
@@ -218,8 +222,22 @@ export const EditorWorkspace: React.FC = () => {
           </button>
         </div>
 
-        {/* Right: Smart Auto-Fill, Organize Pages, Preflight & Export PDF */}
+        {/* Right: Smart Auto-Fill, Organize Pages, Versions, Preflight & Export PDF */}
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setVersionsOpen(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-xs font-medium text-stone-700 transition-colors cursor-pointer whitespace-nowrap"
+            title="Manage Editions, Alternate Versions, and Backups"
+          >
+            <History className="w-3.5 h-3.5 text-amber-700" />
+            <span>
+              {activeBook.latestEditionNumber && activeBook.latestEditionNumber > 0
+                ? `Ed. ${activeBook.latestEditionNumber}`
+                : 'Versions'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => setAutoFillOpen(true)}
@@ -254,18 +272,34 @@ export const EditorWorkspace: React.FC = () => {
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
             <span>
-              BookSmith automatically recovered this book from rolling backup{' '}
-              <strong className="font-mono">{recoveredFromBackup}</strong> after detecting an incomplete project file.
+              BookSmith recovered this book from{' '}
+              <strong className="font-mono">{recoveredFromBackup}</strong>. Compare versions or roll it into your main book.
             </span>
           </div>
-          <button
-            type="button"
-            onClick={dismissRecoveryBanner}
-            aria-label="Dismiss backup notice"
-            className="p-1 rounded hover:bg-amber-100 text-amber-800 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setVersionsOpen(true)}
+              className="px-2.5 py-1 rounded-md border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 font-medium cursor-pointer"
+            >
+              Compare Versions
+            </button>
+            <button
+              type="button"
+              onClick={() => void promoteRecoveryToMain()}
+              className="px-2.5 py-1 rounded-md bg-amber-700 hover:bg-amber-800 text-white font-medium cursor-pointer"
+            >
+              Roll Into Main Version
+            </button>
+            <button
+              type="button"
+              onClick={dismissRecoveryBanner}
+              aria-label="Dismiss backup notice"
+              className="p-1 rounded hover:bg-amber-100 text-amber-800 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -283,6 +317,14 @@ export const EditorWorkspace: React.FC = () => {
       {autoFillOpen && <AutoFillModal onClose={() => setAutoFillOpen(false)} />}
       {organizeOpen && <OrganizePagesModal onClose={() => setOrganizeOpen(false)} />}
       {preflightOpen && <PreflightModal onClose={() => setPreflightOpen(false)} />}
+      {versionsOpen && (
+        <VersionsModal
+          bookId={activeBook.id}
+          bookTitle={activeBook.title}
+          isEditorContext={true}
+          onClose={() => setVersionsOpen(false)}
+        />
+      )}
       <LightboxModal />
     </div>
   );

@@ -209,11 +209,11 @@ describe('Backend Hardening & 220-Page / 12+ MP Scalability Suite', () => {
     expect(recovered!.backupFilename).toMatch(/^backup-.*\.json\.gz$/);
     expect((recovered!.project.pages as unknown[]).length).toBe(220);
 
-    // Verify backups directory only holds <= 10 .json.gz files
-    const backupFiles = (await fs.readdir(path.join(folderPath, BACKUPS_DIR))).filter((f) =>
-      f.endsWith('.json.gz')
+    // Verify auto rolling backups stay <= 10 (plus 1 tagged recovery-*.json.gz snapshot)
+    const autoBackupFiles = (await fs.readdir(path.join(folderPath, BACKUPS_DIR))).filter(
+      (f) => f.startsWith('backup-') && f.endsWith('.json.gz')
     );
-    expect(backupFiles.length).toBeLessThanOrEqual(10);
+    expect(autoBackupFiles.length).toBeLessThanOrEqual(10);
   });
 
   it('imports a 12 MP (4000x3000) photo into 3 tiers, supports Optimize Library downscaling, and cancels cleanly', async () => {

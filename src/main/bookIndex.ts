@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import {
   BACKUPS_DIR,
   EXPORTS_DIR,
@@ -23,6 +24,8 @@ export interface FastBookSummary {
   themeId: string;
   pageCount: number;
   photoCount: number;
+  latestEditionNumber: number;
+  hasPendingRecovery?: boolean;
   updatedAt: string;
   coverThumbnailSrc: string | null;
 }
@@ -73,6 +76,11 @@ export function extractSummaryFromRawProject(
       ? coverPhoto.thumbnailSrc
       : null;
 
+  const latestEditionNumber =
+    typeof project.latestEditionNumber === 'number' && project.latestEditionNumber > 0
+      ? project.latestEditionNumber
+      : 0;
+
   return {
     id,
     folderPath,
@@ -86,6 +94,8 @@ export function extractSummaryFromRawProject(
     themeId: typeof project.themeId === 'string' ? project.themeId : 'modern-gallery',
     pageCount: pages.length,
     photoCount: photos.length,
+    latestEditionNumber,
+    hasPendingRecovery: Boolean(project.pendingRecovery),
     updatedAt:
       typeof project.updatedAt === 'string'
         ? project.updatedAt
@@ -97,8 +107,39 @@ export function extractSummaryFromRawProject(
 }
 
 /**
+ * Rewrites luster-media:// URLs inside a project's photos array so they point
+ * to the project's actual folderPath (used when forking or resolving copied folders).
+ */
+export function rewriteProjectMediaUrls(
+  project: Record<string, unknown>,
+  newFolderPath: string
+): Record<string, unknown> {
+  if (!Array.isArray(project.photos)) return project;
+  const rewriteUrl = (val: unknown): unknown => {
+    if (typeof val !== 'string' || !val.startsWith('luster-media://')) return val;
+    try {
+      const parsed = new URL(val);
+      parsed.searchParams.set('book', newFolderPath);
+      return parsed.toString();
+    } catch {
+      return val;
+    }
+  };
+
+  return {
+    ...project,
+    photos: (project.photos as Array<Record<string, unknown>>).map((p) => ({
+      ...p,
+      src: rewriteUrl(p.src),
+      previewSrc: rewriteUrl(p.previewSrc),
+      thumbnailSrc: rewriteUrl(p.thumbnailSrc),
+    })),
+  };
+}
+
+/**
  * In-memory bookId -> folderPath index backed by lightweight summary.json sidecars.
- * Eliminates O(N) full-book disk scans on save, load, and library listing.
+ * Automatically guards against duplicate bookId collisions (e.g. external Finder/Explorer copies).
  */
 export class BookIndex {
   private readonly idToFolder = new Map<string, string>();
@@ -110,39 +151,100 @@ export class BookIndex {
     return this.booksRootDir;
   }
 
+  private async resolveDuplicateIdCollision(
+    folderPath: string,
+    existingFolderPath: string
+  ): Promise<string | null> {
+    const projectPath = path.join(folderPath, PROJECT_FILENAME);
+    try {
+      const raw = await fs.readFile(projectPath, 'utf-8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const newId = `book_${crypto.randomUUID().slice(0, 8)}`;
+
+      // Append "(Copy)" if the title is identical to the existing folder's book
+      let nextTitle = typeof parsed.title === 'string' ? parsed.title : path.basename(folderPath);
+      try {
+        const existingRaw = await fs.readFile(
+          path.join(existingFolderPath, SUMMARY_FILENAME),
+          'utf-8'
+        );
+        const existingSummary = JSON.parse(existingRaw) as { title?: string };
+        if (existingSummary?.title === nextTitle && !nextTitle.endsWith('(Copy)')) {
+          nextTitle = `${nextTitle} (Copy)`;
+        }
+      } catch {
+        // Ignore if summary missing
+      }
+
+      const updated = rewriteProjectMediaUrls(
+        {
+          ...parsed,
+          id: newId,
+          title: nextTitle,
+          updatedAt: new Date().toISOString(),
+        },
+        folderPath
+      );
+
+      await fs.writeFile(projectPath, JSON.stringify(updated), 'utf-8');
+      const summary = extractSummaryFromRawProject(updated, folderPath);
+      if (summary) {
+        await fs.writeFile(
+          path.join(folderPath, SUMMARY_FILENAME),
+          JSON.stringify(summary),
+          'utf-8'
+        );
+      }
+      return newId;
+    } catch {
+      return null;
+    }
+  }
+
   async hydrate(force = false): Promise<void> {
     if (this.hydrated && !force) return;
     await fs.mkdir(this.booksRootDir, { recursive: true });
     this.idToFolder.clear();
 
-    const entries = await fs.readdir(this.booksRootDir, { withFileTypes: true });
-    await Promise.all(
-      entries.map(async (entry) => {
-        if (!entry.isDirectory()) return;
-        const folderPath = path.join(this.booksRootDir, entry.name);
-        const summaryPath = path.join(folderPath, SUMMARY_FILENAME);
-        try {
-          const raw = await fs.readFile(summaryPath, 'utf-8');
-          const parsed = JSON.parse(raw) as { id?: string };
-          if (typeof parsed?.id === 'string') {
-            this.idToFolder.set(parsed.id, folderPath);
-            return;
-          }
-        } catch {
-          // Fall back to reading project.json if sidecar summary doesn't exist yet
-        }
+    const entries = (await fs.readdir(this.booksRootDir, { withFileTypes: true }))
+      .filter((e) => e.isDirectory())
+      .sort((a, b) => a.name.localeCompare(b.name));
 
+    for (const entry of entries) {
+      const folderPath = path.join(this.booksRootDir, entry.name);
+      let detectedId: string | null = null;
+
+      try {
+        const raw = await fs.readFile(path.join(folderPath, SUMMARY_FILENAME), 'utf-8');
+        const parsed = JSON.parse(raw) as { id?: string };
+        if (typeof parsed?.id === 'string') detectedId = parsed.id;
+      } catch {
+        // Fall back to project.json
+      }
+
+      if (!detectedId) {
         try {
           const raw = await fs.readFile(path.join(folderPath, PROJECT_FILENAME), 'utf-8');
           const parsed = JSON.parse(raw) as Record<string, unknown>;
-          if (typeof parsed?.id === 'string') {
-            this.idToFolder.set(parsed.id, folderPath);
-          }
+          if (typeof parsed?.id === 'string') detectedId = parsed.id;
         } catch {
-          // Skip non-project folders
+          // Skip non-project folder
         }
-      })
-    );
+      }
+
+      if (!detectedId) continue;
+
+      const existingFolder = this.idToFolder.get(detectedId);
+      if (existingFolder && path.resolve(existingFolder) !== path.resolve(folderPath)) {
+        // External duplicate folder detected (e.g. Finder/Explorer copy or Time Machine restore)
+        const reassignedId = await this.resolveDuplicateIdCollision(folderPath, existingFolder);
+        if (reassignedId) {
+          this.idToFolder.set(reassignedId, folderPath);
+        }
+      } else {
+        this.idToFolder.set(detectedId, folderPath);
+      }
+    }
 
     this.hydrated = true;
   }
@@ -158,7 +260,6 @@ export class BookIndex {
         this.idToFolder.delete(bookId);
       }
     }
-    // One-time refresh in case a folder was copied externally
     await this.hydrate(true);
     return this.idToFolder.get(bookId) ?? null;
   }
@@ -196,10 +297,6 @@ export class BookIndex {
     this.idToFolder.delete(bookId);
   }
 
-  /**
-   * Lists all books quickly by reading only tiny ~500B summary.json sidecars.
-   * Lazily generates summary.json for legacy books that don't have one yet.
-   */
   async listSummaries(): Promise<FastBookSummary[]> {
     await this.hydrate(true);
     const summaries: FastBookSummary[] = [];
@@ -210,7 +307,12 @@ export class BookIndex {
         const raw = await fs.readFile(summaryPath, 'utf-8');
         const parsed = JSON.parse(raw) as FastBookSummary;
         if (parsed && typeof parsed.id === 'string' && typeof parsed.title === 'string') {
-          summaries.push({ ...parsed, folderPath });
+          summaries.push({
+            ...parsed,
+            latestEditionNumber:
+              typeof parsed.latestEditionNumber === 'number' ? parsed.latestEditionNumber : 0,
+            folderPath,
+          });
           continue;
         }
       } catch {

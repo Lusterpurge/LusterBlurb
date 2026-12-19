@@ -7,11 +7,13 @@ import {
   Clock,
   Layers,
   Image as ImageIcon,
+  History,
 } from 'lucide-react';
 import { useBookStore } from '../store/bookStore';
 import { BLURB_FORMATS, COVER_TYPE_LABELS } from '../lib/blurbSpecs';
 import { BOOK_THEMES } from '../lib/themesAndTemplates';
 import { NewBookWizard } from './NewBookWizard';
+import { VersionsModal } from './VersionsModal';
 
 function formatShortDate(iso: string): string {
   try {
@@ -33,6 +35,7 @@ export const LibraryHome: React.FC = () => {
   const importBookFile = useBookStore((s) => s.importBookFile);
 
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [versionsTarget, setVersionsTarget] = useState<{ id: string; title: string } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [folderMessage, setFolderMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -238,8 +241,13 @@ export const LibraryHome: React.FC = () => {
                   <div className="p-5 flex-1 flex flex-col justify-between gap-4">
                     <div className="space-y-1.5">
                       <div className="flex items-start justify-between gap-2">
-                        <h2 className="font-display text-lg font-semibold text-stone-900 leading-snug">
-                          {book.title}
+                        <h2 className="font-display text-lg font-semibold text-stone-900 leading-snug flex flex-wrap items-baseline gap-1.5">
+                          <span>{book.title}</span>
+                          {book.latestEditionNumber && book.latestEditionNumber > 0 ? (
+                            <span className="text-[11px] font-sans font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 align-middle">
+                              Ed. {book.latestEditionNumber}
+                            </span>
+                          ) : null}
                         </h2>
                         <span className="text-xs font-medium text-amber-800 whitespace-nowrap shrink-0 mt-0.5">
                           {format.shortLabel}
@@ -294,14 +302,25 @@ export const LibraryHome: React.FC = () => {
                         </div>
                       ) : (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(book.id)}
-                            aria-label={`Delete ${book.title}`}
-                            className="p-2 rounded-lg text-stone-400 hover:text-red-600 hover:bg-stone-100 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(book.id)}
+                              aria-label={`Delete ${book.title}`}
+                              className="p-2 rounded-lg text-stone-400 hover:text-red-600 hover:bg-stone-100 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setVersionsTarget({ id: book.id, title: book.title })}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-stone-600 hover:text-stone-900 hover:bg-stone-100 transition-colors cursor-pointer"
+                              title="Browse Editions, Alternate Versions, and Backups"
+                            >
+                              <History className="w-3.5 h-3.5 text-amber-700" />
+                              Versions
+                            </button>
+                          </div>
 
                           <button
                             type="button"
@@ -331,6 +350,14 @@ export const LibraryHome: React.FC = () => {
       </footer>
 
       {wizardOpen && <NewBookWizard onClose={() => setWizardOpen(false)} />}
+      {versionsTarget && (
+        <VersionsModal
+          bookId={versionsTarget.id}
+          bookTitle={versionsTarget.title}
+          isEditorContext={false}
+          onClose={() => setVersionsTarget(null)}
+        />
+      )}
     </div>
   );
 };

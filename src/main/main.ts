@@ -290,6 +290,59 @@ function registerIpcHandlers(): void {
     saveQueue.restoreBackup(bookId, backupFilename)
   );
 
+  ipcMain.handle('luster:listVersions', (_event, bookId: string) =>
+    saveQueue.listVersions(bookId)
+  );
+
+  ipcMain.handle(
+    'luster:publishEdition',
+    (_event, bookId: string, notes: string, project: Record<string, unknown>) =>
+      saveQueue.publishEdition(bookId, notes, project)
+  );
+
+  ipcMain.handle(
+    'luster:createAlternateVersion',
+    (
+      _event,
+      bookId: string,
+      label: string,
+      description: string,
+      project: Record<string, unknown>
+    ) => saveQueue.createAlternateVersion(bookId, label, description, project)
+  );
+
+  ipcMain.handle(
+    'luster:renameVersion',
+    (_event, bookId: string, filename: string, label: string, description?: string) =>
+      saveQueue.renameVersion(bookId, filename, label, description)
+  );
+
+  ipcMain.handle('luster:deleteVersion', (_event, bookId: string, filename: string) =>
+    saveQueue.deleteVersion(bookId, filename)
+  );
+
+  ipcMain.handle('luster:inspectVersion', (_event, bookId: string, filename: string) =>
+    saveQueue.inspectVersion(bookId, filename)
+  );
+
+  ipcMain.handle('luster:restoreVersion', (_event, bookId: string, filename: string) =>
+    saveQueue.restoreVersion(bookId, filename, true)
+  );
+
+  ipcMain.handle('luster:promoteRecoveryToMain', (_event, bookId: string) =>
+    saveQueue.promoteRecoveryToMain(bookId)
+  );
+
+  ipcMain.handle('luster:estimateBookDiskSize', (_event, bookId: string) =>
+    saveQueue.estimateBookDiskSize(bookId)
+  );
+
+  ipcMain.handle(
+    'luster:forkVersionToNewBook',
+    (_event, bookId: string, filename: string, newTitle: string) =>
+      saveQueue.forkVersionToNewBook(bookId, filename, newTitle)
+  );
+
   ipcMain.handle('luster:importCustomFont', async (_event, bookFolderPath: string) => {
     if (!mainWindow) return null;
     const result = await dialog.showOpenDialog(mainWindow, {

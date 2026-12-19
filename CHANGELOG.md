@@ -1,5 +1,14 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.1.7a] - 2026-12-19
+### Added
+- **3-Tier Book Versioning, Editions & Recovery System (Single Shelf Card):**
+  - Added `src/shared/versionDiff.ts`: fast structural diff engine (`diffBookVersions`) computing book-level deltas and per-page change tags (`Text edited`, `Photo swapped`, `Background changed`, `Border updated`, `Template changed`, `Added`, `Removed`, `Moved`).
+  - Upgraded `src/main/saveQueue.ts`: permanent linear **Editions** (`Ed. 1` → `Ed. 2`…), permanent user-described **Alternate Versions**, rolling 5-minute auto-backups (cap 10, never pruning Editions/Alternates), automatic `pre-restore` safety snapshots, tagged crash **Recovery** with `promoteRecoveryToMain`, disk-size estimator, and APFS Copy-on-Write (`COPYFILE_FICLONE`) separate-book forking with full fallback and `luster-media://` URL rewriting.
+  - Upgraded `src/main/bookIndex.ts`: surfaces `latestEditionNumber` in `summary.json` for shelf card title badges and automatically resolves external duplicate-folder `bookId` collisions (e.g., Finder/Explorer copies or Time Machine restores).
+  - Added `src/renderer/components/VersionsModal.tsx` wired into both `LibraryHome.tsx` (shelf card Edition badge + `Versions` button) and `EditorWorkspace.tsx` (toolbar button + recovery banner with `Compare Versions` and `Roll Into Main Version`), showing only the newest backup by default with expandable `Show All Backups` and side-by-side mini page previews.
+  - Added `tests/versionHistory.test.ts` verifying linear Editions, Alternates, Recovery roll-in, pre-restore safety, 220-page diffs, CoW-safe forking, and duplicate-ID collision protection.
+
 ## [0.1.6a] - 2026-12-18
 ### Added
 - **Backend Hardening & 200+ Page Scalability Architecture:**

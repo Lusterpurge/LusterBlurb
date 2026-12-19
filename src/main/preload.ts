@@ -1,8 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { BookProject, BookSettings, LusterAPI, PhotoAsset, PreviewQuality } from '../shared/types';
 import type { FastBookSummary } from './bookIndex';
-import type { BackupEntry, LoadBookResult } from './saveQueue';
+import type { BackupEntry, BookDiskSizeEstimate, LoadBookResult } from './saveQueue';
 import type { PhotoBatchProgress } from './photoManager';
+import type { BookVersionMeta } from '../shared/versionDiff';
 
 export interface DesktopBridgeAPI extends LusterAPI {
   isElectron: true;
@@ -34,6 +35,37 @@ export interface DesktopBridgeAPI extends LusterAPI {
   ): Promise<{ folderPath: string; rebuilt: Record<string, string>; failed: number; cancelled: boolean }>;
   listBackups(bookId: string): Promise<BackupEntry[]>;
   restoreBackup(bookId: string, backupFilename: string): Promise<LoadBookResult | null>;
+  listVersions(bookId: string): Promise<BookVersionMeta[]>;
+  publishEdition(
+    bookId: string,
+    notes: string,
+    project: Record<string, unknown>
+  ): Promise<{ meta: BookVersionMeta; latestEditionNumber: number; project: Record<string, unknown> }>;
+  createAlternateVersion(
+    bookId: string,
+    label: string,
+    description: string,
+    project: Record<string, unknown>
+  ): Promise<BookVersionMeta>;
+  renameVersion(
+    bookId: string,
+    filename: string,
+    label: string,
+    description?: string
+  ): Promise<BookVersionMeta | null>;
+  deleteVersion(bookId: string, filename: string): Promise<void>;
+  inspectVersion(
+    bookId: string,
+    filename: string
+  ): Promise<{ meta: BookVersionMeta | null; project: Record<string, unknown> } | null>;
+  restoreVersion(bookId: string, filename: string): Promise<LoadBookResult | null>;
+  promoteRecoveryToMain(bookId: string): Promise<Record<string, unknown> | null>;
+  estimateBookDiskSize(bookId: string): Promise<BookDiskSizeEstimate>;
+  forkVersionToNewBook(
+    bookId: string,
+    filename: string,
+    newTitle: string
+  ): Promise<{ newBookId: string; folderPath: string; project: Record<string, unknown> }>;
   logRendererError(message: string, stack?: string): Promise<void>;
   onPhotoBatchProgress(callback: (progress: PhotoBatchProgress) => void): () => void;
   onRequestFlushBeforeClose(callback: () => Promise<void> | void): () => void;
@@ -74,6 +106,29 @@ const lusterAPI: DesktopBridgeAPI = {
   listBackups: (bookId: string) => ipcRenderer.invoke('luster:listBackups', bookId),
   restoreBackup: (bookId: string, backupFilename: string) =>
     ipcRenderer.invoke('luster:restoreBackup', bookId, backupFilename),
+  listVersions: (bookId: string) => ipcRenderer.invoke('luster:listVersions', bookId),
+  publishEdition: (bookId: string, notes: string, project: Record<string, unknown>) =>
+    ipcRenderer.invoke('luster:publishEdition', bookId, notes, project),
+  createAlternateVersion: (
+    bookId: string,
+    label: string,
+    description: string,
+    project: Record<string, unknown>
+  ) => ipcRenderer.invoke('luster:createAlternateVersion', bookId, label, description, project),
+  renameVersion: (bookId: string, filename: string, label: string, description?: string) =>
+    ipcRenderer.invoke('luster:renameVersion', bookId, filename, label, description),
+  deleteVersion: (bookId: string, filename: string) =>
+    ipcRenderer.invoke('luster:deleteVersion', bookId, filename),
+  inspectVersion: (bookId: string, filename: string) =>
+    ipcRenderer.invoke('luster:inspectVersion', bookId, filename),
+  restoreVersion: (bookId: string, filename: string) =>
+    ipcRenderer.invoke('luster:restoreVersion', bookId, filename),
+  promoteRecoveryToMain: (bookId: string) =>
+    ipcRenderer.invoke('luster:promoteRecoveryToMain', bookId),
+  estimateBookDiskSize: (bookId: string) =>
+    ipcRenderer.invoke('luster:estimateBookDiskSize', bookId),
+  forkVersionToNewBook: (bookId: string, filename: string, newTitle: string) =>
+    ipcRenderer.invoke('luster:forkVersionToNewBook', bookId, filename, newTitle),
   importCustomFont: (folderPath: string) =>
     ipcRenderer.invoke('luster:importCustomFont', folderPath),
   exportBlurbPdfs: (folderPath: string, project: BookProject) =>

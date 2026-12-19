@@ -140,6 +140,16 @@ interface BookStudioState {
   cancelImport: () => Promise<void>;
   flushSave: (forceBackup?: boolean) => Promise<void>;
   dismissRecoveryBanner: () => void;
+  publishEdition: (notes: string) => Promise<number>;
+  saveAlternateVersion: (label: string, description: string) => Promise<void>;
+  restoreBookVersion: (bookId: string, filename: string) => Promise<boolean>;
+  promoteRecoveryToMain: () => Promise<void>;
+  forkVersionToNewBook: (
+    bookId: string,
+    filename: string,
+    newTitle: string,
+    openImmediately?: boolean
+  ) => Promise<boolean>;
 
   // Page & Section actions
   addPage: (section: Exclude<SectionType, 'cover'>, insertAfterPageId?: string) => void;
@@ -276,7 +286,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       lastSavedAt: book.updatedAt,
       recoveredFromBackup: loaded.recoveredFromBackup
         ? loaded.backupFilename ?? 'automatic backup'
-        : null,
+        : book.pendingRecovery?.sourceLabel ?? null,
       past: [],
       future: [],
       activeSpreadIndex: targetSpread.index,
@@ -567,6 +577,81 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   },
 
   dismissRecoveryBanner: () => set({ recoveredFromBackup: null }),
+
+  publishEdition: async (notes) => {
+    await get().flushSave(false);
+    const current = get().activeBook;
+    if (!current) return 0;
+    const res = await lusterClient.publishEdition(current, notes);
+    const books = await lusterClient.listBooks();
+    set({
+      activeBook: res.book,
+      books,
+      saveStatus: 'saved',
+      lastSavedAt: res.book.updatedAt,
+      recoveredFromBackup: null,
+    });
+    return res.latestEditionNumber;
+  },
+
+  saveAlternateVersion: async (label, description) => {
+    await get().flushSave(false);
+    const current = get().activeBook;
+    if (!current) return;
+    await lusterClient.createAlternateVersion(current, label, description);
+  },
+
+  restoreBookVersion: async (bookId, filename) => {
+    await get().flushSave(false);
+    const restored = await lusterClient.restoreVersion(bookId, filename);
+    if (!restored) return false;
+    const books = await lusterClient.listBooks();
+    if (get().activeBook?.id === bookId) {
+      lastHistoryMeta = { key: null, timestampMs: 0 };
+      const spreads = buildSpreads(restored.pages);
+      const safeSpread = spreads.find((s) => s.index === get().activeSpreadIndex) ?? spreads[0];
+      set({
+        activeBook: restored,
+        books,
+        past: [],
+        future: [],
+        saveStatus: 'saved',
+        lastSavedAt: restored.updatedAt,
+        activeSpreadIndex: safeSpread.index,
+        activePageId: safeSpread.leftPage?.id ?? safeSpread.rightPage?.id ?? restored.pages[0]?.id ?? null,
+        selectedElementId: null,
+        selectedSpannedId: null,
+      });
+    } else {
+      set({ books });
+    }
+    return true;
+  },
+
+  promoteRecoveryToMain: async () => {
+    const current = get().activeBook;
+    if (!current) return;
+    const promoted = await lusterClient.promoteRecoveryToMain(current.id);
+    const books = await lusterClient.listBooks();
+    set({
+      activeBook: promoted ?? { ...current, pendingRecovery: undefined },
+      books,
+      recoveredFromBackup: null,
+      saveStatus: 'saved',
+    });
+  },
+
+  forkVersionToNewBook: async (bookId, filename, newTitle, openImmediately = false) => {
+    await get().flushSave(false);
+    const forked = await lusterClient.forkVersionToNewBook(bookId, filename, newTitle);
+    if (!forked) return false;
+    const books = await lusterClient.listBooks();
+    set({ books });
+    if (openImmediately) {
+      await get().openBook(forked.id, 0);
+    }
+    return true;
+  },
 
   addPage: (section, insertAfterPageId) => {
     const state = get();

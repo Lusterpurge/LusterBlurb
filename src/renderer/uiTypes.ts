@@ -196,6 +196,26 @@ export interface CustomLayoutPreset {
   >;
 }
 
+export type {
+  BookVersionKind,
+  BookVersionMeta,
+  BookDiffSummary,
+  PageDiffItem,
+  PageChangeTag,
+} from '@shared/versionDiff';
+
+export interface PendingRecoveryInfo {
+  recoveredAtIso: string;
+  sourceFilename: string;
+  sourceLabel: string;
+}
+
+export interface BookDiskSizeEstimate {
+  totalBytes: number;
+  photoCount: number;
+  usesCopyOnWriteHint: boolean;
+}
+
 export interface BookProject {
   id: string;
   title: string;
@@ -206,6 +226,8 @@ export interface BookProject {
   paperType: PaperType;
   themeId: ThemeId;
   previewQuality?: PreviewQuality;
+  latestEditionNumber?: number;
+  pendingRecovery?: PendingRecoveryInfo;
   createdAt: string;
   updatedAt: string;
   photos: PhotoAsset[];
@@ -228,6 +250,8 @@ export interface BookSummary {
   themeId: ThemeId;
   pageCount: number;
   photoCount: number;
+  latestEditionNumber?: number;
+  hasPendingRecovery?: boolean;
   updatedAt: string;
   coverThumbnailSrc: string | null;
 }
