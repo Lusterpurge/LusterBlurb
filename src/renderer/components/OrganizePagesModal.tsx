@@ -109,6 +109,7 @@ export const OrganizePagesModal: React.FC<OrganizePagesModalProps> = ({ onClose 
                       ? 'border-amber-600 ring-2 ring-amber-500/40 bg-amber-50/40'
                       : 'border-stone-200 hover:border-stone-300'
                   }`}
+                  style={{ contentVisibility: 'auto', containIntrinsicSize: '180px 210px' }}
                 >
                   <div className="flex items-center justify-between text-[11px] text-stone-500">
                     <span className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-stone-800">
@@ -140,6 +141,8 @@ export const OrganizePagesModal: React.FC<OrganizePagesModalProps> = ({ onClose 
                       <img
                         src={thumbAsset.thumbnailSrc}
                         alt={`Page ${index + 1} preview`}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />

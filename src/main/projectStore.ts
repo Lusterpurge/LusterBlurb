@@ -12,8 +12,11 @@ import { getThemeById } from '../shared/themes';
 import { PAGE_TEMPLATES, instantiateTemplateElements } from '../shared/templates';
 
 export const PROJECT_FILENAME = 'project.json';
+export const SUMMARY_FILENAME = 'summary.json';
 export const PHOTOS_DIR = 'photos';
+export const PREVIEWS_DIR = 'previews';
 export const THUMBNAILS_DIR = 'thumbnails';
+export const BACKUPS_DIR = 'backups';
 export const FONTS_DIR = 'fonts';
 export const EXPORTS_DIR = 'exports';
 

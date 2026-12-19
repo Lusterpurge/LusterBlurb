@@ -11,8 +11,11 @@ import type {
   PageNumberSettings,
   PageStripSettings,
   PhotoAsset,
+  PhotoBatchProgress,
   PhotoBoxElement,
+  PreviewQuality,
   RectInches,
+  SaveStatus,
   SectionType,
   SpannedPhotoElement,
   TextBoxElement,
@@ -34,15 +37,59 @@ import {
 } from '../lib/themesAndTemplates';
 import { CreateBookInput, lusterClient } from '../client/lusterClient';
 
-const MAX_HISTORY = 40;
+export const MAX_HISTORY = 30;
+export const HISTORY_COALESCE_WINDOW_MS = 1200;
+
+export interface HistoryCoalesceState {
+  key: string | null;
+  timestampMs: number;
+}
+
+/**
+ * Pure helper for bounded, action-coalesced undo history.
+ * Rapid edits sharing the same coalesceKey within 1200ms (e.g. typing a caption
+ * or dragging a slider) collapse into a single undo snapshot.
+ */
+export function pushCoalescedHistory<T>(
+  past: T[],
+  previousSnapshot: T,
+  lastMeta: HistoryCoalesceState,
+  coalesceKey: string | null,
+  nowMs: number,
+  maxSteps = MAX_HISTORY
+): { past: T[]; meta: HistoryCoalesceState } {
+  const canCoalesce =
+    coalesceKey !== null &&
+    lastMeta.key === coalesceKey &&
+    nowMs - lastMeta.timestampMs <= HISTORY_COALESCE_WINDOW_MS &&
+    past.length > 0;
+
+  if (canCoalesce) {
+    return {
+      past,
+      meta: { key: coalesceKey, timestampMs: nowMs },
+    };
+  }
+
+  return {
+    past: [...past.slice(-(maxSteps - 1)), previousSnapshot],
+    meta: { key: coalesceKey, timestampMs: nowMs },
+  };
+}
+
+let lastHistoryMeta: HistoryCoalesceState = { key: null, timestampMs: 0 };
 
 interface BookStudioState {
   view: 'library' | 'editor';
   books: BookSummary[];
   loadingLibrary: boolean;
   activeBook: BookProject | null;
+  saveStatus: SaveStatus;
+  lastSavedAt: string | null;
+  importProgress: PhotoBatchProgress | null;
+  recoveredFromBackup: string | null;
 
-  // Undo / Redo snapshots of activeBook
+  // Undo / Redo snapshots of activeBook (structurally shared, max 30 steps)
   past: BookProject[];
   future: BookProject[];
 
@@ -87,6 +134,12 @@ interface BookStudioState {
   switchTheme: (themeId: ThemeId) => void;
   addPhotos: (newPhotos: PhotoAsset[]) => void;
   addCustomFont: (fontName: string) => void;
+  setPreviewQuality: (quality: PreviewQuality) => void;
+  rebuildPreviews: (quality: PreviewQuality) => Promise<void>;
+  setImportProgress: (progress: PhotoBatchProgress | null) => void;
+  cancelImport: () => Promise<void>;
+  flushSave: (forceBackup?: boolean) => Promise<void>;
+  dismissRecoveryBanner: () => void;
 
   // Page & Section actions
   addPage: (section: Exclude<SectionType, 'cover'>, insertAfterPageId?: string) => void;
@@ -124,7 +177,8 @@ interface BookStudioState {
 function commitBookMutation(
   state: BookStudioState,
   mutate: (book: BookProject) => BookProject,
-  skipHistory = false
+  skipHistory = false,
+  coalesceKey: string | null = null
 ): Partial<BookStudioState> {
   if (!state.activeBook) return {};
   const previous = state.activeBook;
@@ -135,25 +189,51 @@ function commitBookMutation(
     updatedAt: new Date().toISOString(),
   };
 
-  // Persist asynchronously without blocking UI responsiveness
-  void lusterClient.saveBook(next);
+  // Never trigger disk writes on transient 60 FPS drag/resize/pan frames (skipHistory === true).
+  // Committed edits schedule a gentle 3s-idle / 15s-max-wait coalesced save.
+  if (!skipHistory) {
+    lusterClient.scheduleSave(next);
+  }
 
-  const past = skipHistory
-    ? state.past
-    : [...state.past.slice(-(MAX_HISTORY - 1)), previous];
+  let past = state.past;
+  if (!skipHistory) {
+    const res = pushCoalescedHistory(
+      state.past,
+      previous,
+      lastHistoryMeta,
+      coalesceKey,
+      Date.now(),
+      MAX_HISTORY
+    );
+    past = res.past;
+    lastHistoryMeta = res.meta;
+  }
 
   return {
     activeBook: next,
     past,
     future: skipHistory ? state.future : [],
+    saveStatus: skipHistory ? state.saveStatus : 'dirty',
   };
 }
 
-export const useBookStore = create<BookStudioState>((set, get) => ({
+export const useBookStore = create<BookStudioState>((set, get) => {
+  lusterClient.setSaveStatusListener((status, savedAtIso) => {
+    set((s) => ({
+      saveStatus: status,
+      lastSavedAt: savedAtIso ?? s.lastSavedAt,
+    }));
+  });
+
+  return {
   view: 'library',
   books: [],
   loadingLibrary: true,
   activeBook: null,
+  saveStatus: 'saved',
+  lastSavedAt: null,
+  importProgress: null,
+  recoveredFromBackup: null,
   past: [],
   future: [],
   activeSpreadIndex: 1,
@@ -173,8 +253,11 @@ export const useBookStore = create<BookStudioState>((set, get) => ({
   },
 
   openBook: async (bookId, startOnSpread) => {
-    const book = await lusterClient.loadBook(bookId);
-    if (!book) return;
+    await lusterClient.flushPendingSave(false);
+    const loaded = await lusterClient.loadBookWithMeta(bookId);
+    if (!loaded) return;
+    const book = loaded.book;
+    lastHistoryMeta = { key: null, timestampMs: 0 };
     const spreads = buildSpreads(book.pages);
     const defaultSpreadIdx =
       typeof startOnSpread === 'number'
@@ -189,6 +272,11 @@ export const useBookStore = create<BookStudioState>((set, get) => ({
     set({
       view: 'editor',
       activeBook: book,
+      saveStatus: 'saved',
+      lastSavedAt: book.updatedAt,
+      recoveredFromBackup: loaded.recoveredFromBackup
+        ? loaded.backupFilename ?? 'automatic backup'
+        : null,
       past: [],
       future: [],
       activeSpreadIndex: targetSpread.index,
@@ -202,15 +290,19 @@ export const useBookStore = create<BookStudioState>((set, get) => ({
   },
 
   closeToLibrary: async () => {
+    await lusterClient.flushPendingSave(false);
     const current = get().activeBook;
-    if (current) {
-      await lusterClient.saveBook(current);
+    if (current && get().saveStatus === 'dirty') {
+      await lusterClient.saveBook(current, false);
     }
     const books = await lusterClient.listBooks();
+    lastHistoryMeta = { key: null, timestampMs: 0 };
     set({
       view: 'library',
       books,
       activeBook: null,
+      saveStatus: 'saved',
+      recoveredFromBackup: null,
       selectedElementId: null,
       selectedSpannedId: null,
       lightboxPhotoId: null,
@@ -256,13 +348,15 @@ export const useBookStore = create<BookStudioState>((set, get) => ({
     if (!activeBook || past.length === 0) return;
     const previous = past[past.length - 1];
     const nextPast = past.slice(0, -1);
-    void lusterClient.saveBook(previous);
+    lastHistoryMeta = { key: null, timestampMs: 0 };
+    lusterClient.scheduleSave(previous);
     set({
       activeBook: previous,
       past: nextPast,
       future: [activeBook, ...future.slice(0, MAX_HISTORY - 1)],
       selectedElementId: null,
       selectedSpannedId: null,
+      saveStatus: 'dirty',
     });
   },
 
@@ -271,13 +365,15 @@ export const useBookStore = create<BookStudioState>((set, get) => ({
     if (!activeBook || future.length === 0) return;
     const next = future[0];
     const nextFuture = future.slice(1);
-    void lusterClient.saveBook(next);
+    lastHistoryMeta = { key: null, timestampMs: 0 };
+    lusterClient.scheduleSave(next);
     set({
       activeBook: next,
-      past: [...past, activeBook],
+      past: [...past.slice(-(MAX_HISTORY - 1)), activeBook],
       future: nextFuture,
       selectedElementId: null,
       selectedSpannedId: null,
+      saveStatus: 'dirty',
     });
   },
 
@@ -345,18 +441,28 @@ export const useBookStore = create<BookStudioState>((set, get) => ({
 
   updateBookTitle: (title) =>
     set((s) =>
-      commitBookMutation(s, (book) => ({
-        ...book,
-        title: title.trim() || book.title,
-      }))
+      commitBookMutation(
+        s,
+        (book) => ({
+          ...book,
+          title: title.trim() || book.title,
+        }),
+        false,
+        'book:title'
+      )
     ),
 
   updateCover: (patch) =>
     set((s) =>
-      commitBookMutation(s, (book) => ({
-        ...book,
-        cover: { ...book.cover, ...patch },
-      }))
+      commitBookMutation(
+        s,
+        (book) => ({
+          ...book,
+          cover: { ...book.cover, ...patch },
+        }),
+        false,
+        `book:cover:${Object.keys(patch).sort().join(',')}`
+      )
     ),
 
   updateCoverOverride: (patch) =>
@@ -419,6 +525,48 @@ export const useBookStore = create<BookStudioState>((set, get) => ({
       }))
     );
   },
+
+  setPreviewQuality: (quality) =>
+    set((s) =>
+      commitBookMutation(s, (book) => ({
+        ...book,
+        previewQuality: quality,
+      }))
+    ),
+
+  rebuildPreviews: async (quality) => {
+    const book = get().activeBook;
+    if (!book) return;
+    const result = await lusterClient.rebuildBookPreviews(book.id, book.photos, quality);
+    if (result.cancelled) return;
+    set((s) =>
+      commitBookMutation(s, (b) => ({
+        ...b,
+        previewQuality: quality,
+        photos: b.photos.map((p) =>
+          result.updatedPreviewUrls[p.id]
+            ? { ...p, previewSrc: result.updatedPreviewUrls[p.id] }
+            : p
+        ),
+      }))
+    );
+  },
+
+  setImportProgress: (progress) => set({ importProgress: progress }),
+
+  cancelImport: async () => {
+    await lusterClient.cancelPhotoBatch();
+  },
+
+  flushSave: async (forceBackup = false) => {
+    await lusterClient.flushPendingSave(forceBackup);
+    const current = get().activeBook;
+    if (current && (forceBackup || get().saveStatus === 'dirty')) {
+      await lusterClient.saveBook(current, forceBackup);
+    }
+  },
+
+  dismissRecoveryBanner: () => set({ recoveredFromBackup: null }),
 
   addPage: (section, insertAfterPageId) => {
     const state = get();
@@ -920,7 +1068,8 @@ export const useBookStore = create<BookStudioState>((set, get) => ({
             };
           }),
         }),
-        skipHistory
+        skipHistory,
+        `el:${pageId}:${elementId}`
       )
     ),
 
@@ -1087,4 +1236,5 @@ export const useBookStore = create<BookStudioState>((set, get) => ({
 
     return generated.length;
   },
-}));
+  };
+});

@@ -40,11 +40,26 @@ export interface RectInches {
   height: number;
 }
 
+export type PreviewQuality = 'performance' | 'balanced' | 'high';
+export type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error';
+
+export interface PhotoBatchProgress {
+  phase: 'scanning' | 'importing' | 'optimizing' | 'complete' | 'cancelled';
+  processed: number;
+  total: number;
+  succeeded: number;
+  failed: number;
+  currentFile: string;
+  etaSeconds: number | null;
+}
+
 export interface PhotoAsset {
   id: string;
   filename: string;
   src: string;
-  thumbnailSrc: string;
+  previewSrc?: string;       // 1024/1600/2400px WebP canvas proxy
+  thumbnailSrc: string;      // 400px WebP tray/filmstrip thumbnail
+  quarantinedFile?: string;  // Relative path inside photos/ for Optimize Library re-scaling
   widthPx: number;
   heightPx: number;
   takenAt: string; // ISO date string from EXIF
@@ -190,6 +205,7 @@ export interface BookProject {
   coverType: CoverType;
   paperType: PaperType;
   themeId: ThemeId;
+  previewQuality?: PreviewQuality;
   createdAt: string;
   updatedAt: string;
   photos: PhotoAsset[];

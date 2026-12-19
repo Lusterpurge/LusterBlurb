@@ -1,15 +1,25 @@
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
-import sharp from 'sharp';
-import exifr from 'exifr';
-import heicConvert from 'heic-convert';
-import type { PhotoAsset } from '../shared/types';
+import { Worker } from 'node:worker_threads';
+import type { PhotoAsset, PreviewQuality } from '../shared/types';
 import { sortPhotosChronologically } from '../shared/blurbSpecs';
-import { PHOTOS_DIR, THUMBNAILS_DIR } from './projectStore';
+import {
+  ImportWorkerTask,
+  PhotoWorkerResponse,
+  PhotoWorkerTask,
+  PREVIEW_QUALITY_PRESETS,
+  RebuildPreviewWorkerTask,
+  processPhotoImportTask,
+  processRebuildPreviewTask,
+} from './photoWorker';
 
-// Prevent libvips from holding file handles open on Windows
-sharp.cache(false);
+type UnassignedWorkerTask =
+  | Omit<ImportWorkerTask, 'taskId'>
+  | Omit<RebuildPreviewWorkerTask, 'taskId'>;
+
+export { PREVIEW_QUALITY_PRESETS };
 
 export const SUPPORTED_IMAGE_EXTENSIONS = new Set([
   '.jpg',
@@ -22,181 +32,284 @@ export const SUPPORTED_IMAGE_EXTENSIONS = new Set([
   '.heif',
 ]);
 
-const HEIC_EXTENSIONS = new Set(['.heic', '.heif']);
-const THUMBNAIL_MAX_DIM = 400;
-
 export function isSupportedImageFile(filePath: string): boolean {
   return SUPPORTED_IMAGE_EXTENSIONS.has(path.extname(filePath).toLowerCase());
 }
 
-async function computeSha256(buffer: Buffer): Promise<string> {
-  return crypto.createHash('sha256').update(buffer).digest('hex');
+export interface PhotoBatchProgress {
+  phase: 'scanning' | 'importing' | 'optimizing' | 'complete' | 'cancelled';
+  processed: number;
+  total: number;
+  succeeded: number;
+  failed: number;
+  currentFile: string;
+  etaSeconds: number | null;
 }
 
-async function extractDateTakenIso(filePath: string, buffer: Buffer): Promise<string | null> {
-  try {
-    const exif = await exifr.parse(buffer, ['DateTimeOriginal', 'CreateDate']);
-    const dt: unknown = exif?.DateTimeOriginal ?? exif?.CreateDate;
-    if (dt instanceof Date && !Number.isNaN(dt.getTime())) {
-      return dt.toISOString();
-    }
-    if (typeof dt === 'string') {
-      const parsed = new Date(dt);
-      if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
-    }
-  } catch {
-    // EXIF not present or unreadable; fall back to file mtime
-  }
-
-  try {
-    const stat = await fs.stat(filePath);
-    return stat.mtime.toISOString();
-  } catch {
-    return null;
-  }
+export interface ImportBatchOptions {
+  previewQuality?: PreviewQuality;
+  concurrency?: number;
+  signal?: AbortSignal;
+  onProgress?: (progress: PhotoBatchProgress) => void;
 }
 
-async function decodeImageBufferIfHeic(
-  buffer: Buffer,
-  ext: string
-): Promise<{ decodedBuffer: Buffer; convertedToJpeg: boolean }> {
-  if (!HEIC_EXTENSIONS.has(ext)) {
-    return { decodedBuffer: buffer, convertedToJpeg: false };
-  }
+export interface RebuildPreviewsOptions {
+  previewQuality: PreviewQuality;
+  concurrency?: number;
+  signal?: AbortSignal;
+  onProgress?: (progress: PhotoBatchProgress) => void;
+}
 
-  // Try sharp natively first (works if libvips has HEVC support)
-  try {
-    const meta = await sharp(buffer).metadata();
-    if (meta.width && meta.height) {
-      const jpegBuf = await sharp(buffer).rotate().jpeg({ quality: 95 }).toBuffer();
-      return { decodedBuffer: jpegBuf, convertedToJpeg: true };
-    }
-  } catch {
-    // Fall through to pure-JS/WASM heic-convert
-  }
+function getDefaultConcurrency(requested?: number): number {
+  const auto = Math.max(1, Math.min(4, os.cpus().length - 1));
+  if (!requested) return auto;
+  return Math.max(1, Math.min(6, requested));
+}
 
-  const converted = await heicConvert({
-    buffer,
-    format: 'JPEG',
-    quality: 0.95,
-  });
-
-  const outBuf = Buffer.isBuffer(converted) ? converted : Buffer.from(converted);
-  return { decodedBuffer: outBuf, convertedToJpeg: true };
+function getCompiledWorkerPath(): string | null {
+  const candidate = path.join(__dirname, 'photoWorker.js');
+  return existsSync(candidate) ? candidate : null;
 }
 
 /**
- * Imports a single image into the book's quarantined photos/ folder,
- * generates a fast 400px WebP thumbnail, extracts EXIF date & dimensions,
- * and computes SHA-256 for duplicate detection.
+ * Executes a queue of photo tasks using a reusable Node worker_threads pool
+ * (in compiled Electron runtime) or bounded async execution (in direct TS Vitest runs).
+ */
+async function runWorkerPool<T>(
+  tasks: UnassignedWorkerTask[],
+  concurrency: number,
+  signal: AbortSignal | undefined,
+  onItemComplete: (index: number, resp: PhotoWorkerResponse) => void
+): Promise<T[]> {
+  if (tasks.length === 0) return [];
+  const workerScript = getCompiledWorkerPath();
+  const workerCount = Math.min(concurrency, tasks.length);
+
+  if (!workerScript) {
+    // Direct TypeScript execution path (e.g., Vitest): bounded concurrency with identical task logic
+    let cursor = 0;
+    const runners = Array.from({ length: workerCount }, async () => {
+      while (cursor < tasks.length) {
+        if (signal?.aborted) return;
+        const idx = cursor++;
+        const raw = tasks[idx];
+        try {
+          if (raw.kind === 'import') {
+            const asset = await processPhotoImportTask({ ...raw, taskId: idx });
+            onItemComplete(idx, { taskId: idx, ok: true, asset });
+          } else {
+            const previewFile = await processRebuildPreviewTask({ ...raw, taskId: idx });
+            onItemComplete(idx, { taskId: idx, ok: true, previewFile });
+          }
+        } catch (err) {
+          onItemComplete(idx, {
+            taskId: idx,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    });
+    await Promise.all(runners);
+    return [];
+  }
+
+  // Real Electron worker_threads pool (keeps CPU-heavy sharp & WASM HEIC decoding off Main Process)
+  return new Promise((resolve) => {
+    const workers: Worker[] = [];
+    let nextIndex = 0;
+    let activeWorkers = 0;
+    let settled = false;
+
+    const onAbort = () => {
+      cleanup();
+    };
+
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      for (const w of workers) {
+        void w.terminate();
+      }
+      resolve([]);
+    };
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    const dispatchNext = (worker: Worker) => {
+      if (settled || signal?.aborted) {
+        activeWorkers -= 1;
+        if (activeWorkers <= 0) cleanup();
+        return;
+      }
+      if (nextIndex >= tasks.length) {
+        activeWorkers -= 1;
+        if (activeWorkers <= 0) cleanup();
+        return;
+      }
+      const idx = nextIndex++;
+      const payload = { ...tasks[idx], taskId: idx } as PhotoWorkerTask;
+      worker.postMessage(payload);
+    };
+
+    for (let i = 0; i < workerCount; i++) {
+      const worker = new Worker(workerScript);
+      workers.push(worker);
+      activeWorkers += 1;
+
+      worker.on('message', (resp: PhotoWorkerResponse) => {
+        if (settled) return;
+        onItemComplete(resp.taskId, resp);
+        dispatchNext(worker);
+      });
+
+      worker.on('error', (err) => {
+        console.error('[BookSmith] Photo worker error:', err);
+        activeWorkers -= 1;
+        if (activeWorkers <= 0) cleanup();
+      });
+
+      dispatchNext(worker);
+    }
+  });
+}
+
+/**
+ * Imports a single image into the book's quarantined folders (photos/, previews/, thumbnails/).
  */
 export async function importSinglePhoto(
   bookFolderPath: string,
-  sourceFilePath: string
+  sourceFilePath: string,
+  previewQuality: PreviewQuality = 'balanced'
 ): Promise<PhotoAsset> {
   const ext = path.extname(sourceFilePath).toLowerCase();
   if (!SUPPORTED_IMAGE_EXTENSIONS.has(ext)) {
     throw new Error(`Unsupported image format: ${ext}`);
   }
-
-  const photosDir = path.join(bookFolderPath, PHOTOS_DIR);
-  const thumbsDir = path.join(bookFolderPath, THUMBNAILS_DIR);
-  await Promise.all([
-    fs.mkdir(photosDir, { recursive: true }),
-    fs.mkdir(thumbsDir, { recursive: true }),
-  ]);
-
-  const rawBuffer = await fs.readFile(sourceFilePath);
-  const contentHash = await computeSha256(rawBuffer);
-  const dateTakenIso = await extractDateTakenIso(sourceFilePath, rawBuffer);
-
-  const { decodedBuffer, convertedToJpeg } = await decodeImageBufferIfHeic(rawBuffer, ext);
-
-  const id = `photo_${crypto.randomUUID().slice(0, 12)}`;
-  const originalName = path.basename(sourceFilePath);
-  const storedExt = convertedToJpeg ? '.jpg' : ext;
-  const quarantinedRel = `${PHOTOS_DIR}/${id}${storedExt}`;
-  const thumbnailRel = `${THUMBNAILS_DIR}/${id}.webp`;
-
-  const quarantinedAbs = path.join(bookFolderPath, quarantinedRel);
-  const thumbnailAbs = path.join(bookFolderPath, thumbnailRel);
-
-  // Store quarantined full-resolution image
-  if (convertedToJpeg) {
-    await fs.writeFile(quarantinedAbs, decodedBuffer);
-  } else {
-    await fs.copyFile(sourceFilePath, quarantinedAbs);
-  }
-
-  // Read oriented dimensions and generate fast WebP thumbnail
-  const pipeline = sharp(decodedBuffer).rotate();
-  const meta = await pipeline.metadata();
-
-  // When EXIF orientation is 5, 6, 7, or 8, width and height are swapped after .rotate()
-  const swapsAxes = meta.orientation !== undefined && meta.orientation >= 5 && meta.orientation <= 8;
-  const widthPx = (swapsAxes ? meta.height : meta.width) ?? 0;
-  const heightPx = (swapsAxes ? meta.width : meta.height) ?? 0;
-
-  await sharp(decodedBuffer)
-    .rotate()
-    .resize({
-      width: THUMBNAIL_MAX_DIM,
-      height: THUMBNAIL_MAX_DIM,
-      fit: 'inside',
-      withoutEnlargement: true,
-    })
-    .webp({ quality: 82 })
-    .toFile(thumbnailAbs);
-
-  return {
-    id,
-    originalName,
-    quarantinedFile: quarantinedRel,
-    thumbnailFile: thumbnailRel,
-    contentHash,
-    widthPx,
-    heightPx,
-    dateTakenIso,
-    importedAtIso: new Date().toISOString(),
-  };
+  return processPhotoImportTask({
+    kind: 'import',
+    taskId: 0,
+    bookFolderPath,
+    sourceFilePath,
+    previewQuality,
+  });
 }
 
 /**
- * Imports an explicit list of image files into a book project.
+ * Imports an explicit list of image files using a bounded worker pool with progress & cancellation.
  */
 export async function importPhotoFiles(
   bookFolderPath: string,
-  filePaths: string[]
+  filePaths: string[],
+  options: ImportBatchOptions = {}
 ): Promise<PhotoAsset[]> {
   const validFiles = filePaths.filter(isSupportedImageFile);
-  const imported: PhotoAsset[] = [];
+  const total = validFiles.length;
+  const previewQuality = options.previewQuality ?? 'balanced';
+  const concurrency = getDefaultConcurrency(options.concurrency);
+  const startedAt = Date.now();
 
-  for (const filePath of validFiles) {
-    try {
-      const asset = await importSinglePhoto(bookFolderPath, filePath);
-      imported.push(asset);
-    } catch (err) {
-      console.error(`[LusterBlurb] Failed to import photo ${filePath}:`, err);
-    }
+  if (total === 0) {
+    options.onProgress?.({
+      phase: 'complete',
+      processed: 0,
+      total: 0,
+      succeeded: 0,
+      failed: 0,
+      currentFile: '',
+      etaSeconds: 0,
+    });
+    return [];
   }
+
+  options.onProgress?.({
+    phase: 'importing',
+    processed: 0,
+    total,
+    succeeded: 0,
+    failed: 0,
+    currentFile: path.basename(validFiles[0]),
+    etaSeconds: null,
+  });
+
+  const imported: PhotoAsset[] = [];
+  let processed = 0;
+  let succeeded = 0;
+  let failed = 0;
+
+  const tasks = validFiles.map((sourceFilePath) => ({
+    kind: 'import' as const,
+    bookFolderPath,
+    sourceFilePath,
+    previewQuality,
+  }));
+
+  await runWorkerPool(tasks, concurrency, options.signal, (idx, resp) => {
+    processed += 1;
+    if (resp.ok && resp.asset) {
+      succeeded += 1;
+      imported.push(resp.asset);
+    } else {
+      failed += 1;
+      console.error(`[BookSmith] Failed to import ${validFiles[idx]}:`, resp.error);
+    }
+
+    const elapsedSec = (Date.now() - startedAt) / 1000;
+    const rate = processed > 0 && elapsedSec > 0.2 ? processed / elapsedSec : 0;
+    const remaining = total - processed;
+    const etaSeconds = rate > 0 ? Math.max(0, Math.round(remaining / rate)) : null;
+
+    options.onProgress?.({
+      phase: options.signal?.aborted ? 'cancelled' : 'importing',
+      processed,
+      total,
+      succeeded,
+      failed,
+      currentFile: path.basename(validFiles[Math.min(idx + 1, total - 1)]),
+      etaSeconds,
+    });
+  });
+
+  options.onProgress?.({
+    phase: options.signal?.aborted ? 'cancelled' : 'complete',
+    processed,
+    total,
+    succeeded,
+    failed,
+    currentFile: '',
+    etaSeconds: 0,
+  });
 
   return sortPhotosChronologically(imported);
 }
 
 /**
- * Scans a directory (non-recursively by default, optionally recursive) and imports all supported images.
+ * Scans a directory and imports all supported images via the bounded worker pool.
  */
 export async function importPhotosFromDirectory(
   bookFolderPath: string,
   sourceDirPath: string,
-  recursive = false
+  recursive = false,
+  options: ImportBatchOptions = {}
 ): Promise<PhotoAsset[]> {
+  options.onProgress?.({
+    phase: 'scanning',
+    processed: 0,
+    total: 0,
+    succeeded: 0,
+    failed: 0,
+    currentFile: path.basename(sourceDirPath),
+    etaSeconds: null,
+  });
+
   const collected: string[] = [];
 
   async function walk(dir: string): Promise<void> {
+    if (options.signal?.aborted) return;
     const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
-      if (entry.name.startsWith('.')) continue; // Skip hidden macOS/Windows files
+      if (entry.name.startsWith('.')) continue;
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory() && recursive) {
         await walk(fullPath);
@@ -207,11 +320,89 @@ export async function importPhotosFromDirectory(
   }
 
   await walk(sourceDirPath);
-  return importPhotoFiles(bookFolderPath, collected);
+  if (options.signal?.aborted) return [];
+  return importPhotoFiles(bookFolderPath, collected, options);
 }
 
 /**
- * Returns a map of contentHash -> count across a book's photos so the UI can badge duplicates.
+ * On-demand "Optimize Library": re-scales all preview WebPs in previews/ from untouched photos/ originals
+ * using the chosen PreviewQuality preset ('performance' | 'balanced' | 'high').
+ */
+export async function rebuildBookPreviews(
+  bookFolderPath: string,
+  photos: Array<{ id: string; quarantinedFile: string }>,
+  options: RebuildPreviewsOptions
+): Promise<{ rebuilt: Map<string, string>; failed: number; cancelled: boolean }> {
+  const total = photos.length;
+  const concurrency = getDefaultConcurrency(options.concurrency);
+  const startedAt = Date.now();
+  const rebuilt = new Map<string, string>();
+  let processed = 0;
+  let succeeded = 0;
+  let failed = 0;
+
+  if (total === 0) {
+    return { rebuilt, failed: 0, cancelled: false };
+  }
+
+  options.onProgress?.({
+    phase: 'optimizing',
+    processed: 0,
+    total,
+    succeeded: 0,
+    failed: 0,
+    currentFile: photos[0].id,
+    etaSeconds: null,
+  });
+
+  const tasks = photos.map((p) => ({
+    kind: 'rebuild-preview' as const,
+    bookFolderPath,
+    photoId: p.id,
+    quarantinedFile: p.quarantinedFile,
+    previewQuality: options.previewQuality,
+  }));
+
+  await runWorkerPool(tasks, concurrency, options.signal, (idx, resp) => {
+    processed += 1;
+    if (resp.ok && resp.previewFile) {
+      succeeded += 1;
+      rebuilt.set(photos[idx].id, resp.previewFile);
+    } else {
+      failed += 1;
+    }
+
+    const elapsedSec = (Date.now() - startedAt) / 1000;
+    const rate = processed > 0 && elapsedSec > 0.2 ? processed / elapsedSec : 0;
+    const etaSeconds = rate > 0 ? Math.max(0, Math.round((total - processed) / rate)) : null;
+
+    options.onProgress?.({
+      phase: options.signal?.aborted ? 'cancelled' : 'optimizing',
+      processed,
+      total,
+      succeeded,
+      failed,
+      currentFile: photos[Math.min(idx + 1, total - 1)].id,
+      etaSeconds,
+    });
+  });
+
+  const cancelled = Boolean(options.signal?.aborted);
+  options.onProgress?.({
+    phase: cancelled ? 'cancelled' : 'complete',
+    processed,
+    total,
+    succeeded,
+    failed,
+    currentFile: '',
+    etaSeconds: 0,
+  });
+
+  return { rebuilt, failed, cancelled };
+}
+
+/**
+ * Returns a set of PhotoAsset IDs that share an identical SHA-256 contentHash.
  */
 export function findDuplicatePhotoIds(photos: PhotoAsset[]): Set<string> {
   const hashCounts = new Map<string, number>();

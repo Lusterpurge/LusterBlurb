@@ -2,11 +2,14 @@ import { useEffect } from 'react';
 import { useBookStore } from './store/bookStore';
 import { LibraryHome } from './components/LibraryHome';
 import { EditorWorkspace } from './components/EditorWorkspace';
+import { lusterClient } from './client/lusterClient';
 
 export default function App() {
   const view = useBookStore((s) => s.view);
   const loadLibrary = useBookStore((s) => s.loadLibrary);
   const openBook = useBookStore((s) => s.openBook);
+  const setImportProgress = useBookStore((s) => s.setImportProgress);
+  const flushSave = useBookStore((s) => s.flushSave);
 
   useEffect(() => {
     let active = true;
@@ -22,10 +25,38 @@ export default function App() {
       }
     };
     void init();
+
+    const unsubProgress = lusterClient.onPhotoBatchProgress((progress) => {
+      if (!active) return;
+      if (progress.phase === 'complete' || progress.phase === 'cancelled') {
+        setImportProgress(progress);
+        setTimeout(() => {
+          if (active) setImportProgress(null);
+        }, 1800);
+      } else {
+        setImportProgress(progress);
+      }
+    });
+
+    const unsubCloseFlush = lusterClient.onRequestFlushBeforeClose(async () => {
+      await flushSave();
+    });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void flushSave(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
     return () => {
       active = false;
+      unsubProgress();
+      unsubCloseFlush();
+      window.removeEventListener('keydown', onKeyDown);
     };
-  }, [loadLibrary, openBook]);
+  }, [loadLibrary, openBook, setImportProgress, flushSave]);
 
   return view === 'editor' ? <EditorWorkspace /> : <LibraryHome />;
 }

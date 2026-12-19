@@ -1,23 +1,26 @@
 import { app, BrowserWindow, dialog, ipcMain, net, protocol } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { APP_NAME, APP_VERSION } from '../shared/version';
-import type { BookProject, BookSettings } from '../shared/types';
+import type { BookProject, BookSettings, PreviewQuality } from '../shared/types';
 import {
-  EXPORTS_DIR,
-  FONTS_DIR,
-  PHOTOS_DIR,
   PROJECT_FILENAME,
-  THUMBNAILS_DIR,
   createBookProject,
   importCustomFontFile,
   listBookProjects,
   openBookProject,
   saveBookProject,
 } from './projectStore';
-import { importPhotoFiles, importPhotosFromDirectory } from './photoManager';
+import {
+  PhotoBatchProgress,
+  importPhotoFiles,
+  importPhotosFromDirectory,
+  rebuildBookPreviews,
+} from './photoManager';
+import { BookIndex, ensureBookDirectories } from './bookIndex';
+import { SaveQueue } from './saveQueue';
+import { CrashLogger } from './crashLogger';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -32,82 +35,39 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let mainWindow: BrowserWindow | null = null;
+let bookIndex: BookIndex;
+let saveQueue: SaveQueue;
+let crashLogger: CrashLogger;
+let activeImportAbort: AbortController | null = null;
+let isFlushingBeforeClose = false;
 
 function getDefaultBooksDir(): string {
   return path.join(app.getPath('documents'), 'PhotoBooks');
 }
 
-function sanitizeSlug(value: string): string {
-  const cleaned = value
-    .trim()
-    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
-    .replace(/\s+/g, '-')
-    .slice(0, 64);
-  return cleaned || 'Untitled-Book';
-}
-
-async function ensureBookSubdirs(folderPath: string): Promise<void> {
-  await Promise.all([
-    fs.mkdir(path.join(folderPath, PHOTOS_DIR), { recursive: true }),
-    fs.mkdir(path.join(folderPath, THUMBNAILS_DIR), { recursive: true }),
-    fs.mkdir(path.join(folderPath, FONTS_DIR), { recursive: true }),
-    fs.mkdir(path.join(folderPath, EXPORTS_DIR), { recursive: true }),
-  ]);
-}
-
-async function findFolderByBookId(bookId: string): Promise<string | null> {
-  const rootDir = getDefaultBooksDir();
-  try {
-    await fs.mkdir(rootDir, { recursive: true });
-    const entries = await fs.readdir(rootDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const folderPath = path.join(rootDir, entry.name);
-      const projectPath = path.join(folderPath, PROJECT_FILENAME);
-      try {
-        const raw = await fs.readFile(projectPath, 'utf-8');
-        const parsed = JSON.parse(raw) as { id?: string };
-        if (parsed?.id === bookId) return folderPath;
-      } catch {
-        // Ignore invalid folders
-      }
-    }
-  } catch {
-    return null;
+function getContentTypeForExt(filePath: string): string {
+  switch (path.extname(filePath).toLowerCase()) {
+    case '.webp':
+      return 'image/webp';
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.png':
+      return 'image/png';
+    case '.tif':
+    case '.tiff':
+      return 'image/tiff';
+    case '.ttf':
+      return 'font/ttf';
+    case '.otf':
+      return 'font/otf';
+    default:
+      return 'application/octet-stream';
   }
-  return null;
-}
-
-async function resolveOrCreateBookFolder(bookId: string, titleHint?: string): Promise<string> {
-  const existing = await findFolderByBookId(bookId);
-  if (existing) return existing;
-
-  const rootDir = getDefaultBooksDir();
-  await fs.mkdir(rootDir, { recursive: true });
-  const baseName = sanitizeSlug(titleHint || bookId);
-  let candidate = path.join(rootDir, baseName);
-  let suffix = 2;
-  while (true) {
-    try {
-      await fs.access(candidate);
-      candidate = path.join(rootDir, `${baseName}-${suffix}`);
-      suffix += 1;
-    } catch {
-      break;
-    }
-  }
-  await ensureBookSubdirs(candidate);
-  return candidate;
-}
-
-async function writeJsonAtomic(filePath: string, data: unknown): Promise<void> {
-  const tempPath = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  await fs.writeFile(tempPath, JSON.stringify(data, null, 2), 'utf-8');
-  await fs.rename(tempPath, filePath);
 }
 
 function registerMediaProtocol(): void {
-  protocol.handle('luster-media', (request) => {
+  protocol.handle('luster-media', async (request) => {
     try {
       const url = new URL(request.url);
       const bookPath = url.searchParams.get('book');
@@ -124,71 +84,81 @@ function registerMediaProtocol(): void {
         return new Response('Forbidden path', { status: 403 });
       }
 
-      return net.fetch(pathToFileURL(resolvedFile).toString());
+      const upstream = await net.fetch(pathToFileURL(resolvedFile).toString());
+      const headers = new Headers(upstream.headers);
+      headers.set('Content-Type', getContentTypeForExt(resolvedFile));
+      // Quarantined files use unique IDs; immutable caching avoids redundant disk I/O across 200+ pages
+      headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+
+      return new Response(upstream.body, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers,
+      });
     } catch {
       return new Response('Invalid media request', { status: 400 });
     }
   });
 }
 
+function emitBatchProgress(progress: PhotoBatchProgress): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('luster:photoBatchProgress', progress);
+  }
+}
+
 function registerIpcHandlers(): void {
   ipcMain.handle('luster:getAppVersion', () => APP_VERSION);
   ipcMain.handle('luster:getBooksRootDir', () => getDefaultBooksDir());
   ipcMain.handle('luster:resolveBookFolder', (_event, bookId: string, titleHint?: string) =>
-    resolveOrCreateBookFolder(bookId, titleHint)
+    bookIndex.resolveOrCreateFolder(bookId, titleHint)
   );
 
+  // Fast O(1)-per-book summary listing reading only tiny ~500B summary.json files
+  ipcMain.handle('luster:listBookSummaries', () => bookIndex.listSummaries());
+
   ipcMain.handle('luster:listRawBooks', async () => {
-    const rootDir = getDefaultBooksDir();
-    await fs.mkdir(rootDir, { recursive: true });
-    const entries = await fs.readdir(rootDir, { withFileTypes: true });
+    const summaries = await bookIndex.listSummaries();
     const results: Array<{ folderPath: string; project: Record<string, unknown> }> = [];
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const folderPath = path.join(rootDir, entry.name);
-      const projectPath = path.join(folderPath, PROJECT_FILENAME);
+    for (const summary of summaries) {
       try {
-        const raw = await fs.readFile(projectPath, 'utf-8');
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        if (parsed && typeof parsed.id === 'string' && Array.isArray(parsed.pages)) {
-          results.push({ folderPath, project: parsed });
-        }
+        const raw = await fs.readFile(path.join(summary.folderPath, PROJECT_FILENAME), 'utf-8');
+        results.push({
+          folderPath: summary.folderPath,
+          project: JSON.parse(raw) as Record<string, unknown>,
+        });
       } catch {
-        // Skip non-project directories
+        // Skip broken directory; loadBookSafe recovers on explicit open
       }
     }
     return results;
   });
 
-  ipcMain.handle('luster:loadRawBook', async (_event, bookId: string) => {
-    const folderPath = await findFolderByBookId(bookId);
-    if (!folderPath) return null;
-    try {
-      const raw = await fs.readFile(path.join(folderPath, PROJECT_FILENAME), 'utf-8');
-      return { folderPath, project: JSON.parse(raw) as Record<string, unknown> };
-    } catch {
-      return null;
-    }
-  });
+  ipcMain.handle('luster:loadRawBook', (_event, bookId: string) =>
+    saveQueue.loadBookSafe(bookId, true)
+  );
 
   ipcMain.handle(
     'luster:saveRawBook',
-    async (_event, bookId: string, titleHint: string, project: Record<string, unknown>) => {
-      const folderPath = await resolveOrCreateBookFolder(bookId, titleHint);
-      await ensureBookSubdirs(folderPath);
-      await writeJsonAtomic(path.join(folderPath, PROJECT_FILENAME), project);
-      return { folderPath };
-    }
+    (
+      _event,
+      bookId: string,
+      titleHint: string,
+      project: Record<string, unknown>,
+      forceBackup = false
+    ) => saveQueue.enqueueSave(bookId, titleHint, project, forceBackup)
   );
 
   ipcMain.handle('luster:deleteRawBook', async (_event, bookId: string) => {
-    const folderPath = await findFolderByBookId(bookId);
+    await saveQueue.flushAll();
+    const folderPath = await bookIndex.getFolderForBook(bookId);
     if (!folderPath) return;
     // Safety guard: only delete folders strictly inside getDefaultBooksDir()
     const rootDir = path.resolve(getDefaultBooksDir());
     const resolvedTarget = path.resolve(folderPath);
     if (resolvedTarget.startsWith(rootDir + path.sep)) {
       await fs.rm(resolvedTarget, { recursive: true, force: true });
+      bookIndex.unregisterBook(bookId);
     }
   });
 
@@ -219,33 +189,106 @@ function registerIpcHandlers(): void {
     await saveBookProject(folderPath, project);
   });
 
-  ipcMain.handle('luster:importPhotosFromFolder', async (_event, bookFolderPath: string) => {
-    if (!mainWindow) return [];
-    const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Select Folder of Photos to Import',
-      properties: ['openDirectory'],
-    });
-    if (result.canceled || result.filePaths.length === 0) return [];
-    await ensureBookSubdirs(bookFolderPath);
-    return importPhotosFromDirectory(bookFolderPath, result.filePaths[0], false);
+  ipcMain.handle(
+    'luster:importPhotosFromFolder',
+    async (_event, bookFolderPath: string, previewQuality: PreviewQuality = 'balanced') => {
+      if (!mainWindow) return [];
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Select Folder of Photos to Import',
+        properties: ['openDirectory'],
+      });
+      if (result.canceled || result.filePaths.length === 0) return [];
+      await ensureBookDirectories(bookFolderPath);
+
+      activeImportAbort?.abort();
+      activeImportAbort = new AbortController();
+      try {
+        return await importPhotosFromDirectory(bookFolderPath, result.filePaths[0], false, {
+          previewQuality,
+          signal: activeImportAbort.signal,
+          onProgress: emitBatchProgress,
+        });
+      } finally {
+        activeImportAbort = null;
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'luster:importPhotosFromFiles',
+    async (_event, bookFolderPath: string, previewQuality: PreviewQuality = 'balanced') => {
+      if (!mainWindow) return [];
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Select Photos to Import',
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          {
+            name: 'Images',
+            extensions: ['jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff', 'heic', 'heif'],
+          },
+        ],
+      });
+      if (result.canceled || result.filePaths.length === 0) return [];
+      await ensureBookDirectories(bookFolderPath);
+
+      activeImportAbort?.abort();
+      activeImportAbort = new AbortController();
+      try {
+        return await importPhotoFiles(bookFolderPath, result.filePaths, {
+          previewQuality,
+          signal: activeImportAbort.signal,
+          onProgress: emitBatchProgress,
+        });
+      } finally {
+        activeImportAbort = null;
+      }
+    }
+  );
+
+  ipcMain.handle('luster:cancelPhotoBatch', () => {
+    activeImportAbort?.abort();
   });
 
-  ipcMain.handle('luster:importPhotosFromFiles', async (_event, bookFolderPath: string) => {
-    if (!mainWindow) return [];
-    const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Select Photos to Import',
-      properties: ['openFile', 'multiSelections'],
-      filters: [
-        {
-          name: 'Images',
-          extensions: ['jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff', 'heic', 'heif'],
-        },
-      ],
-    });
-    if (result.canceled || result.filePaths.length === 0) return [];
-    await ensureBookSubdirs(bookFolderPath);
-    return importPhotoFiles(bookFolderPath, result.filePaths);
-  });
+  ipcMain.handle(
+    'luster:rebuildBookPreviews',
+    async (
+      _event,
+      bookId: string,
+      photos: Array<{ id: string; quarantinedFile: string }>,
+      previewQuality: PreviewQuality
+    ) => {
+      const folderPath = await bookIndex.getFolderForBook(bookId);
+      if (!folderPath) {
+        return { folderPath: '', rebuilt: {}, failed: 0, cancelled: false };
+      }
+
+      activeImportAbort?.abort();
+      activeImportAbort = new AbortController();
+      try {
+        const result = await rebuildBookPreviews(folderPath, photos, {
+          previewQuality,
+          signal: activeImportAbort.signal,
+          onProgress: emitBatchProgress,
+        });
+        return {
+          folderPath,
+          rebuilt: Object.fromEntries(result.rebuilt.entries()),
+          failed: result.failed,
+          cancelled: result.cancelled,
+        };
+      } finally {
+        activeImportAbort = null;
+      }
+    }
+  );
+
+  ipcMain.handle('luster:listBackups', (_event, bookId: string) =>
+    saveQueue.listBackups(bookId)
+  );
+
+  ipcMain.handle('luster:restoreBackup', (_event, bookId: string, backupFilename: string) =>
+    saveQueue.restoreBackup(bookId, backupFilename)
+  );
 
   ipcMain.handle('luster:importCustomFont', async (_event, bookFolderPath: string) => {
     if (!mainWindow) return null;
@@ -263,6 +306,30 @@ function registerIpcHandlers(): void {
     latestVersion: APP_VERSION,
     releaseUrl: '',
   }));
+
+  ipcMain.handle('luster:logRendererError', (_event, message: string, stack?: string) => {
+    crashLogger.writeLog('renderer-error', new Error(stack ? `${message}\n${stack}` : message));
+  });
+}
+
+function requestRendererFlush(win: BrowserWindow, timeoutMs = 2500): Promise<void> {
+  return new Promise((resolve) => {
+    if (win.isDestroyed()) {
+      resolve();
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      ipcMain.removeListener('luster:flushComplete', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    ipcMain.once('luster:flushComplete', finish);
+    win.webContents.send('luster:requestFlushBeforeClose');
+  });
 }
 
 function createWindow(): void {
@@ -288,12 +355,80 @@ function createWindow(): void {
     mainWindow.loadFile(path.join(__dirname, '../../dist/index.html'));
   }
 
+  // Graceful flush before closing window so pending debounced edits are never lost
+  mainWindow.on('close', (e) => {
+    if (isFlushingBeforeClose || !mainWindow) return;
+    e.preventDefault();
+    isFlushingBeforeClose = true;
+    const win = mainWindow;
+
+    void (async () => {
+      try {
+        activeImportAbort?.abort();
+        await requestRendererFlush(win);
+        await saveQueue.flushAll();
+      } catch (err) {
+        crashLogger.writeLog('close-flush-error', err);
+      } finally {
+        if (!win.isDestroyed()) {
+          win.destroy();
+        }
+        isFlushingBeforeClose = false;
+      }
+    })();
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    const logPath = crashLogger.writeLog('render-process-gone', details.reason, {
+      exitCode: details.exitCode,
+    });
+    if (details.reason === 'clean-exit') return;
+    void dialog
+      .showMessageBox({
+        type: 'error',
+        title: `${APP_NAME} — Workspace Interrupted`,
+        message: 'The editor process stopped unexpectedly. Your recent edits and rolling backups are safely preserved on disk.',
+        detail: logPath ? `Diagnostic log saved to:\n${logPath}` : undefined,
+        buttons: ['Reload Workspace', 'Quit'],
+        defaultId: 0,
+      })
+      .then(({ response }) => {
+        if (response === 0 && mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.reload();
+        } else {
+          app.quit();
+        }
+      });
+  });
+
+  mainWindow.on('unresponsive', () => {
+    crashLogger.writeLog('window-unresponsive', 'Renderer window became unresponsive');
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  crashLogger = new CrashLogger(app.getPath('userData'));
+  bookIndex = new BookIndex(getDefaultBooksDir());
+  saveQueue = new SaveQueue(bookIndex, {
+    backupIntervalMs: 5 * 60 * 1000,
+    maxBackups: 10,
+  });
+
+  process.on('uncaughtException', (err) => {
+    crashLogger.writeLog('uncaught-exception', err);
+    console.error('[BookSmith] Uncaught exception:', err);
+  });
+
+  process.on('unhandledRejection', (reason) => {
+    crashLogger.writeLog('unhandled-rejection', reason);
+    console.error('[BookSmith] Unhandled rejection:', reason);
+  });
+
+  await bookIndex.hydrate();
   registerMediaProtocol();
   registerIpcHandlers();
   createWindow();
@@ -303,6 +438,19 @@ app.whenReady().then(() => {
       createWindow();
     }
   });
+});
+
+app.on('before-quit', (e) => {
+  if (isFlushingBeforeClose) return;
+  activeImportAbort?.abort();
+  e.preventDefault();
+  isFlushingBeforeClose = true;
+  void saveQueue
+    .flushAll()
+    .catch((err) => crashLogger.writeLog('before-quit-flush', err))
+    .finally(() => {
+      app.exit(0);
+    });
 });
 
 app.on('window-all-closed', () => {

@@ -9,6 +9,10 @@ import {
   Wand2,
   LayoutGrid,
   FileOutput,
+  CheckCircle2,
+  Loader2,
+  AlertCircle,
+  X,
 } from 'lucide-react';
 import { useBookStore } from '../store/bookStore';
 import { PhotoTray } from './PhotoTray';
@@ -27,6 +31,10 @@ export const EditorWorkspace: React.FC = () => {
   const zoomMode = useBookStore((s) => s.zoomMode);
   const zoomPercent = useBookStore((s) => s.zoomPercent);
   const showPrintGuides = useBookStore((s) => s.showPrintGuides);
+  const saveStatus = useBookStore((s) => s.saveStatus);
+  const recoveredFromBackup = useBookStore((s) => s.recoveredFromBackup);
+  const flushSave = useBookStore((s) => s.flushSave);
+  const dismissRecoveryBanner = useBookStore((s) => s.dismissRecoveryBanner);
 
   const closeToLibrary = useBookStore((s) => s.closeToLibrary);
   const updateBookTitle = useBookStore((s) => s.updateBookTitle);
@@ -103,6 +111,38 @@ export const EditorWorkspace: React.FC = () => {
             }}
             className="font-display text-base font-semibold text-stone-900 bg-transparent hover:bg-stone-50 focus:bg-stone-50 px-2 py-1 rounded-md border border-transparent focus:border-amber-500 outline-none truncate max-w-[180px] xl:max-w-[260px]"
           />
+
+          <button
+            type="button"
+            onClick={() => void flushSave(true)}
+            title="Click or press Ctrl+S to save and snapshot a backup now"
+            className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer shrink-0 ${
+              saveStatus === 'error'
+                ? 'bg-red-50 text-red-700 border border-red-200'
+                : saveStatus === 'saving'
+                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                : saveStatus === 'dirty'
+                ? 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                : 'text-emerald-700 hover:bg-emerald-50'
+            }`}
+          >
+            {saveStatus === 'saving' ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : saveStatus === 'error' ? (
+              <AlertCircle className="w-3 h-3" />
+            ) : (
+              <CheckCircle2 className="w-3 h-3" />
+            )}
+            <span>
+              {saveStatus === 'saving'
+                ? 'Saving…'
+                : saveStatus === 'dirty'
+                ? 'Autosave pending'
+                : saveStatus === 'error'
+                ? 'Save failed — retry'
+                : 'Saved'}
+            </span>
+          </button>
         </div>
 
         {/* Center: Undo/Redo + Zoom Controls + Print Guides */}
@@ -208,6 +248,26 @@ export const EditorWorkspace: React.FC = () => {
           </button>
         </div>
       </header>
+
+      {recoveredFromBackup && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 flex items-center justify-between gap-3 text-xs text-amber-900 shrink-0">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              BookSmith automatically recovered this book from rolling backup{' '}
+              <strong className="font-mono">{recoveredFromBackup}</strong> after detecting an incomplete project file.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={dismissRecoveryBanner}
+            aria-label="Dismiss backup notice"
+            className="p-1 rounded hover:bg-amber-100 text-amber-800 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Center 3-Panel Studio Workspace */}
       <div className="flex-1 flex min-h-0 overflow-hidden">

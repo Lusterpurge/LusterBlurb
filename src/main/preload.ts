@@ -1,18 +1,42 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { BookProject, BookSettings, LusterAPI } from '../shared/types';
+import type { BookProject, BookSettings, LusterAPI, PhotoAsset, PreviewQuality } from '../shared/types';
+import type { FastBookSummary } from './bookIndex';
+import type { BackupEntry, LoadBookResult } from './saveQueue';
+import type { PhotoBatchProgress } from './photoManager';
 
 export interface DesktopBridgeAPI extends LusterAPI {
   isElectron: true;
   getBooksRootDir(): Promise<string>;
   resolveBookFolder(bookId: string, titleHint?: string): Promise<string>;
+  listBookSummaries(): Promise<FastBookSummary[]>;
   listRawBooks(): Promise<Array<{ folderPath: string; project: Record<string, unknown> }>>;
-  loadRawBook(bookId: string): Promise<{ folderPath: string; project: Record<string, unknown> } | null>;
+  loadRawBook(bookId: string): Promise<LoadBookResult | null>;
   saveRawBook(
     bookId: string,
     titleHint: string,
-    project: Record<string, unknown>
-  ): Promise<{ folderPath: string }>;
+    project: Record<string, unknown>,
+    forceBackup?: boolean
+  ): Promise<{ folderPath: string; bytesWritten: number; backupCreated: boolean }>;
   deleteRawBook(bookId: string): Promise<void>;
+  importPhotosFromFolder(
+    folderPath: string,
+    previewQuality?: PreviewQuality
+  ): Promise<PhotoAsset[]>;
+  importPhotosFromFiles(
+    folderPath: string,
+    previewQuality?: PreviewQuality
+  ): Promise<PhotoAsset[]>;
+  cancelPhotoBatch(): Promise<void>;
+  rebuildBookPreviews(
+    bookId: string,
+    photos: Array<{ id: string; quarantinedFile: string }>,
+    previewQuality: PreviewQuality
+  ): Promise<{ folderPath: string; rebuilt: Record<string, string>; failed: number; cancelled: boolean }>;
+  listBackups(bookId: string): Promise<BackupEntry[]>;
+  restoreBackup(bookId: string, backupFilename: string): Promise<LoadBookResult | null>;
+  logRendererError(message: string, stack?: string): Promise<void>;
+  onPhotoBatchProgress(callback: (progress: PhotoBatchProgress) => void): () => void;
+  onRequestFlushBeforeClose(callback: () => Promise<void> | void): () => void;
 }
 
 const lusterAPI: DesktopBridgeAPI = {
@@ -21,10 +45,15 @@ const lusterAPI: DesktopBridgeAPI = {
   getBooksRootDir: () => ipcRenderer.invoke('luster:getBooksRootDir'),
   resolveBookFolder: (bookId: string, titleHint?: string) =>
     ipcRenderer.invoke('luster:resolveBookFolder', bookId, titleHint),
+  listBookSummaries: () => ipcRenderer.invoke('luster:listBookSummaries'),
   listRawBooks: () => ipcRenderer.invoke('luster:listRawBooks'),
   loadRawBook: (bookId: string) => ipcRenderer.invoke('luster:loadRawBook', bookId),
-  saveRawBook: (bookId: string, titleHint: string, project: Record<string, unknown>) =>
-    ipcRenderer.invoke('luster:saveRawBook', bookId, titleHint, project),
+  saveRawBook: (
+    bookId: string,
+    titleHint: string,
+    project: Record<string, unknown>,
+    forceBackup = false
+  ) => ipcRenderer.invoke('luster:saveRawBook', bookId, titleHint, project, forceBackup),
   deleteRawBook: (bookId: string) => ipcRenderer.invoke('luster:deleteRawBook', bookId),
   listBooks: () => ipcRenderer.invoke('luster:listBooks'),
   createBook: (settings: BookSettings) => ipcRenderer.invoke('luster:createBook', settings),
@@ -32,15 +61,44 @@ const lusterAPI: DesktopBridgeAPI = {
   openBookDialog: () => ipcRenderer.invoke('luster:openBookDialog'),
   saveBook: (folderPath: string, project: BookProject) =>
     ipcRenderer.invoke('luster:saveBook', folderPath, project),
-  importPhotosFromFolder: (folderPath: string) =>
-    ipcRenderer.invoke('luster:importPhotosFromFolder', folderPath),
-  importPhotosFromFiles: (folderPath: string) =>
-    ipcRenderer.invoke('luster:importPhotosFromFiles', folderPath),
+  importPhotosFromFolder: (folderPath: string, previewQuality?: PreviewQuality) =>
+    ipcRenderer.invoke('luster:importPhotosFromFolder', folderPath, previewQuality),
+  importPhotosFromFiles: (folderPath: string, previewQuality?: PreviewQuality) =>
+    ipcRenderer.invoke('luster:importPhotosFromFiles', folderPath, previewQuality),
+  cancelPhotoBatch: () => ipcRenderer.invoke('luster:cancelPhotoBatch'),
+  rebuildBookPreviews: (
+    bookId: string,
+    photos: Array<{ id: string; quarantinedFile: string }>,
+    previewQuality: PreviewQuality
+  ) => ipcRenderer.invoke('luster:rebuildBookPreviews', bookId, photos, previewQuality),
+  listBackups: (bookId: string) => ipcRenderer.invoke('luster:listBackups', bookId),
+  restoreBackup: (bookId: string, backupFilename: string) =>
+    ipcRenderer.invoke('luster:restoreBackup', bookId, backupFilename),
   importCustomFont: (folderPath: string) =>
     ipcRenderer.invoke('luster:importCustomFont', folderPath),
   exportBlurbPdfs: (folderPath: string, project: BookProject) =>
     ipcRenderer.invoke('luster:exportBlurbPdfs', folderPath, project),
   checkForUpdates: () => ipcRenderer.invoke('luster:checkForUpdates'),
+  logRendererError: (message: string, stack?: string) =>
+    ipcRenderer.invoke('luster:logRendererError', message, stack),
+  onPhotoBatchProgress: (callback: (progress: PhotoBatchProgress) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: PhotoBatchProgress) => {
+      callback(progress);
+    };
+    ipcRenderer.on('luster:photoBatchProgress', handler);
+    return () => ipcRenderer.removeListener('luster:photoBatchProgress', handler);
+  },
+  onRequestFlushBeforeClose: (callback: () => Promise<void> | void) => {
+    const handler = async () => {
+      try {
+        await callback();
+      } finally {
+        ipcRenderer.send('luster:flushComplete');
+      }
+    };
+    ipcRenderer.on('luster:requestFlushBeforeClose', handler);
+    return () => ipcRenderer.removeListener('luster:requestFlushBeforeClose', handler);
+  },
 };
 
 contextBridge.exposeInMainWorld('lusterAPI', lusterAPI);

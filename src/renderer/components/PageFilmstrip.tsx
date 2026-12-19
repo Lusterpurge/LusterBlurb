@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, BookOpen } from 'lucide-react';
 import type { BookPage, PhotoAsset, SectionType } from '../uiTypes';
-import { BLURB_FORMATS, buildSpreads, SECTION_LABELS } from '../lib/blurbSpecs';
+import { BLURB_FORMATS, buildSpreads } from '../lib/blurbSpecs';
 import { BOOK_THEMES } from '../lib/themesAndTemplates';
 import { useBookStore } from '../store/bookStore';
 
@@ -14,6 +14,8 @@ const ADDABLE_SECTIONS: Array<{ id: Exclude<SectionType, 'cover'>; label: string
   { id: 'misc', label: 'Blank / Misc Page' },
 ];
 
+const SPREAD_OVERSCAN = 10; // Generous overscan left & right so scrolling across 200+ pages stays smooth
+
 export const PageFilmstrip: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
   const activeSpreadIndex = useBookStore((s) => s.activeSpreadIndex);
@@ -22,6 +24,19 @@ export const PageFilmstrip: React.FC = () => {
   const addPage = useBookStore((s) => s.addPage);
 
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const [scrollLeft, setScrollLeft] = useState(0);
+  const [viewportWidth, setViewportWidth] = useState(1100);
+
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    const updateWidth = () => setViewportWidth(el.clientWidth || 1100);
+    updateWidth();
+    const ro = new ResizeObserver(updateWidth);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const spreads = useMemo(
     () => (activeBook ? buildSpreads(activeBook.pages) : []),
@@ -42,6 +57,20 @@ export const PageFilmstrip: React.FC = () => {
   const theme = BOOK_THEMES[activeBook.themeId];
   const thumbH = 54;
   const thumbW = Math.round((format.trimWidthIn / format.trimHeightIn) * thumbH);
+  const itemPitchPx = thumbW * 2 + 28; // Spread card width + gap
+
+  // Horizontal overscanned windowing for 200+ page books
+  const useWindowing = spreads.length > 30;
+  const startIdx = useWindowing
+    ? Math.max(0, Math.floor(scrollLeft / itemPitchPx) - SPREAD_OVERSCAN)
+    : 0;
+  const visibleCount = useWindowing
+    ? Math.ceil(viewportWidth / itemPitchPx) + SPREAD_OVERSCAN * 2
+    : spreads.length;
+  const endIdx = Math.min(spreads.length, startIdx + visibleCount);
+  const visibleSpreads = spreads.slice(startIdx, endIdx);
+  const leftSpacerPx = startIdx * itemPitchPx;
+  const rightSpacerPx = Math.max(0, (spreads.length - endIdx) * itemPitchPx);
 
   const renderMiniPage = (page: BookPage | null) => {
     if (!page) {
@@ -80,6 +109,8 @@ export const PageFilmstrip: React.FC = () => {
                   <img
                     src={asset.thumbnailSrc}
                     alt=""
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
@@ -104,8 +135,18 @@ export const PageFilmstrip: React.FC = () => {
       aria-label="Page Filmstrip"
       className="h-28 shrink-0 bg-white border-t border-stone-200 px-4 flex items-center gap-3 relative"
     >
-      <div className="flex-1 flex items-center gap-3 overflow-x-auto studio-scroll py-2">
-        {spreads.map((spread) => {
+      <div
+        ref={stripRef}
+        onScroll={(e) => {
+          if (useWindowing) setScrollLeft(e.currentTarget.scrollLeft);
+        }}
+        className="flex-1 flex items-center gap-3 overflow-x-auto studio-scroll py-2"
+      >
+        {leftSpacerPx > 0 && (
+          <div style={{ width: leftSpacerPx }} className="shrink-0" aria-hidden="true" />
+        )}
+
+        {visibleSpreads.map((spread) => {
           const isActive = spread.index === activeSpreadIndex;
           const coverPhoto = activeBook.cover.frontPhotoId
             ? photoMap.get(activeBook.cover.frontPhotoId)
@@ -135,6 +176,8 @@ export const PageFilmstrip: React.FC = () => {
                     <img
                       src={coverPhoto.thumbnailSrc}
                       alt=""
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
@@ -195,32 +238,41 @@ export const PageFilmstrip: React.FC = () => {
                   <img
                     src={spannedPhoto.thumbnailSrc}
                     alt=""
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="absolute inset-0 w-full h-full object-cover opacity-95"
                   />
                 )}
               </div>
-              <div className="flex items-center gap-1 text-[11px] whitespace-nowrap">
-                <span className="font-mono-tabular font-medium text-stone-700">{label}</span>
+              <div className="flex items-center gap-1">
+                <span className="text-[11px] font-medium text-stone-700 font-mono-tabular whitespace-nowrap">
+                  {label}
+                </span>
                 {sectionBadge && (
-                  <span className="text-[10px] text-amber-800 font-medium">· {sectionBadge}</span>
+                  <span className="text-[9px] font-semibold px-1 py-0.2 rounded bg-stone-200 text-stone-700">
+                    {sectionBadge}
+                  </span>
                 )}
               </div>
             </button>
           );
         })}
+
+        {rightSpacerPx > 0 && (
+          <div style={{ width: rightSpacerPx }} className="shrink-0" aria-hidden="true" />
+        )}
       </div>
 
-      {/* + Add Page / Section Popover Button */}
-      <div className="shrink-0 relative pl-2 border-l border-stone-200">
+      {/* Add Page / Section Popover Button */}
+      <div className="relative shrink-0">
         <button
           type="button"
           onClick={() => setAddMenuOpen((v) => !v)}
-          aria-expanded={addMenuOpen}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-dashed border-amber-500/80 bg-amber-50/70 hover:bg-amber-100/70 text-xs font-semibold text-amber-900 transition-colors cursor-pointer whitespace-nowrap"
         >
           <Plus className="w-4 h-4" />
-          Add Page / Section
+          Add Page
         </button>
 
         {addMenuOpen && (
@@ -228,9 +280,9 @@ export const PageFilmstrip: React.FC = () => {
             role="menu"
             className="absolute bottom-full right-0 mb-2 w-56 bg-white rounded-xl border border-stone-200 shadow-xl py-1.5 z-40"
           >
-            <p className="px-3 py-1.5 text-[11px] font-semibold text-stone-500 border-b border-stone-100">
-              Insert After Current Page
-            </p>
+            <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+              Insert New Section Page
+            </div>
             {ADDABLE_SECTIONS.map((sec) => (
               <button
                 key={sec.id}
@@ -240,12 +292,9 @@ export const PageFilmstrip: React.FC = () => {
                   addPage(sec.id, activePageId ?? undefined);
                   setAddMenuOpen(false);
                 }}
-                className="w-full text-left px-3 py-2 text-xs text-stone-700 hover:bg-amber-50 hover:text-amber-950 transition-colors cursor-pointer flex items-center justify-between"
+                className="w-full text-left px-3 py-2 text-xs text-stone-800 hover:bg-amber-50 hover:text-amber-900 transition-colors cursor-pointer"
               >
-                <span>{sec.label}</span>
-                <span className="text-[10px] text-stone-400">
-                  {SECTION_LABELS[sec.id]}
-                </span>
+                {sec.label}
               </button>
             ))}
           </div>

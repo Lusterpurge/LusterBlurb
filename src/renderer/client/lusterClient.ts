@@ -6,6 +6,9 @@ import type {
   CoverType,
   PaperType,
   PhotoAsset,
+  PhotoBatchProgress,
+  PreviewQuality,
+  SaveStatus,
   SpannedPhotoElement,
   ThemeId,
 } from '../uiTypes';
@@ -1067,21 +1070,32 @@ function readImageDimensions(url: string): Promise<{ width: number; height: numb
 interface ElectronDesktopBridge {
   isElectron?: boolean;
   resolveBookFolder?: (bookId: string, titleHint?: string) => Promise<string>;
+  listBookSummaries?: () => Promise<Array<BookSummary & { folderPath: string }>>;
   listRawBooks?: () => Promise<Array<{ folderPath: string; project: Record<string, unknown> }>>;
   loadRawBook?: (
     bookId: string
-  ) => Promise<{ folderPath: string; project: Record<string, unknown> } | null>;
+  ) => Promise<{
+    folderPath: string;
+    project: Record<string, unknown>;
+    recoveredFromBackup?: boolean;
+    backupFilename?: string;
+  } | null>;
   saveRawBook?: (
     bookId: string,
     titleHint: string,
-    project: Record<string, unknown>
-  ) => Promise<{ folderPath: string }>;
+    project: Record<string, unknown>,
+    forceBackup?: boolean
+  ) => Promise<{ folderPath: string; bytesWritten?: number; backupCreated?: boolean }>;
   deleteRawBook?: (bookId: string) => Promise<void>;
-  importPhotosFromFolder?: (folderPath: string) => Promise<
+  importPhotosFromFolder?: (
+    folderPath: string,
+    previewQuality?: PreviewQuality
+  ) => Promise<
     Array<{
       id: string;
       originalName: string;
       quarantinedFile: string;
+      previewFile?: string;
       thumbnailFile: string;
       contentHash: string;
       widthPx: number;
@@ -1090,11 +1104,15 @@ interface ElectronDesktopBridge {
       importedAtIso: string;
     }>
   >;
-  importPhotosFromFiles?: (folderPath: string) => Promise<
+  importPhotosFromFiles?: (
+    folderPath: string,
+    previewQuality?: PreviewQuality
+  ) => Promise<
     Array<{
       id: string;
       originalName: string;
       quarantinedFile: string;
+      previewFile?: string;
       thumbnailFile: string;
       contentHash: string;
       widthPx: number;
@@ -1103,6 +1121,20 @@ interface ElectronDesktopBridge {
       importedAtIso: string;
     }>
   >;
+  cancelPhotoBatch?: () => Promise<void>;
+  rebuildBookPreviews?: (
+    bookId: string,
+    photos: Array<{ id: string; quarantinedFile: string }>,
+    previewQuality: PreviewQuality
+  ) => Promise<{
+    folderPath: string;
+    rebuilt: Record<string, string>;
+    failed: number;
+    cancelled: boolean;
+  }>;
+  logRendererError?: (message: string, stack?: string) => Promise<void>;
+  onPhotoBatchProgress?: (callback: (progress: PhotoBatchProgress) => void) => () => void;
+  onRequestFlushBeforeClose?: (callback: () => Promise<void> | void) => () => void;
 }
 
 function getDesktopBridge(): ElectronDesktopBridge | null {
@@ -1110,11 +1142,14 @@ function getDesktopBridge(): ElectronDesktopBridge | null {
   return api?.isElectron ? api : null;
 }
 
-function toMediaUrl(bookFolderPath: string, relativeFile: string): string {
+function toMediaUrl(bookFolderPath: string, relativeFile: string, cacheBust?: string): string {
   const params = new URLSearchParams({
     book: bookFolderPath,
     file: relativeFile,
   });
+  if (cacheBust) {
+    params.set('v', cacheBust);
+  }
   return `luster-media://local?${params.toString()}`;
 }
 
@@ -1126,43 +1161,129 @@ export interface ExportResult {
   exportedAt: string;
 }
 
+export interface LoadBookWithMeta {
+  book: BookProject;
+  recoveredFromBackup: boolean;
+  backupFilename?: string;
+}
+
+// Gentle coalesced save scheduler (3s idle debounce, 15s max wait ceiling)
+const SAVE_DEBOUNCE_MS = 3000;
+const SAVE_MAX_WAIT_MS = 15000;
+
+let pendingBookToSave: BookProject | null = null;
+let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
+let saveStatusListener: ((status: SaveStatus, savedAtIso?: string) => void) | null = null;
+
+function clearSaveTimers(): void {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+  if (maxWaitTimer) {
+    clearTimeout(maxWaitTimer);
+    maxWaitTimer = null;
+  }
+}
+
+async function performImmediateSave(
+  book: BookProject,
+  forceBackup = false
+): Promise<BookProject> {
+  const updated: BookProject = {
+    ...book,
+    updatedAt: new Date().toISOString(),
+  };
+
+  saveStatusListener?.('saving');
+  try {
+    const bridge = getDesktopBridge();
+    if (bridge?.saveRawBook) {
+      await bridge.saveRawBook(
+        updated.id,
+        updated.title,
+        updated as unknown as Record<string, unknown>,
+        forceBackup
+      );
+    } else {
+      const books = readAllBooks();
+      const idx = books.findIndex((b) => b.id === updated.id);
+      if (idx >= 0) {
+        books[idx] = updated;
+      } else {
+        books.unshift(updated);
+      }
+      writeAllBooks(books);
+    }
+    saveStatusListener?.('saved', updated.updatedAt);
+    return updated;
+  } catch (err) {
+    saveStatusListener?.('error');
+    throw err;
+  }
+}
+
 /**
- * Unified client adapter for LusterBlurb.
- * - Inside Electron: persists books as self-contained folders in Documents/PhotoBooks/
- *   and imports photos via sharp + heic-convert + exifr + SHA-256 quarantine.
- * - Inside a browser preview: seamlessly falls back to localStorage + demo books.
+ * Unified client adapter for BookSmith (codename: LusterBlurb).
+ * - Inside Electron: persists compact atomic project.json + summary.json + 5-min gzipped backups
+ *   in Documents/PhotoBooks/, and imports/optimizes 3-tier photos in worker threads.
+ * - Inside a browser preview: falls back smoothly to localStorage + demo books.
  */
 export const lusterClient = {
   isDesktop(): boolean {
     return getDesktopBridge() !== null;
   },
 
+  setSaveStatusListener(
+    listener: ((status: SaveStatus, savedAtIso?: string) => void) | null
+  ): void {
+    saveStatusListener = listener;
+  },
+
+  scheduleSave(book: BookProject): void {
+    pendingBookToSave = book;
+    saveStatusListener?.('dirty');
+
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      void this.flushPendingSave(false);
+    }, SAVE_DEBOUNCE_MS);
+
+    if (!maxWaitTimer) {
+      maxWaitTimer = setTimeout(() => {
+        void this.flushPendingSave(false);
+      }, SAVE_MAX_WAIT_MS);
+    }
+  },
+
+  async flushPendingSave(forceBackup = false): Promise<void> {
+    clearSaveTimers();
+    const target = pendingBookToSave;
+    if (!target) return;
+    pendingBookToSave = null;
+    await performImmediateSave(target, forceBackup);
+  },
+
   async listBooks(): Promise<BookSummary[]> {
     const bridge = getDesktopBridge();
-    if (bridge?.listRawBooks && bridge.saveRawBook) {
-      let rawBooks = await bridge.listRawBooks();
-      const valid = rawBooks
-        .map((r) => r.project as unknown as BookProject)
-        .filter((b) => b && typeof b.title === 'string' && Array.isArray(b.pages));
-
-      // Seed starter demo books into Documents/PhotoBooks/ on very first desktop launch
-      if (valid.length === 0) {
+    if (bridge?.listBookSummaries && bridge.saveRawBook) {
+      const summaries = await bridge.listBookSummaries();
+      if (summaries.length === 0) {
         const seeded = [createDemoBookPacificLight(), createDemoBookKitchenTable()];
         for (const book of seeded) {
           await bridge.saveRawBook(
             book.id,
             book.title,
-            book as unknown as Record<string, unknown>
+            book as unknown as Record<string, unknown>,
+            true
           );
         }
         return seeded
           .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
           .map(toSummary);
       }
-
-      return valid
-        .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
-        .map(toSummary);
+      return summaries.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
     }
 
     return readAllBooks()
@@ -1171,61 +1292,43 @@ export const lusterClient = {
   },
 
   async loadBook(bookId: string): Promise<BookProject | null> {
+    const meta = await this.loadBookWithMeta(bookId);
+    return meta?.book ?? null;
+  },
+
+  async loadBookWithMeta(bookId: string): Promise<LoadBookWithMeta | null> {
     const bridge = getDesktopBridge();
     if (bridge?.loadRawBook) {
       const loaded = await bridge.loadRawBook(bookId);
-      return loaded ? (loaded.project as unknown as BookProject) : null;
+      if (!loaded) return null;
+      return {
+        book: loaded.project as unknown as BookProject,
+        recoveredFromBackup: Boolean(loaded.recoveredFromBackup),
+        backupFilename: loaded.backupFilename,
+      };
     }
 
     const books = readAllBooks();
-    return books.find((b) => b.id === bookId) ?? null;
+    const found = books.find((b) => b.id === bookId);
+    return found ? { book: found, recoveredFromBackup: false } : null;
   },
 
-  async saveBook(book: BookProject): Promise<BookProject> {
-    const updated: BookProject = {
-      ...book,
-      updatedAt: new Date().toISOString(),
-    };
-    const bridge = getDesktopBridge();
-    if (bridge?.saveRawBook) {
-      await bridge.saveRawBook(
-        updated.id,
-        updated.title,
-        updated as unknown as Record<string, unknown>
-      );
-      return updated;
-    }
-
-    const books = readAllBooks();
-    const idx = books.findIndex((b) => b.id === updated.id);
-    if (idx >= 0) {
-      books[idx] = updated;
-    } else {
-      books.unshift(updated);
-    }
-    writeAllBooks(books);
-    return updated;
+  async saveBook(book: BookProject, forceBackup = false): Promise<BookProject> {
+    clearSaveTimers();
+    pendingBookToSave = null;
+    return performImmediateSave(book, forceBackup);
   },
 
   async createBook(input: CreateBookInput): Promise<BookProject> {
     const book = buildNewBookProject(input);
-    const bridge = getDesktopBridge();
-    if (bridge?.saveRawBook) {
-      await bridge.saveRawBook(
-        book.id,
-        book.title,
-        book as unknown as Record<string, unknown>
-      );
-      return book;
-    }
-
-    const books = readAllBooks();
-    books.unshift(book);
-    writeAllBooks(books);
-    return book;
+    return performImmediateSave(book, true);
   },
 
   async deleteBook(bookId: string): Promise<void> {
+    if (pendingBookToSave?.id === bookId) {
+      clearSaveTimers();
+      pendingBookToSave = null;
+    }
     const bridge = getDesktopBridge();
     if (bridge?.deleteRawBook) {
       await bridge.deleteRawBook(bookId);
@@ -1239,7 +1342,8 @@ export const lusterClient = {
   async importPhotosViaDialog(
     bookId: string,
     bookTitle: string,
-    mode: 'folder' | 'files'
+    mode: 'folder' | 'files',
+    previewQuality: PreviewQuality = 'balanced'
   ): Promise<PhotoAsset[]> {
     const bridge = getDesktopBridge();
     if (
@@ -1253,19 +1357,86 @@ export const lusterClient = {
     const folderPath = await bridge.resolveBookFolder(bookId, bookTitle);
     const assets =
       mode === 'folder'
-        ? await bridge.importPhotosFromFolder(folderPath)
-        : await bridge.importPhotosFromFiles(folderPath);
+        ? await bridge.importPhotosFromFolder(folderPath, previewQuality)
+        : await bridge.importPhotosFromFiles(folderPath, previewQuality);
 
     return assets.map((asset) => ({
       id: asset.id,
       filename: asset.originalName,
       src: toMediaUrl(folderPath, asset.quarantinedFile),
+      previewSrc: asset.previewFile
+        ? toMediaUrl(folderPath, asset.previewFile)
+        : toMediaUrl(folderPath, asset.quarantinedFile),
       thumbnailSrc: toMediaUrl(folderPath, asset.thumbnailFile),
+      quarantinedFile: asset.quarantinedFile,
       widthPx: asset.widthPx,
       heightPx: asset.heightPx,
       takenAt: asset.dateTakenIso ?? asset.importedAtIso,
       fileHash: asset.contentHash,
     }));
+  },
+
+  async cancelPhotoBatch(): Promise<void> {
+    const bridge = getDesktopBridge();
+    await bridge?.cancelPhotoBatch?.();
+  },
+
+  async rebuildBookPreviews(
+    bookId: string,
+    photos: PhotoAsset[],
+    previewQuality: PreviewQuality
+  ): Promise<{ updatedPreviewUrls: Record<string, string>; failed: number; cancelled: boolean }> {
+    const bridge = getDesktopBridge();
+    if (!bridge?.rebuildBookPreviews) {
+      return { updatedPreviewUrls: {}, failed: 0, cancelled: false };
+    }
+
+    // Resolve relative quarantinedFile from explicit field or existing luster-media:// URL
+    const candidates: Array<{ id: string; quarantinedFile: string }> = [];
+    for (const p of photos) {
+      if (p.quarantinedFile) {
+        candidates.push({ id: p.id, quarantinedFile: p.quarantinedFile });
+      } else if (p.src.startsWith('luster-media://')) {
+        try {
+          const fileParam = new URL(p.src).searchParams.get('file');
+          if (fileParam) candidates.push({ id: p.id, quarantinedFile: fileParam });
+        } catch {
+          // Skip non-media asset
+        }
+      }
+    }
+
+    if (candidates.length === 0) {
+      return { updatedPreviewUrls: {}, failed: 0, cancelled: false };
+    }
+
+    const res = await bridge.rebuildBookPreviews(bookId, candidates, previewQuality);
+    const cacheBust = String(Date.now());
+    const updatedPreviewUrls: Record<string, string> = {};
+    for (const [photoId, relFile] of Object.entries(res.rebuilt)) {
+      updatedPreviewUrls[photoId] = toMediaUrl(res.folderPath, relFile, cacheBust);
+    }
+
+    return {
+      updatedPreviewUrls,
+      failed: res.failed,
+      cancelled: res.cancelled,
+    };
+  },
+
+  onPhotoBatchProgress(callback: (progress: PhotoBatchProgress) => void): () => void {
+    const bridge = getDesktopBridge();
+    return bridge?.onPhotoBatchProgress?.(callback) ?? (() => {});
+  },
+
+  onRequestFlushBeforeClose(callback: () => Promise<void> | void): () => void {
+    const bridge = getDesktopBridge();
+    return bridge?.onRequestFlushBeforeClose?.(callback) ?? (() => {});
+  },
+
+  async logError(message: string, stack?: string): Promise<void> {
+    const bridge = getDesktopBridge();
+    await bridge?.logRendererError?.(message, stack);
   },
 
   async importLocalPhotos(files: FileList | File[]): Promise<PhotoAsset[]> {

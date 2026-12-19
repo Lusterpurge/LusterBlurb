@@ -1,5 +1,17 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.1.6a] - 2026-12-18
+### Added
+- **Backend Hardening & 200+ Page Scalability Architecture:**
+  - Added `src/main/bookIndex.ts` (`BookIndex`) with in-memory `bookId → folderPath` caching and tiny ~500B `summary.json` sidecars for instant Library Home loading without parsing 200-page books.
+  - Added `src/main/saveQueue.ts` (`SaveQueue`) with single-flight per-book write serialization, compact atomic JSON + `fsync` + Windows `EPERM`/`EBUSY` retry backoff, rolling 5-minute gzipped backups (`backups/backup-*.json.gz`, last 10 retained), and automatic corruption recovery on load.
+  - Added `src/main/photoWorker.ts` and upgraded `src/main/photoManager.ts` with a reusable bounded `worker_threads` pool (`min(4, cpus - 1)`), streaming SHA-256 hashing, configurable 3-tier image proxies (`400px` thumbnail / `1024px`–`2400px` WebP preview / untouched original), live progress + ETA streaming, `AbortSignal` cancellation, and on-demand **Optimize Library** (`rebuildBookPreviews`).
+  - Added `src/main/crashLogger.ts` (`CrashLogger`) and wired `uncaughtException`, `unhandledRejection`, `render-process-gone`, `unresponsive`, and graceful `before-quit` / window-close save flushing into `src/main/main.ts`, plus `Cache-Control: immutable` on `luster-media://`.
+  - Added React `ErrorBoundary.tsx`, `3s`-idle / `15s`-max-wait debounced save scheduler (`lusterClient.ts`) with `Ctrl/Cmd+S` immediate flush, save-status indicator, and backup recovery banner (`EditorWorkspace.tsx`).
+  - Added action-coalesced 30-step undo history (`1200ms` grouping window) and reference-preserving `syncAutoTocPages` short-circuiting.
+  - Upgraded `SpreadCanvas.tsx` to use preview proxies + `>125%` zoom sharpness note; upgraded `PhotoTray.tsx`, `PageFilmstrip.tsx`, and `OrganizePagesModal.tsx` with live import progress, Preview Quality / Optimize Library controls, and generously overscanned virtualization.
+  - Added `tests/stressBackend.test.ts` validating 220-page / 350-photo save storms, gzip backup recovery, 12 MP 3-tier proxy generation & Optimize Library downscaling, cancellation, and coalesced undo history.
+
 ## [0.1.5u] - 2026-12-18
 ### Changed
 - Updated user-facing display name, window title, dialogs, and branding to **BookSmith** (keeping `LusterBlurb` as the internal codename, folder name, and repository name).

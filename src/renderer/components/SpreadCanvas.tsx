@@ -312,8 +312,9 @@ export const SpreadCanvas: React.FC = () => {
         />
         {page.background.mode === 'photo' && bgPhoto && (
           <img
-            src={bgPhoto.src}
+            src={bgPhoto.previewSrc || bgPhoto.src}
             alt="Full-bleed page background"
+            decoding="async"
             referrerPolicy="no-referrer"
             className="absolute inset-0 w-full h-full object-cover pointer-events-none"
             style={{ opacity: page.background.photoOpacity ?? 0.25 }}
@@ -451,8 +452,9 @@ export const SpreadCanvas: React.FC = () => {
           <div className="w-full h-full overflow-hidden relative bg-stone-200/75">
             {photo ? (
               <img
-                src={photo.src}
+                src={photo.previewSrc || photo.src}
                 alt={photo.filename}
+                decoding="async"
                 referrerPolicy="no-referrer"
                 draggable={false}
                 className="w-full h-full object-cover select-none pointer-events-none"
@@ -860,8 +862,9 @@ export const SpreadCanvas: React.FC = () => {
             {backPhoto && (
               <div className="my-1.5 w-3/5 aspect-[4/3] mx-auto rounded-xs overflow-hidden shadow-md border border-white/15 shrink-0">
                 <img
-                  src={backPhoto.src}
+                  src={backPhoto.previewSrc || backPhoto.src}
                   alt="Back cover artwork"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
@@ -924,8 +927,9 @@ export const SpreadCanvas: React.FC = () => {
             {frontPhoto ? (
               <>
                 <img
-                  src={frontPhoto.src}
+                  src={frontPhoto.previewSrc || frontPhoto.src}
                   alt="Front cover photograph"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="absolute inset-0 w-full h-full object-cover pointer-events-none"
                 />
@@ -1141,8 +1145,9 @@ export const SpreadCanvas: React.FC = () => {
                   >
                     {photo ? (
                       <img
-                        src={photo.src}
+                        src={photo.previewSrc || photo.src}
                         alt={photo.filename}
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         draggable={false}
                         className="w-full h-full object-cover pointer-events-none"
@@ -1217,6 +1222,12 @@ export const SpreadCanvas: React.FC = () => {
                 <span className="text-stone-400">Inside Back Cover</span>
               )}
             </div>
+
+            {zoomPercent > 125 && (
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200/80 rounded-full px-3 py-1">
+                Zoomed canvas uses compressed preview proxies for smooth editing — inspect in Lightbox or Export Preview for true print sharpness.
+              </p>
+            )}
           </div>
         )}
       </div>

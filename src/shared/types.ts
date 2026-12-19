@@ -56,11 +56,14 @@ export interface BookSettings {
   coverOverride?: CoverDimensionOverride;
 }
 
+export type PreviewQuality = 'performance' | 'balanced' | 'high';
+
 export interface PhotoAsset {
   id: string;
   originalName: string;
   quarantinedFile: string;     // Relative path inside photos/
-  thumbnailFile: string;       // Relative path inside thumbnails/
+  previewFile?: string;        // Relative path inside previews/ (1024/1600/2400px WebP)
+  thumbnailFile: string;       // Relative path inside thumbnails/ (400px WebP)
   contentHash: string;         // SHA-256 hash for exact duplicate detection
   widthPx: number;
   heightPx: number;

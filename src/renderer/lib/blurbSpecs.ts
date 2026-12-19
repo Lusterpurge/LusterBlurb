@@ -328,22 +328,39 @@ export function formatTocText(entries: TocEntry[]): string {
 }
 
 export function syncAutoTocPages(pages: BookPage[]): BookPage[] {
+  // Fast exit if no auto-updating TOC page exists
+  let hasAutoToc = false;
+  for (let i = 0; i < pages.length; i++) {
+    const p = pages[i];
+    if (p.section === 'toc' && p.tocAutoUpdate !== false) {
+      hasAutoToc = true;
+      break;
+    }
+  }
+  if (!hasAutoToc) return pages;
+
   const entries = computeTocEntries(pages);
   const formatted = formatTocText(entries);
 
-  return pages.map((page) => {
+  let anyPageChanged = false;
+  const nextPages = pages.map((page) => {
     if (page.section !== 'toc' || page.tocAutoUpdate === false) {
       return page;
     }
-    return {
-      ...page,
-      elements: page.elements.map((el) =>
-        el.type === 'text' && el.role === 'toc-entry'
-          ? { ...el, content: formatted }
-          : el
-      ),
-    };
+    let pageChanged = false;
+    const nextElements = page.elements.map((el) => {
+      if (el.type === 'text' && el.role === 'toc-entry' && el.content !== formatted) {
+        pageChanged = true;
+        return { ...el, content: formatted };
+      }
+      return el;
+    });
+    if (!pageChanged) return page;
+    anyPageChanged = true;
+    return { ...page, elements: nextElements };
   });
+
+  return anyPageChanged ? nextPages : pages;
 }
 
 export interface PhotoUsageStats {
