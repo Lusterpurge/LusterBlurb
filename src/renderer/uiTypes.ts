@@ -17,9 +17,13 @@ export type SectionType =
   | 'copyright'
   | 'about-author'
   | 'toc'
+  | 'index'
   | 'subsection'
   | 'body'
   | 'misc';
+
+export type StudioPhase = 'creation' | 'editing' | 'finalizing';
+export type CreationDialogTab = 'specs' | 'theme' | 'import' | 'sections';
 
 export type ThemeId =
   | 'modern-gallery'
@@ -60,6 +64,7 @@ export interface PhotoAsset {
   previewSrc?: string;       // 1024/1600/2400px WebP canvas proxy
   thumbnailSrc: string;      // 400px WebP tray/filmstrip thumbnail
   quarantinedFile?: string;  // Relative path inside photos/ for Optimize Library re-scaling
+  relativeFolder?: string;   // Preserved subfolder hierarchy from import (e.g. "Day 1 - Venice")
   widthPx: number;
   heightPx: number;
   takenAt: string; // ISO date string from EXIF
@@ -205,6 +210,17 @@ export type {
   PageChangeTag,
 } from '@shared/versionDiff';
 
+export type {
+  BookThemeSelection,
+  ColorPalette,
+  FontPack,
+  ResolvedBookTheme,
+  TemplateFamily,
+  TemplateFamilyId,
+} from '@shared/themePacks';
+
+import type { BookThemeSelection } from '@shared/themePacks';
+
 export interface PendingRecoveryInfo {
   recoveredAtIso: string;
   sourceFilename: string;
@@ -226,6 +242,7 @@ export interface BookProject {
   coverType: CoverType;
   paperType: PaperType;
   themeId: ThemeId;
+  themeSelection?: BookThemeSelection;
   previewQuality?: PreviewQuality;
   latestEditionNumber?: number;
   pendingRecovery?: PendingRecoveryInfo;

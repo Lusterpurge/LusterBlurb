@@ -12,7 +12,7 @@ import {
 import { useBookStore } from '../store/bookStore';
 import { BLURB_FORMATS, COVER_TYPE_LABELS } from '../lib/blurbSpecs';
 import { BOOK_THEMES } from '../lib/themesAndTemplates';
-import { NewBookWizard } from './NewBookWizard';
+import { CreationWizard } from './CreationWizard';
 import { VersionsModal } from './VersionsModal';
 import { AboutModal } from './AboutModal';
 
@@ -358,7 +358,7 @@ export const LibraryHome: React.FC = () => {
         </div>
       </footer>
 
-      {wizardOpen && <NewBookWizard onClose={() => setWizardOpen(false)} />}
+      {wizardOpen && <CreationWizard mode="create" onClose={() => setWizardOpen(false)} />}
       {aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}
       {versionsTarget && (
         <VersionsModal

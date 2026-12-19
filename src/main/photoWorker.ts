@@ -32,6 +32,7 @@ export interface ImportWorkerTask {
   bookFolderPath: string;
   sourceFilePath: string;
   previewQuality: PreviewQuality;
+  relativeFolder?: string;
 }
 
 export interface RebuildPreviewWorkerTask {
@@ -204,6 +205,7 @@ export async function processPhotoImportTask(task: ImportWorkerTask): Promise<Ph
     heightPx,
     dateTakenIso,
     importedAtIso: new Date().toISOString(),
+    ...(task.relativeFolder ? { relativeFolder: task.relativeFolder } : {}),
   };
 }
 

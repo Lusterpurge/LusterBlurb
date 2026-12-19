@@ -35,11 +35,18 @@ export interface DesktopBridgeAPI extends LusterAPI {
   deleteRawBook(bookId: string): Promise<void>;
   importPhotosFromFolder(
     folderPath: string,
-    previewQuality?: PreviewQuality
+    previewQuality?: PreviewQuality,
+    recursive?: boolean
   ): Promise<PhotoAsset[]>;
   importPhotosFromFiles(
     folderPath: string,
     previewQuality?: PreviewQuality
+  ): Promise<PhotoAsset[]>;
+  importPhotoPaths(
+    folderPath: string,
+    droppedPaths: string[],
+    previewQuality?: PreviewQuality,
+    recursive?: boolean
   ): Promise<PhotoAsset[]>;
   cancelPhotoBatch(): Promise<void>;
   rebuildBookPreviews(
@@ -121,10 +128,26 @@ const lusterAPI: DesktopBridgeAPI = {
   openBookDialog: () => ipcRenderer.invoke('luster:openBookDialog'),
   saveBook: (folderPath: string, project: BookProject) =>
     ipcRenderer.invoke('luster:saveBook', folderPath, project),
-  importPhotosFromFolder: (folderPath: string, previewQuality?: PreviewQuality) =>
-    ipcRenderer.invoke('luster:importPhotosFromFolder', folderPath, previewQuality),
+  importPhotosFromFolder: (
+    folderPath: string,
+    previewQuality?: PreviewQuality,
+    recursive = false
+  ) => ipcRenderer.invoke('luster:importPhotosFromFolder', folderPath, previewQuality, recursive),
   importPhotosFromFiles: (folderPath: string, previewQuality?: PreviewQuality) =>
     ipcRenderer.invoke('luster:importPhotosFromFiles', folderPath, previewQuality),
+  importPhotoPaths: (
+    folderPath: string,
+    droppedPaths: string[],
+    previewQuality?: PreviewQuality,
+    recursive = true
+  ) =>
+    ipcRenderer.invoke(
+      'luster:importPhotoPaths',
+      folderPath,
+      droppedPaths,
+      previewQuality,
+      recursive
+    ),
   cancelPhotoBatch: () => ipcRenderer.invoke('luster:cancelPhotoBatch'),
   rebuildBookPreviews: (
     bookId: string,

@@ -1,5 +1,15 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.0a] - 2026-12-19
+### Added
+- **3-Phase UI/UX Overhaul — Milestone A (Extensible Theme Packs & Creation Phase):**
+  - Added declarative JSON Theme Pack architecture (`assets/theme-packs/default-pack.json` + `src/shared/themePacks.ts`) separating 3 mix-and-match theme axes: 6 Font Packs, 10 Color Palettes, and 5 Template Families (`modern`, `rounded`, `cute`, `text-heavy`, `no-text`), plus user custom overrides and dynamic `registerThemePack()` extensibility for future updates.
+  - Built 4-step `CreationWizard.tsx` (Specs, 3-Axis Theme Studio with live preview, Drag-and-Drop / Folder + Subfolder Photo Import, and Blurb Page Cutoffs + Sections including Index + prerequisite-gated Auto-Populate).
+  - Enforced Book Size lock post-creation (with *"Change Size via Save as New Project…"*), while keeping Cover Type and Paper Stock freely editable in the Editing phase.
+  - Added Top **3-Phase Studio Stepper** (`1. Creation Setup… ▸ 2. Editing ▸ 3. Finalizing & Export`) with quick re-openable dialogs in `EditorWorkspace.tsx`.
+  - Upgraded `photoManager.ts`, `photoWorker.ts`, `main.ts`, and `preload.ts` for recursive subfolder import, `relativeFolder` path preservation, drag-and-drop mixed path import (`importPhotoPaths`), and Electron's built-in OS/Chromium spellchecker (`spellcheck: true` + native right-click suggestions).
+  - Added `tests/themePacks.test.ts`.
+
 ## [0.1.9a] - 2026-12-19
 ### Added
 - **Portable `.booksmith` Save Format & Relative Photo Paths:**

@@ -138,6 +138,7 @@ export const SECTION_LABELS: Record<Exclude<BookPage['section'], 'cover'>, strin
   copyright: 'Copyright',
   'about-author': 'About Author',
   toc: 'Table of Contents',
+  index: 'Index',
   subsection: 'Subsection Divider',
   body: 'Main Body',
   misc: 'Miscellaneous',

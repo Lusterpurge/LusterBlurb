@@ -5,6 +5,7 @@ import type {
   BookPage,
   BookProject,
   BookSummary,
+  BookThemeSelection,
   BookVersionMeta,
   CoverType,
   PaperType,
@@ -12,9 +13,11 @@ import type {
   PhotoBatchProgress,
   PreviewQuality,
   SaveStatus,
+  SectionType,
   SpannedPhotoElement,
   ThemeId,
 } from '../uiTypes';
+import { legacyThemeIdToSelection, resolveBookTheme } from '@shared/themePacks';
 import { countPlacedPhotos } from '@shared/versionDiff';
 import { APP_VERSION } from '@shared/version';
 
@@ -875,6 +878,12 @@ export interface CreateBookInput {
   coverType: CoverType;
   paperType: PaperType;
   themeId: ThemeId;
+  themeSelection?: BookThemeSelection;
+  previewQuality?: PreviewQuality;
+  targetPageCount?: number;
+  includedSections?: Array<Exclude<SectionType, 'cover'>>;
+  initialPhotos?: PhotoAsset[];
+  autoPopulate?: boolean;
 }
 
 export function buildNewBookProject(input: CreateBookInput): BookProject {
@@ -890,16 +899,38 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
   const body2Tpl = PAGE_TEMPLATES.find((t) => t.id === 'body-2-side-by-side')!;
 
   const now = new Date().toISOString();
+  const themeSelection = input.themeSelection ?? legacyThemeIdToSelection(input.themeId);
+  const resolved = resolveBookTheme(themeSelection, input.themeId);
+  const effectiveTheme = {
+    ...theme,
+    pageBg: resolved.pageBg,
+    coverBg: resolved.coverBg,
+    coverText: resolved.coverText,
+    textPrimary: resolved.textPrimary,
+    textMuted: resolved.textMuted,
+    accent: resolved.accent,
+    headingFont: resolved.headingFont,
+    bodyFont: resolved.bodyFont,
+    captionFont: resolved.captionFont,
+    borderDefault: resolved.borderDefault,
+  };
 
-  const pages = syncAutoTocPages([
-    {
+  const included = new Set<Exclude<SectionType, 'cover'>>(
+    input.includedSections && input.includedSections.length > 0
+      ? input.includedSections
+      : ['copyright', 'toc', 'subsection', 'body']
+  );
+
+  const builtPages: BookPage[] = [];
+  if (included.has('copyright')) {
+    builtPages.push({
       id: createElementId('pg'),
       section: 'copyright',
       templateId: copyTpl.id,
       background: { mode: 'theme-default' },
       pageNumber: { visible: false, pinOnTop: false },
       strips: defaultStrips(),
-      elements: copyTpl.buildElements(w, h, theme).map((el) =>
+      elements: copyTpl.buildElements(w, h, effectiveTheme).map((el) =>
         el.type === 'text' && el.role === 'copyright'
           ? {
               ...el,
@@ -907,8 +938,22 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
             }
           : el
       ),
-    },
-    {
+    });
+  }
+  if (included.has('about-author')) {
+    const aboutTpl = PAGE_TEMPLATES.find((t) => t.sections.includes('about-author')) ?? body1Tpl;
+    builtPages.push({
+      id: createElementId('pg'),
+      section: 'about-author',
+      templateId: aboutTpl.id,
+      background: { mode: 'theme-default' },
+      pageNumber: { visible: false, pinOnTop: false },
+      strips: defaultStrips(),
+      elements: aboutTpl.buildElements(w, h, effectiveTheme),
+    });
+  }
+  if (included.has('toc')) {
+    builtPages.push({
       id: createElementId('pg'),
       section: 'toc',
       templateId: tocTpl.id,
@@ -916,9 +961,11 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
       background: { mode: 'theme-default' },
       pageNumber: { visible: false, pinOnTop: false },
       strips: defaultStrips(),
-      elements: tocTpl.buildElements(w, h, theme),
-    },
-    {
+      elements: tocTpl.buildElements(w, h, effectiveTheme),
+    });
+  }
+  if (included.has('subsection')) {
+    builtPages.push({
       id: createElementId('pg'),
       section: 'subsection',
       templateId: subTpl.id,
@@ -926,73 +973,94 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
       background: { mode: 'theme-default' },
       pageNumber: { visible: true, pinOnTop: false },
       strips: defaultStrips(),
-      elements: subTpl.buildElements(w, h, theme),
-    },
-    {
-      id: createElementId('pg'),
-      section: 'body',
-      templateId: body1Tpl.id,
-      background: { mode: 'theme-default' },
-      pageNumber: { visible: true, pinOnTop: false },
-      strips: defaultStrips(),
-      elements: body1Tpl.buildElements(w, h, theme),
-    },
-    {
-      id: createElementId('pg'),
-      section: 'body',
-      templateId: body2Tpl.id,
-      background: { mode: 'theme-default' },
-      pageNumber: { visible: true, pinOnTop: false },
-      strips: defaultStrips(),
-      elements: body2Tpl.buildElements(w, h, theme),
-    },
-    {
-      id: createElementId('pg'),
-      section: 'body',
-      templateId: body1Tpl.id,
-      background: { mode: 'theme-default' },
-      pageNumber: { visible: true, pinOnTop: false },
-      strips: defaultStrips(),
-      elements: body1Tpl.buildElements(w, h, theme),
-    },
-  ]);
+      elements: subTpl.buildElements(w, h, effectiveTheme),
+    });
+  }
 
-  // Seed starter demo photos so the user can immediately drag & drop in a new book too
-  const starterPhotos: PhotoAsset[] = [
-    {
-      id: createElementId('ph-asset'),
-      filename: 'Sample_SeaStacks_Sunrise.jpg',
-      src: DEMO_IMG_COAST,
-      thumbnailSrc: DEMO_IMG_COAST,
-      widthPx: 6000,
-      heightPx: 3375,
-      takenAt: '2026-10-04T06:42:00Z',
-      fileHash: 'sha256-sample-coast',
-      cameraModel: 'Starter Sample',
-    },
-    {
-      id: createElementId('ph-asset'),
-      filename: 'Sample_CedarBridge_Autumn.jpg',
-      src: DEMO_IMG_MAPLE,
-      thumbnailSrc: DEMO_IMG_MAPLE,
-      widthPx: 4600,
-      heightPx: 3450,
-      takenAt: '2026-10-05T16:10:00Z',
-      fileHash: 'sha256-sample-maple',
-      cameraModel: 'Starter Sample',
-    },
-    {
-      id: createElementId('ph-asset'),
-      filename: 'Sample_Harbor_Boats.jpg',
-      src: DEMO_IMG_HARBOR,
-      thumbnailSrc: DEMO_IMG_HARBOR,
-      widthPx: 4800,
-      heightPx: 3600,
-      takenAt: '2026-10-06T08:15:00Z',
-      fileHash: 'sha256-sample-harbor',
-      cameraModel: 'Starter Sample',
-    },
-  ];
+  const photosList: PhotoAsset[] =
+    input.initialPhotos && input.initialPhotos.length > 0
+      ? input.initialPhotos
+      : [
+          {
+            id: createElementId('ph-asset'),
+            filename: 'Sample_SeaStacks_Sunrise.jpg',
+            src: DEMO_IMG_COAST,
+            thumbnailSrc: DEMO_IMG_COAST,
+            widthPx: 6000,
+            heightPx: 3375,
+            takenAt: '2026-10-04T06:42:00Z',
+            fileHash: 'sha256-sample-coast',
+            cameraModel: 'Starter Sample',
+          },
+          {
+            id: createElementId('ph-asset'),
+            filename: 'Sample_CedarBridge_Autumn.jpg',
+            src: DEMO_IMG_MAPLE,
+            thumbnailSrc: DEMO_IMG_MAPLE,
+            widthPx: 4600,
+            heightPx: 3450,
+            takenAt: '2026-10-05T16:10:00Z',
+            fileHash: 'sha256-sample-maple',
+            cameraModel: 'Starter Sample',
+          },
+          {
+            id: createElementId('ph-asset'),
+            filename: 'Sample_Harbor_Boats.jpg',
+            src: DEMO_IMG_HARBOR,
+            thumbnailSrc: DEMO_IMG_HARBOR,
+            widthPx: 4800,
+            heightPx: 3600,
+            takenAt: '2026-10-06T08:15:00Z',
+            fileHash: 'sha256-sample-harbor',
+            cameraModel: 'Starter Sample',
+          },
+        ];
+
+  const targetTotal = Math.max(4, input.targetPageCount ?? 6);
+  const reserveTail = included.has('index') ? 1 : 0;
+  let bodyPhotoCursor = 0;
+
+  while (builtPages.length + reserveTail < targetTotal) {
+    const useTwo = builtPages.length % 2 === 1;
+    const tpl = useTwo ? body2Tpl : body1Tpl;
+    const els = tpl.buildElements(w, h, effectiveTheme);
+    if (input.autoPopulate && bodyPhotoCursor < photosList.length) {
+      for (const el of els) {
+        if (el.type === 'photo' && bodyPhotoCursor < photosList.length) {
+          el.photoId = photosList[bodyPhotoCursor++].id;
+        }
+      }
+    }
+    builtPages.push({
+      id: createElementId('pg'),
+      section: 'body',
+      templateId: tpl.id,
+      background: { mode: 'theme-default' },
+      pageNumber: { visible: true, pinOnTop: false },
+      strips: defaultStrips(),
+      elements: els,
+    });
+  }
+
+  if (included.has('index')) {
+    builtPages.push({
+      id: createElementId('pg'),
+      section: 'index',
+      templateId: tocTpl.id,
+      background: { mode: 'theme-default' },
+      pageNumber: { visible: true, pinOnTop: false },
+      strips: defaultStrips(),
+      elements: tocTpl.buildElements(w, h, effectiveTheme).map((el) =>
+        el.type === 'text' && el.role === 'title'
+          ? { ...el, content: 'Index' }
+          : el.type === 'text' && el.role === 'toc-entry'
+          ? { ...el, role: 'body' as const, content: 'Add index entries, dates, or photo locations here…' }
+          : el
+      ),
+    });
+  }
+
+  const pages = syncAutoTocPages(builtPages);
 
   return {
     id: createElementId('book'),
@@ -1003,9 +1071,11 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
     coverType: input.coverType,
     paperType: input.paperType,
     themeId: input.themeId,
+    themeSelection,
+    previewQuality: input.previewQuality ?? 'balanced',
     createdAt: now,
     updatedAt: now,
-    photos: starterPhotos,
+    photos: photosList,
     cover: {
       frontPhotoId: null,
       frontZoom: 1,
@@ -1124,7 +1194,8 @@ interface ElectronDesktopBridge {
   deleteRawBook?: (bookId: string) => Promise<void>;
   importPhotosFromFolder?: (
     folderPath: string,
-    previewQuality?: PreviewQuality
+    previewQuality?: PreviewQuality,
+    recursive?: boolean
   ) => Promise<
     Array<{
       id: string;
@@ -1137,6 +1208,7 @@ interface ElectronDesktopBridge {
       heightPx: number;
       dateTakenIso: string | null;
       importedAtIso: string;
+      relativeFolder?: string;
     }>
   >;
   importPhotosFromFiles?: (
@@ -1154,6 +1226,27 @@ interface ElectronDesktopBridge {
       heightPx: number;
       dateTakenIso: string | null;
       importedAtIso: string;
+      relativeFolder?: string;
+    }>
+  >;
+  importPhotoPaths?: (
+    folderPath: string,
+    droppedPaths: string[],
+    previewQuality?: PreviewQuality,
+    recursive?: boolean
+  ) => Promise<
+    Array<{
+      id: string;
+      originalName: string;
+      quarantinedFile: string;
+      previewFile?: string;
+      thumbnailFile: string;
+      contentHash: string;
+      widthPx: number;
+      heightPx: number;
+      dateTakenIso: string | null;
+      importedAtIso: string;
+      relativeFolder?: string;
     }>
   >;
   cancelPhotoBatch?: () => Promise<void>;
@@ -1532,7 +1625,8 @@ export const lusterClient = {
     bookId: string,
     bookTitle: string,
     mode: 'folder' | 'files',
-    previewQuality: PreviewQuality = 'balanced'
+    previewQuality: PreviewQuality = 'balanced',
+    recursive = false
   ): Promise<PhotoAsset[]> {
     const bridge = getDesktopBridge();
     if (
@@ -1546,7 +1640,7 @@ export const lusterClient = {
     const folderPath = await bridge.resolveBookFolder(bookId, bookTitle);
     const assets =
       mode === 'folder'
-        ? await bridge.importPhotosFromFolder(folderPath, previewQuality)
+        ? await bridge.importPhotosFromFolder(folderPath, previewQuality, recursive)
         : await bridge.importPhotosFromFiles(folderPath, previewQuality);
 
     return assets.map((asset) => ({
@@ -1558,6 +1652,42 @@ export const lusterClient = {
         : toMediaUrl(folderPath, asset.quarantinedFile),
       thumbnailSrc: toMediaUrl(folderPath, asset.thumbnailFile),
       quarantinedFile: asset.quarantinedFile,
+      relativeFolder: asset.relativeFolder,
+      widthPx: asset.widthPx,
+      heightPx: asset.heightPx,
+      takenAt: asset.dateTakenIso ?? asset.importedAtIso,
+      fileHash: asset.contentHash,
+    }));
+  },
+
+  async importDroppedPaths(
+    bookId: string,
+    bookTitle: string,
+    droppedPaths: string[],
+    previewQuality: PreviewQuality = 'balanced',
+    recursive = true
+  ): Promise<PhotoAsset[]> {
+    const bridge = getDesktopBridge();
+    if (!bridge?.resolveBookFolder || !bridge.importPhotoPaths || droppedPaths.length === 0) {
+      return [];
+    }
+    const folderPath = await bridge.resolveBookFolder(bookId, bookTitle);
+    const assets = await bridge.importPhotoPaths(
+      folderPath,
+      droppedPaths,
+      previewQuality,
+      recursive
+    );
+    return assets.map((asset) => ({
+      id: asset.id,
+      filename: asset.originalName,
+      src: toMediaUrl(folderPath, asset.quarantinedFile),
+      previewSrc: asset.previewFile
+        ? toMediaUrl(folderPath, asset.previewFile)
+        : toMediaUrl(folderPath, asset.quarantinedFile),
+      thumbnailSrc: toMediaUrl(folderPath, asset.thumbnailFile),
+      quarantinedFile: asset.quarantinedFile,
+      relativeFolder: asset.relativeFolder,
       widthPx: asset.widthPx,
       heightPx: asset.heightPx,
       takenAt: asset.dateTakenIso ?? asset.importedAtIso,

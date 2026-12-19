@@ -69,6 +69,7 @@ export interface PhotoAsset {
   heightPx: number;
   dateTakenIso: string | null; // EXIF DateTimeOriginal (fallback: file mtime)
   importedAtIso: string;
+  relativeFolder?: string;     // Preserved subfolder path (e.g. "Day 1 - Venice")
 }
 
 export interface PhotoCrop {

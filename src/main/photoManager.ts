@@ -51,6 +51,8 @@ export interface ImportBatchOptions {
   concurrency?: number;
   signal?: AbortSignal;
   onProgress?: (progress: PhotoBatchProgress) => void;
+  /** Optional base root directory used to compute relativeFolder per file */
+  baseRootDir?: string;
 }
 
 export interface RebuildPreviewsOptions {
@@ -238,12 +240,22 @@ export async function importPhotoFiles(
   let succeeded = 0;
   let failed = 0;
 
-  const tasks = validFiles.map((sourceFilePath) => ({
-    kind: 'import' as const,
-    bookFolderPath,
-    sourceFilePath,
-    previewQuality,
-  }));
+  const tasks = validFiles.map((sourceFilePath) => {
+    let relativeFolder = '';
+    if (options.baseRootDir) {
+      const rel = path.relative(options.baseRootDir, path.dirname(sourceFilePath));
+      if (rel && rel !== '.' && !rel.startsWith('..')) {
+        relativeFolder = rel.replace(/\\/g, '/');
+      }
+    }
+    return {
+      kind: 'import' as const,
+      bookFolderPath,
+      sourceFilePath,
+      previewQuality,
+      relativeFolder,
+    };
+  });
 
   await runWorkerPool(tasks, concurrency, options.signal, (idx, resp) => {
     processed += 1;
@@ -321,7 +333,48 @@ export async function importPhotosFromDirectory(
 
   await walk(sourceDirPath);
   if (options.signal?.aborted) return [];
-  return importPhotoFiles(bookFolderPath, collected, options);
+  return importPhotoFiles(bookFolderPath, collected, {
+    ...options,
+    baseRootDir: options.baseRootDir ?? sourceDirPath,
+  });
+}
+
+/**
+ * Imports a mixed list of dropped file paths and/or directory paths (for drag-and-drop import).
+ */
+export async function importMixedPhotoPaths(
+  bookFolderPath: string,
+  droppedPaths: string[],
+  recursive = true,
+  options: ImportBatchOptions = {}
+): Promise<PhotoAsset[]> {
+  const allAssets: PhotoAsset[] = [];
+  const looseFiles: string[] = [];
+
+  for (const p of droppedPaths) {
+    if (options.signal?.aborted) break;
+    try {
+      const stat = await fs.stat(p);
+      if (stat.isDirectory()) {
+        const dirAssets = await importPhotosFromDirectory(bookFolderPath, p, recursive, {
+          ...options,
+          baseRootDir: path.dirname(p),
+        });
+        allAssets.push(...dirAssets);
+      } else if (stat.isFile() && isSupportedImageFile(p)) {
+        looseFiles.push(p);
+      }
+    } catch {
+      // Skip inaccessible path
+    }
+  }
+
+  if (looseFiles.length > 0 && !options.signal?.aborted) {
+    const fileAssets = await importPhotoFiles(bookFolderPath, looseFiles, options);
+    allAssets.push(...fileAssets);
+  }
+
+  return sortPhotosChronologically(allAssets);
 }
 
 /**

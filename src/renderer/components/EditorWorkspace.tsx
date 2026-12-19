@@ -26,6 +26,7 @@ import { OrganizePagesModal } from './OrganizePagesModal';
 import { PreflightModal } from './PreflightModal';
 import { LightboxModal } from './LightboxModal';
 import { VersionsModal } from './VersionsModal';
+import { CreationWizard } from './CreationWizard';
 
 export const EditorWorkspace: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
@@ -34,6 +35,10 @@ export const EditorWorkspace: React.FC = () => {
   const zoomMode = useBookStore((s) => s.zoomMode);
   const zoomPercent = useBookStore((s) => s.zoomPercent);
   const showPrintGuides = useBookStore((s) => s.showPrintGuides);
+  const studioPhase = useBookStore((s) => s.studioPhase);
+  const creationDialogTab = useBookStore((s) => s.creationDialogTab);
+  const setStudioPhase = useBookStore((s) => s.setStudioPhase);
+  const openCreationDialog = useBookStore((s) => s.openCreationDialog);
   const isDirty = useBookStore((s) => s.isDirty);
   const saveStatus = useBookStore((s) => s.saveStatus);
   const lastSaveKind = useBookStore((s) => s.lastSaveKind);
@@ -302,6 +307,66 @@ export const EditorWorkspace: React.FC = () => {
         </div>
       </header>
 
+      {/* 3-Phase Studio Navigation Bar (Creation -> Editing -> Finalizing) */}
+      <div className="h-9 shrink-0 bg-stone-50 border-b border-stone-200 px-4 flex items-center justify-between text-xs z-10">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => openCreationDialog('specs')}
+            className="px-2.5 py-1 rounded-md text-stone-600 hover:text-stone-900 hover:bg-stone-200/70 font-medium transition-colors cursor-pointer"
+            title="Re-open Creation settings (Specs, Theme Studio, Import, Sections)"
+          >
+            1. Creation Setup…
+          </button>
+          <span className="text-stone-300">▸</span>
+          <button
+            type="button"
+            onClick={() => setStudioPhase('editing')}
+            className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+              studioPhase === 'editing'
+                ? 'bg-amber-100 text-amber-950'
+                : 'text-stone-600 hover:text-stone-900 hover:bg-stone-200/70'
+            }`}
+          >
+            2. Editing
+          </button>
+          <span className="text-stone-300">▸</span>
+          <button
+            type="button"
+            onClick={() => setPreflightOpen(true)}
+            className="px-2.5 py-1 rounded-md text-stone-600 hover:text-stone-900 hover:bg-stone-200/70 font-medium transition-colors cursor-pointer"
+          >
+            3. Finalizing &amp; Export
+          </button>
+        </div>
+
+        <div className="hidden md:flex items-center gap-2 text-[11px] text-stone-500">
+          <button
+            type="button"
+            onClick={() => openCreationDialog('theme')}
+            className="hover:text-amber-800 cursor-pointer"
+          >
+            Theme Studio
+          </button>
+          <span>·</span>
+          <button
+            type="button"
+            onClick={() => openCreationDialog('import')}
+            className="hover:text-amber-800 cursor-pointer"
+          >
+            Import Folder
+          </button>
+          <span>·</span>
+          <button
+            type="button"
+            onClick={() => openCreationDialog('sections')}
+            className="hover:text-amber-800 cursor-pointer"
+          >
+            Sections
+          </button>
+        </div>
+      </div>
+
       {pendingAutosaveRecovery && (
         <div className="bg-sky-50 border-b border-sky-200 px-4 py-2 flex items-center justify-between gap-3 text-xs text-sky-950 shrink-0">
           <div className="flex items-center gap-2">
@@ -388,6 +453,13 @@ export const EditorWorkspace: React.FC = () => {
       {autoFillOpen && <AutoFillModal onClose={() => setAutoFillOpen(false)} />}
       {organizeOpen && <OrganizePagesModal onClose={() => setOrganizeOpen(false)} />}
       {preflightOpen && <PreflightModal onClose={() => setPreflightOpen(false)} />}
+      {creationDialogTab && (
+        <CreationWizard
+          mode="edit-dialog"
+          initialTab={creationDialogTab}
+          onClose={() => openCreationDialog(null)}
+        />
+      )}
       {versionsOpen && (
         <VersionsModal
           bookId={activeBook.id}

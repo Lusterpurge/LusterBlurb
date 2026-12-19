@@ -1,16 +1,21 @@
 import { create } from 'zustand';
 import type {
   AutosaveRecoveryMeta,
+  BlurbFormatId,
   BookPage,
   BookProject,
   BookSummary,
+  BookThemeSelection,
   CoverCalculatorOverride,
   CoverPanelContent,
+  CoverType,
+  CreationDialogTab,
   CustomLayoutPreset,
   PageBackground,
   PageElement,
   PageNumberSettings,
   PageStripSettings,
+  PaperType,
   PhotoAsset,
   PhotoBatchProgress,
   PhotoBoxElement,
@@ -19,9 +24,11 @@ import type {
   SaveStatus,
   SectionType,
   SpannedPhotoElement,
+  StudioPhase,
   TextBoxElement,
   ThemeId,
 } from '../uiTypes';
+import { resolveBookTheme } from '@shared/themePacks';
 import {
   BLURB_FORMATS,
   buildSpreads,
@@ -99,6 +106,8 @@ interface BookStudioState {
   future: BookProject[];
 
   // Editor workspace view state
+  studioPhase: StudioPhase;
+  creationDialogTab: CreationDialogTab | null;
   activeSpreadIndex: number; // -1 = Cover, 0..N = interior spreads
   activePageId: string | null;
   selectedElementId: string | null;
@@ -133,7 +142,18 @@ interface BookStudioState {
   setLightboxPhoto: (photoId: string | null) => void;
 
   // Book-level edits
+  setStudioPhase: (phase: StudioPhase) => void;
+  openCreationDialog: (tab: CreationDialogTab | null) => void;
   updateBookTitle: (title: string) => void;
+  updateBookSpecs: (patch: {
+    title?: string;
+    subtitle?: string;
+    author?: string;
+    coverType?: CoverType;
+    paperType?: PaperType;
+  }) => void;
+  updateThemeSelection: (selection: BookThemeSelection) => void;
+  saveAsNewProjectWithFormat: (newFormatId: BlurbFormatId, newTitle: string) => Promise<boolean>;
   updateCover: (patch: Partial<CoverPanelContent>) => void;
   updateCoverOverride: (patch: Partial<CoverCalculatorOverride>) => void;
   switchTheme: (themeId: ThemeId) => void;
@@ -274,6 +294,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   pendingAutosaveRecovery: null,
   past: [],
   future: [],
+  studioPhase: 'editing',
+  creationDialogTab: null,
   activeSpreadIndex: 1,
   activePageId: null,
   selectedElementId: null,
@@ -511,6 +533,10 @@ export const useBookStore = create<BookStudioState>((set, get) => {
 
   setLightboxPhoto: (photoId) => set({ lightboxPhotoId: photoId }),
 
+  setStudioPhase: (phase) => set({ studioPhase: phase }),
+
+  openCreationDialog: (tab) => set({ creationDialogTab: tab }),
+
   updateBookTitle: (title) =>
     set((s) =>
       commitBookMutation(
@@ -523,6 +549,71 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         'book:title'
       )
     ),
+
+  updateBookSpecs: (patch) =>
+    set((s) =>
+      commitBookMutation(
+        s,
+        (book) => ({
+          ...book,
+          ...(patch.title !== undefined ? { title: patch.title.trim() || book.title } : {}),
+          ...(patch.subtitle !== undefined ? { subtitle: patch.subtitle } : {}),
+          ...(patch.author !== undefined ? { author: patch.author } : {}),
+          ...(patch.coverType !== undefined ? { coverType: patch.coverType } : {}),
+          ...(patch.paperType !== undefined ? { paperType: patch.paperType } : {}),
+        }),
+        false,
+        'book:specs'
+      )
+    ),
+
+  updateThemeSelection: (selection) =>
+    set((s) =>
+      commitBookMutation(s, (book) => {
+        const resolved = resolveBookTheme(selection, book.themeId);
+        return {
+          ...book,
+          themeSelection: selection,
+          pages: book.pages.map((page) => ({
+            ...page,
+            elements: page.elements.map((el) => {
+              if (el.type === 'text') {
+                const fontFamily =
+                  el.role === 'title'
+                    ? resolved.headingFont
+                    : el.role === 'caption' || el.role === 'subtitle'
+                    ? resolved.captionFont
+                    : resolved.bodyFont;
+                const color =
+                  el.role === 'caption' || el.role === 'subtitle' || el.role === 'copyright'
+                    ? resolved.textMuted
+                    : resolved.textPrimary;
+                return { ...el, fontFamily, color };
+              }
+              return el;
+            }),
+          })),
+        };
+      })
+    ),
+
+  saveAsNewProjectWithFormat: async (newFormatId, newTitle) => {
+    const current = get().activeBook;
+    if (!current) return false;
+    await get().manualSave();
+    const forked = await lusterClient.forkVersionToNewBook(
+      current.id,
+      'current',
+      newTitle.trim() || `${current.title} (${newFormatId})`
+    );
+    if (!forked) return false;
+    const resized: BookProject = { ...forked, formatId: newFormatId };
+    await lusterClient.saveBook(resized, true);
+    const books = await lusterClient.listBooks();
+    set({ books });
+    await get().openBook(resized.id, 0);
+    return true;
+  },
 
   updateCover: (patch) =>
     set((s) =>
@@ -781,6 +872,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       copyright: 'copyright-classic',
       'about-author': 'about-author-portrait',
       toc: 'toc-editorial',
+      index: 'toc-editorial',
       subsection: 'subsection-centered',
       body: 'body-2-side-by-side',
       misc: 'blank-canvas',

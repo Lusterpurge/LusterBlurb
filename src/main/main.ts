@@ -14,6 +14,7 @@ import {
 } from './projectStore';
 import {
   PhotoBatchProgress,
+  importMixedPhotoPaths,
   importPhotoFiles,
   importPhotosFromDirectory,
   rebuildBookPreviews,
@@ -240,10 +241,17 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'luster:importPhotosFromFolder',
-    async (_event, bookFolderPath: string, previewQuality: PreviewQuality = 'balanced') => {
+    async (
+      _event,
+      bookFolderPath: string,
+      previewQuality: PreviewQuality = 'balanced',
+      recursive = false
+    ) => {
       if (!mainWindow) return [];
       const result = await dialog.showOpenDialog(mainWindow, {
-        title: 'Select Folder of Photos to Import',
+        title: recursive
+          ? 'Select Folder of Photos (Including Subfolders)'
+          : 'Select Folder of Photos to Import',
         properties: ['openDirectory'],
       });
       if (result.canceled || result.filePaths.length === 0) return [];
@@ -252,7 +260,31 @@ function registerIpcHandlers(): void {
       activeImportAbort?.abort();
       activeImportAbort = new AbortController();
       try {
-        return await importPhotosFromDirectory(bookFolderPath, result.filePaths[0], false, {
+        return await importPhotosFromDirectory(bookFolderPath, result.filePaths[0], recursive, {
+          previewQuality,
+          signal: activeImportAbort.signal,
+          onProgress: emitBatchProgress,
+        });
+      } finally {
+        activeImportAbort = null;
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'luster:importPhotoPaths',
+    async (
+      _event,
+      bookFolderPath: string,
+      droppedPaths: string[],
+      previewQuality: PreviewQuality = 'balanced',
+      recursive = true
+    ) => {
+      await ensureBookDirectories(bookFolderPath);
+      activeImportAbort?.abort();
+      activeImportAbort = new AbortController();
+      try {
+        return await importMixedPhotoPaths(bookFolderPath, droppedPaths, recursive, {
           previewQuality,
           signal: activeImportAbort.signal,
           onProgress: emitBatchProgress,
@@ -542,7 +574,39 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      spellcheck: true,
     },
+  });
+
+  // Native OS / Chromium spellcheck right-click context menu
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    if (!params.misspelledWord && !params.isEditable) return;
+    const items: Electron.MenuItemConstructorOptions[] = [];
+    if (params.misspelledWord) {
+      if (params.dictionarySuggestions.length > 0) {
+        for (const suggestion of params.dictionarySuggestions.slice(0, 6)) {
+          items.push({
+            label: suggestion,
+            click: () => mainWindow?.webContents.replaceMisspelling(suggestion),
+          });
+        }
+      } else {
+        items.push({ label: 'No spelling suggestions', enabled: false });
+      }
+      items.push({ type: 'separator' });
+      items.push({
+        label: `Add "${params.misspelledWord}" to Dictionary`,
+        click: () =>
+          mainWindow?.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord),
+      });
+      items.push({ type: 'separator' });
+    }
+    if (params.isEditable) {
+      items.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' });
+    }
+    if (items.length > 0) {
+      Menu.buildFromTemplate(items).popup();
+    }
   });
 
   if (process.env.VITE_DEV_SERVER_URL || !app.isPackaged) {
