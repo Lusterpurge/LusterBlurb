@@ -43,6 +43,7 @@ export const BrokenImagesWizardModal: React.FC<BrokenImagesWizardModalProps> = (
   onClose,
 }) => {
   const activeBook = useBookStore((s) => s.activeBook);
+  const importProgress = useBookStore((s) => s.importProgress);
   const setBrokenPhotoScanResults = useBookStore((s) => s.setBrokenPhotoScanResults);
   const batchReplacePhotoAssets = useBookStore((s) => s.batchReplacePhotoAssets);
   const restoreAllBrokenPhotos = useBookStore((s) => s.restoreAllBrokenPhotos);
@@ -50,6 +51,11 @@ export const BrokenImagesWizardModal: React.FC<BrokenImagesWizardModalProps> = (
   const [scanning, setScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState<{ checked: number; total: number } | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [restoreProgress, setRestoreProgress] = useState<{
+    processed: number;
+    total: number;
+    currentFile: string;
+  } | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -62,6 +68,16 @@ export const BrokenImagesWizardModal: React.FC<BrokenImagesWizardModalProps> = (
   if (!activeBook) return null;
 
   const isDesktop = lusterClient.isDesktop();
+  const isBusy = scanning || restoring;
+  const activeRestoreProgress = restoreProgress
+    ? restoreProgress
+    : restoring && importProgress && importProgress.total > 0
+    ? {
+        processed: importProgress.processed,
+        total: importProgress.total,
+        currentFile: importProgress.currentFile || '',
+      }
+    : null;
 
   const handleManualScan = async () => {
     const photos = activeBook.photos;
@@ -131,8 +147,17 @@ export const BrokenImagesWizardModal: React.FC<BrokenImagesWizardModalProps> = (
         return;
       }
 
+      setRestoreProgress({
+        processed: 0,
+        total: matchedFiles.length,
+        currentFile: matchedFiles[0].file.name,
+      });
+
       const imported = await lusterClient.importLocalPhotos(
-        matchedFiles.map((m) => m.file)
+        matchedFiles.map((m) => m.file),
+        (processed, total, currentFile) => {
+          setRestoreProgress({ processed, total, currentFile });
+        }
       );
 
       const replacements: Record<string, PhotoAsset> = {};
@@ -149,6 +174,7 @@ export const BrokenImagesWizardModal: React.FC<BrokenImagesWizardModalProps> = (
           (remaining > 0 ? ` ${remaining} still missing — you can select another folder.` : ' All broken photos are fixed!')
       );
     } finally {
+      setRestoreProgress(null);
       setRestoring(false);
     }
   };
@@ -215,7 +241,9 @@ export const BrokenImagesWizardModal: React.FC<BrokenImagesWizardModalProps> = (
       aria-modal="true"
       aria-label="Broken Images Wizard"
       className="fixed inset-0 z-60 bg-stone-950/65 backdrop-blur-xs flex items-center justify-center p-4"
-      onClick={onClose}
+      onClick={() => {
+        if (!isBusy) onClose();
+      }}
     >
       <input
         ref={folderInputRef}
@@ -249,9 +277,10 @@ export const BrokenImagesWizardModal: React.FC<BrokenImagesWizardModalProps> = (
           </div>
           <button
             type="button"
+            disabled={isBusy}
             onClick={onClose}
             aria-label="Close Broken Images Wizard"
-            className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-200/70 cursor-pointer"
+            className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-200/70 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -389,6 +418,53 @@ export const BrokenImagesWizardModal: React.FC<BrokenImagesWizardModalProps> = (
             </div>
           </div>
 
+          {/* Restore Progress Meter */}
+          {restoring && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-amber-950">
+                <span>
+                  {activeRestoreProgress
+                    ? `Restoring ${activeRestoreProgress.processed} / ${activeRestoreProgress.total} photos…`
+                    : 'Restoring & refreshing library previews…'}
+                </span>
+                {activeRestoreProgress && activeRestoreProgress.total > 0 && (
+                  <span className="font-mono-tabular text-[11px] text-amber-800">
+                    {Math.round(
+                      (activeRestoreProgress.processed / activeRestoreProgress.total) * 100
+                    )}
+                    %
+                  </span>
+                )}
+              </div>
+              <div className="h-2 w-full rounded-full bg-amber-200/80 overflow-hidden">
+                <div
+                  className={`h-full bg-amber-700 transition-all duration-150 ${
+                    activeRestoreProgress ? '' : 'w-1/2 animate-pulse'
+                  }`}
+                  style={
+                    activeRestoreProgress && activeRestoreProgress.total > 0
+                      ? {
+                          width: `${Math.min(
+                            100,
+                            Math.round(
+                              (activeRestoreProgress.processed / activeRestoreProgress.total) *
+                                100
+                            )
+                          )}%`,
+                        }
+                      : undefined
+                  }
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-amber-900/80">
+                <span className="truncate max-w-[300px]">
+                  {activeRestoreProgress?.currentFile || 'Matching and loading image files…'}
+                </span>
+                <span className="shrink-0 font-medium">Please wait until finished</span>
+              </div>
+            </div>
+          )}
+
           {/* Live Status Feedback */}
           {statusMessage && (
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2">
@@ -435,13 +511,17 @@ export const BrokenImagesWizardModal: React.FC<BrokenImagesWizardModalProps> = (
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-stone-200 bg-stone-50 flex justify-end">
+        <div className="px-5 py-3 border-t border-stone-200 bg-stone-50 flex items-center justify-between gap-3">
+          <span className="text-[11px] text-stone-500">
+            {isBusy ? 'Processing — please wait before closing this window.' : ''}
+          </span>
           <button
             type="button"
+            disabled={isBusy}
             onClick={onClose}
-            className="px-4 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold cursor-pointer"
+            className="px-4 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 disabled:bg-stone-300 disabled:text-stone-500 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
           >
-            Done
+            {restoring ? 'Restoring…' : scanning ? 'Scanning…' : 'Done'}
           </button>
         </div>
       </div>

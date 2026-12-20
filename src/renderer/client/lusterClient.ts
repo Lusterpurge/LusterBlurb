@@ -2047,13 +2047,18 @@ export const lusterClient = {
     return forked;
   },
 
-  async importLocalPhotos(files: FileList | File[]): Promise<PhotoAsset[]> {
+  async importLocalPhotos(
+    files: FileList | File[],
+    onProgress?: (processed: number, total: number, currentFile: string) => void
+  ): Promise<PhotoAsset[]> {
     const fileArray = Array.from(files).filter((f) =>
       f.type.startsWith('image/') || /\.(jpe?g|png|webp|avif)$/i.test(f.name)
     );
     const results: PhotoAsset[] = [];
 
-    for (const file of fileArray) {
+    for (let i = 0; i < fileArray.length; i++) {
+      const file = fileArray[i];
+      onProgress?.(i, fileArray.length, file.name);
       const objectUrl = URL.createObjectURL(file);
       const dims = await readImageDimensions(objectUrl);
       const hash = `local-${file.name.toLowerCase()}-${file.size}-${dims.width}x${dims.height}`;
@@ -2068,6 +2073,7 @@ export const lusterClient = {
         fileHash: hash,
         sizeBytes: file.size,
       });
+      onProgress?.(i + 1, fileArray.length, file.name);
     }
 
     return results;

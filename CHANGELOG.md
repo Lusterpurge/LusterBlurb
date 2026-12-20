@@ -1,5 +1,16 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.8u] - 2026-12-20
+### Changed & Improved
+- **Broken Images Wizard Progress & Safety (`BrokenImagesWizardModal.tsx`, `lusterClient.ts`):**
+  - Added a live restore progress bar (showing `processed / total`, percentage, and current filename) for both browser and Electron desktop restores.
+  - Disabled the **Done** button, close (`×`) button, and backdrop dismissal while scanning or restoring so users know to wait until the operation completes.
+- **Photo Library Manager Polish (`PhotoLibraryModal.tsx`):**
+  - Added a **`Select…`** quick-selection dropdown next to the search bar (`All Shown`, `Placed (Used)`, `Unplaced (Unused)`, `Placed Multiple`, `Low Resolution`, `Unfiled`, `Extra Duplicate Copies (keep 1)`, `Broken Links`, and **By Tag**).
+  - Grouped **Library Duplicates** by file hash inside bordered violet boxes (`Duplicate Pair (2 copies)` / `Triplet` / `Group`) with a clear notice and **Select Extras** button so users don't accidentally delete every copy.
+  - Renamed `Placed 2×+` to **`Placed Multiple`**.
+  - Moved the **`Broken Links`** view directly below the **`Broken Images Wizard…`** button under *Library Health & Optimization*.
+
 ## [0.2.7a] - 2026-12-20
 ### Added & Fixed
 - **Dedicated Broken Images Wizard (`BrokenImagesWizardModal.tsx`):**

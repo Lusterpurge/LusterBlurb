@@ -17,6 +17,8 @@ import {
   FolderInput,
   Link2,
   Copy,
+  CheckSquare,
+  ChevronDown,
 } from 'lucide-react';
 import type { PhotoAsset, PreviewQuality } from '../uiTypes';
 import { useBookStore } from '../store/bookStore';
@@ -51,6 +53,11 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [selectMenuOpen, setSelectMenuOpen] = useState(false);
+  const [selectMenuPos, setSelectMenuPos] = useState<{ top: number; left: number }>({
+    top: 0,
+    left: 0,
+  });
   const [visibleLimit, setVisibleLimit] = useState(100);
   const [newFolderName, setNewFolderName] = useState('');
   const [newTagInput, setNewTagInput] = useState('');
@@ -58,6 +65,7 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
   const [dragPhotoId, setDragPhotoId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const selectBtnRef = useRef<HTMLButtonElement>(null);
   const lastSelectedIdRef = useRef<string | null>(null);
   const restoreTargetIdRef = useRef<string | null>(null);
   const restoreInputRef = useRef<HTMLInputElement>(null);
@@ -121,7 +129,63 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
     });
   }, [activeBook, stats, view, selectedFolder, selectedTag, searchQuery]);
 
+  const duplicateGroups = useMemo(() => {
+    if (view !== 'library-dups') return [];
+    const map = new Map<string, PhotoAsset[]>();
+    for (const p of filteredPhotos) {
+      const key = p.fileHash || p.filename.toLowerCase();
+      const arr = map.get(key);
+      if (arr) arr.push(p);
+      else map.set(key, [p]);
+    }
+    return Array.from(map.entries())
+      .filter(([, group]) => group.length > 1)
+      .sort(([, a], [, b]) => b.length - a.length || a[0].filename.localeCompare(b[0].filename));
+  }, [view, filteredPhotos]);
+
   if (!activeBook || !stats) return null;
+
+  const openSelectMenu = () => {
+    if (!selectMenuOpen && selectBtnRef.current) {
+      const rect = selectBtnRef.current.getBoundingClientRect();
+      const menuW = 240;
+      const maxH = Math.min(360, window.innerHeight - rect.bottom - 12);
+      setSelectMenuPos({
+        top: maxH < 180 ? Math.max(8, rect.top - 260) : rect.bottom + 4,
+        left: Math.max(8, Math.min(window.innerWidth - menuW - 8, rect.left)),
+      });
+    }
+    setSelectMenuOpen((v) => !v);
+  };
+
+  const selectMatching = (predicate: (p: PhotoAsset) => boolean) => {
+    const ids = filteredPhotos.filter(predicate).map((p) => p.id);
+    setSelectedIds(new Set(ids));
+    setSelectMenuOpen(false);
+  };
+
+  const selectExtraDuplicateCopies = () => {
+    const byHash = new Map<string, PhotoAsset[]>();
+    for (const p of activeBook.photos) {
+      if (!stats.duplicatePhotoIds.has(p.id)) continue;
+      const key = p.fileHash || p.filename.toLowerCase();
+      const arr = byHash.get(key);
+      if (arr) arr.push(p);
+      else byHash.set(key, [p]);
+    }
+    const extras: string[] = [];
+    for (const group of byHash.values()) {
+      // Keep the placed copy (or first copy) untouched; select only extra redundant copies
+      const sorted = [...group].sort(
+        (a, b) => (stats.countByPhotoId[b.id] ?? 0) - (stats.countByPhotoId[a.id] ?? 0)
+      );
+      for (let i = 1; i < sorted.length; i++) {
+        extras.push(sorted[i].id);
+      }
+    }
+    setSelectedIds(new Set(extras));
+    setSelectMenuOpen(false);
+  };
 
   const previewQuality: PreviewQuality = activeBook.previewQuality ?? 'balanced';
 
@@ -377,10 +441,9 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                 [
                   { id: 'all', label: 'All Photos', count: activeBook.photos.length },
                   { id: 'unused', label: 'Unused', count: activeBook.photos.filter((p) => (stats.countByPhotoId[p.id] ?? 0) === 0).length },
-                  { id: 'multi-placed', label: 'Placed 2×+', count: activeBook.photos.filter((p) => (stats.countByPhotoId[p.id] ?? 0) > 1).length },
+                  { id: 'multi-placed', label: 'Placed Multiple', count: activeBook.photos.filter((p) => (stats.countByPhotoId[p.id] ?? 0) > 1).length },
                   { id: 'library-dups', label: 'Library Duplicates', count: stats.duplicatePhotoIds.size },
                   { id: 'low-res', label: 'Low Resolution', count: stats.lowResPhotoIds.size },
-                  { id: 'broken', label: 'Broken Links', count: brokenCount },
                 ] as const
               ).map((item) => (
                 <button
@@ -398,13 +461,7 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                   }`}
                 >
                   <span>{item.label}</span>
-                  <span
-                    className={`font-mono-tabular text-[11px] px-1.5 rounded-full ${
-                      item.id === 'broken' && item.count > 0
-                        ? 'bg-red-100 text-red-700 font-semibold'
-                        : 'text-stone-500'
-                    }`}
-                  >
+                  <span className="font-mono-tabular text-[11px] px-1.5 rounded-full text-stone-500">
                     {item.count}
                   </span>
                 </button>
@@ -542,6 +599,32 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                 <Link2 className="w-3.5 h-3.5 text-amber-700" />
                 Broken Images Wizard…
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setView('broken');
+                  setSelectedFolder(null);
+                  setSelectedTag(null);
+                }}
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                  view === 'broken' && selectedFolder === null && selectedTag === null
+                    ? 'bg-red-100 text-red-900'
+                    : 'text-stone-700 hover:bg-stone-200/60'
+                }`}
+                title="View photos flagged as broken by the last Broken Images Wizard scan"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <ImageOff className="w-3.5 h-3.5 text-red-600" />
+                  Broken Links
+                </span>
+                <span
+                  className={`font-mono-tabular text-[11px] px-1.5 rounded-full ${
+                    brokenCount > 0 ? 'bg-red-100 text-red-700 font-semibold' : 'text-stone-500'
+                  }`}
+                >
+                  {brokenCount}
+                </span>
+              </button>
               <select
                 aria-label="Preview quality preset"
                 value={previewQuality}
@@ -568,17 +651,162 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
 
           {/* Right Photo Grid Area */}
           <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-            {/* Search + Batch Action Bar */}
+            {/* Search + Select... + Batch Action Bar */}
             <div className="px-4 py-2.5 border-b border-stone-200 bg-white flex flex-wrap items-center justify-between gap-2 shrink-0">
-              <div className="relative flex-1 min-w-[200px] max-w-xs">
-                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search filename or tag…"
-                  className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-stone-300 bg-stone-50 focus:bg-white focus:outline-none focus:border-amber-600"
-                />
+              <div className="flex items-center gap-2 flex-1 min-w-[260px]">
+                <div className="relative flex-1 max-w-xs">
+                  <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search filename or tag…"
+                    className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-stone-300 bg-stone-50 focus:bg-white focus:outline-none focus:border-amber-600"
+                  />
+                </div>
+
+                <div className="relative shrink-0">
+                  <button
+                    ref={selectBtnRef}
+                    type="button"
+                    onClick={openSelectMenu}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-stone-300 bg-stone-50 hover:bg-amber-50 hover:border-amber-300 text-xs font-medium text-stone-700 hover:text-amber-950 cursor-pointer"
+                  >
+                    <CheckSquare className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Select…</span>
+                    <ChevronDown className="w-3 h-3 opacity-70" />
+                  </button>
+
+                  {selectMenuOpen && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-40"
+                        onClick={() => setSelectMenuOpen(false)}
+                      />
+                      <div
+                        role="menu"
+                        style={{ top: selectMenuPos.top, left: selectMenuPos.left, width: 240 }}
+                        className="fixed z-50 bg-white rounded-xl border border-stone-200 shadow-xl py-1.5 max-h-[340px] overflow-y-auto studio-scroll"
+                      >
+                        <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                          Quick Select
+                        </div>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => selectMatching(() => true)}
+                          className="w-full text-left px-3 py-1.5 text-xs text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+                        >
+                          All Shown ({filteredPhotos.length})
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() =>
+                            selectMatching((p) => (stats.countByPhotoId[p.id] ?? 0) > 0)
+                          }
+                          className="w-full text-left px-3 py-1.5 text-xs text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+                        >
+                          Placed (Used)
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() =>
+                            selectMatching((p) => (stats.countByPhotoId[p.id] ?? 0) === 0)
+                          }
+                          className="w-full text-left px-3 py-1.5 text-xs text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+                        >
+                          Unplaced (Unused)
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() =>
+                            selectMatching((p) => (stats.countByPhotoId[p.id] ?? 0) > 1)
+                          }
+                          className="w-full text-left px-3 py-1.5 text-xs text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+                        >
+                          Placed Multiple
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => selectMatching((p) => stats.lowResPhotoIds.has(p.id))}
+                          className="w-full text-left px-3 py-1.5 text-xs text-red-700 hover:bg-red-50 cursor-pointer"
+                        >
+                          Low Resolution (&lt; 200 DPI)
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() =>
+                            selectMatching((p) => !(p.virtualFolder ?? p.relativeFolder))
+                          }
+                          className="w-full text-left px-3 py-1.5 text-xs text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+                        >
+                          Unfiled (No Folder)
+                        </button>
+                        {stats.duplicatePhotoIds.size > 0 && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={selectExtraDuplicateCopies}
+                            className="w-full text-left px-3 py-1.5 text-xs text-violet-800 hover:bg-violet-50 font-medium cursor-pointer"
+                          >
+                            Extra Duplicate Copies (keep 1)
+                          </button>
+                        )}
+                        {brokenCount > 0 && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => selectMatching((p) => Boolean(p.broken))}
+                            className="w-full text-left px-3 py-1.5 text-xs text-red-700 hover:bg-red-50 cursor-pointer"
+                          >
+                            Broken Links ({brokenCount})
+                          </button>
+                        )}
+
+                        {allTags.length > 0 && (
+                          <>
+                            <div className="my-1 border-t border-stone-100" />
+                            <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                              By Tag
+                            </div>
+                            {allTags.map((tag) => (
+                              <button
+                                key={tag}
+                                type="button"
+                                role="menuitem"
+                                onClick={() =>
+                                  selectMatching((p) => (p.tags ?? []).includes(tag))
+                                }
+                                className="w-full text-left px-3 py-1.5 text-xs text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer flex items-center gap-1.5"
+                              >
+                                <Tag className="w-3 h-3 text-amber-700" />
+                                <span className="truncate">{tag}</span>
+                              </button>
+                            ))}
+                          </>
+                        )}
+
+                        <div className="my-1 border-t border-stone-100" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setSelectedIds(new Set());
+                            setSelectMenuOpen(false);
+                          }}
+                          className="w-full text-left px-3 py-1.5 text-xs text-stone-500 hover:bg-stone-100 cursor-pointer"
+                        >
+                          Clear Selection
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
 
               {selectedIds.size > 0 ? (
@@ -650,13 +878,148 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
               )}
             </div>
 
-            {/* Grid */}
+            {/* Grid or Grouped Duplicates View */}
             <div className="flex-1 overflow-y-auto studio-scroll p-4">
               {filteredPhotos.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-stone-400 text-center space-y-2 py-12">
                   <FolderInput className="w-10 h-10 opacity-40" />
-                  <p className="text-sm font-medium text-stone-600">No photos match this view</p>
-                  <p className="text-xs">Try clearing filters or importing more photos.</p>
+                  <p className="text-sm font-medium text-stone-600">
+                    {view === 'broken'
+                      ? 'No broken links flagged yet'
+                      : 'No photos match this view'}
+                  </p>
+                  <p className="text-xs">
+                    {view === 'broken'
+                      ? 'Run the Broken Images Wizard in the sidebar to scan your library for missing files.'
+                      : 'Try clearing filters or importing more photos.'}
+                  </p>
+                </div>
+              ) : view === 'library-dups' ? (
+                <div className="space-y-4">
+                  <div className="p-3 rounded-xl bg-violet-50 border border-violet-200 text-xs text-violet-950 flex items-center justify-between gap-3">
+                    <span>
+                      <strong>All matching copies</strong> of each duplicate file are grouped
+                      inside boxes below. Keep at least one copy before deleting — or use{' '}
+                      <strong>Select… → Extra Duplicate Copies</strong>.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={selectExtraDuplicateCopies}
+                      className="px-2.5 py-1 rounded-lg bg-violet-700 hover:bg-violet-800 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                    >
+                      Select Extras
+                    </button>
+                  </div>
+
+                  {duplicateGroups.map(([hash, group]) => {
+                    const label =
+                      group.length === 2
+                        ? 'Duplicate Pair (2 copies)'
+                        : group.length === 3
+                        ? 'Duplicate Triplet (3 copies)'
+                        : `Duplicate Group (${group.length} copies)`;
+                    return (
+                      <div
+                        key={hash}
+                        className="p-3 rounded-2xl border-2 border-violet-300 bg-violet-50/35 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between px-1">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-900">
+                            <Copy className="w-3.5 h-3.5 text-violet-700" />
+                            {label}
+                          </span>
+                          <span className="text-[11px] font-mono text-violet-700/80 truncate max-w-xs">
+                            {group[0].filename}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                          {group.map((photo) => {
+                            const isSelected = selectedIds.has(photo.id);
+                            const isBroken = Boolean(photo.broken);
+                            const folderLabel = photo.virtualFolder ?? photo.relativeFolder;
+                            return (
+                              <div
+                                key={photo.id}
+                                onClick={(e) => {
+                                  if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                                    e.preventDefault();
+                                    handleSelectPhoto(photo.id, e);
+                                  }
+                                }}
+                                className={`rounded-xl border overflow-hidden bg-white flex flex-col transition-all ${
+                                  isSelected
+                                    ? 'border-amber-600 ring-2 ring-amber-500/30'
+                                    : 'border-violet-200 hover:border-violet-400'
+                                }`}
+                              >
+                                <div className="aspect-[4/3] bg-stone-100 relative overflow-hidden group">
+                                  {isBroken ? (
+                                    <div className="w-full h-full flex flex-col items-center justify-center bg-red-50 text-red-700 p-2 text-center gap-1">
+                                      <ImageOff className="w-6 h-6" />
+                                      <span className="text-[10px] font-semibold">Broken Image</span>
+                                    </div>
+                                  ) : (
+                                    <img
+                                      src={photo.thumbnailSrc}
+                                      alt={photo.filename}
+                                      loading="lazy"
+                                      decoding="async"
+                                      className="w-full h-full object-cover"
+                                    />
+                                  )}
+                                  <div className="absolute top-1.5 left-1.5">
+                                    <input
+                                      type="checkbox"
+                                      checked={isSelected}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleSelectPhoto(photo.id, e);
+                                      }}
+                                      onChange={() => {}}
+                                      aria-label={`Select ${photo.filename}`}
+                                      className="w-4 h-4 accent-amber-700 cursor-pointer rounded"
+                                    />
+                                  </div>
+                                  <div className="absolute top-1.5 right-1.5">
+                                    {renderStatusIcons(photo)}
+                                  </div>
+                                  <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                    <button
+                                      type="button"
+                                      title="Inspect full resolution"
+                                      onClick={() => setLightboxPhoto(photo.id)}
+                                      className="p-1 rounded-md bg-stone-900/75 hover:bg-stone-900 text-white cursor-pointer"
+                                    >
+                                      <ZoomIn className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      title="Delete photo from library"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setPendingDeleteIds([photo.id]);
+                                      }}
+                                      className="p-1 rounded-md bg-red-600/90 hover:bg-red-700 text-white cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                                <div className="p-2 space-y-0.5">
+                                  <p className="text-[11px] font-medium text-stone-800 truncate">
+                                    {photo.filename}
+                                  </p>
+                                  <p className="text-[10px] text-stone-500 truncate">
+                                    {folderLabel || 'Unfiled'}
+                                  </p>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
@@ -830,7 +1193,7 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                   })}
                 </div>
               )}
-              {filteredPhotos.length > visibleLimit && (
+              {view !== 'library-dups' && filteredPhotos.length > visibleLimit && (
                 <div className="pt-4 flex justify-center">
                   <button
                     type="button"
