@@ -36,6 +36,8 @@ export const EditorWorkspace: React.FC = () => {
   const zoomMode = useBookStore((s) => s.zoomMode);
   const zoomPercent = useBookStore((s) => s.zoomPercent);
   const showPrintGuides = useBookStore((s) => s.showPrintGuides);
+  const scrollWheelMode = useBookStore((s) => s.scrollWheelMode);
+  const setScrollWheelMode = useBookStore((s) => s.setScrollWheelMode);
   const studioPhase = useBookStore((s) => s.studioPhase);
   const creationDialogTab = useBookStore((s) => s.creationDialogTab);
   const setStudioPhase = useBookStore((s) => s.setStudioPhase);
@@ -262,6 +264,20 @@ export const EditorWorkspace: React.FC = () => {
             <Ruler className="w-3.5 h-3.5 text-amber-700" />
             Print Guides
           </button>
+
+          <select
+            aria-label="Scroll wheel behavior"
+            title="Scroll wheel action on canvas (hold Ctrl/Cmd for alternate)"
+            value={scrollWheelMode}
+            onChange={(e) =>
+              setScrollWheelMode(e.target.value as 'zoom' | 'flip' | 'scroll')
+            }
+            className="hidden xl:block px-2 py-1.5 rounded-lg border border-stone-200 bg-white text-[11px] font-medium text-stone-700 cursor-pointer focus:outline-none focus:border-amber-600"
+          >
+            <option value="zoom">Wheel: Zoom (Ctrl: Flip)</option>
+            <option value="flip">Wheel: Flip Pages (Ctrl: Zoom)</option>
+            <option value="scroll">Wheel: Scroll (Ctrl: Zoom)</option>
+          </select>
         </div>
 
         {/* Right: Smart Auto-Fill, Organize Pages, Versions, Preflight & Export PDF */}

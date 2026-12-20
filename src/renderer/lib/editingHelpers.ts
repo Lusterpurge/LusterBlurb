@@ -198,3 +198,104 @@ export function clonePageWithFreshIds(page: BookPage): BookPage {
     }),
   };
 }
+
+export interface VisiblePhotoGeometry {
+  /** Clipped visible rectangle of the photo inside the photo box (px relative to box) */
+  visibleLeft: number;
+  visibleTop: number;
+  visibleWidth: number;
+  visibleHeight: number;
+  /** Full rendered image rectangle relative to the visible wrapper (px) */
+  imgLeft: number;
+  imgTop: number;
+  imgWidth: number;
+  imgHeight: number;
+  hasVisibleArea: boolean;
+}
+
+/**
+ * Computes the natural direct-manipulation photo geometry and its exact clipped
+ * visible intersection inside the photo frame box.
+ *
+ * - At zoom = 1.0, panX = 0, panY = 0: photo fills the box (cover fit).
+ * - At zoom < 1.0 (down to 0.25): photo shrinks proportionally smaller than the box.
+ * - Positive panX moves photo RIGHT; positive panY moves photo DOWN.
+ * - The visible rectangle is clamped to [0..boxW] x [0..boxH], so borders, radii,
+ *   and shadows wrap strictly the visible portion of the photo without being cut off.
+ */
+export function computeVisiblePhotoGeometry(
+  boxW: number,
+  boxH: number,
+  photoW: number,
+  photoH: number,
+  zoom: number,
+  panX: number,
+  panY: number,
+  rotation: number
+): VisiblePhotoGeometry {
+  const safeBoxW = Math.max(1, boxW);
+  const safeBoxH = Math.max(1, boxH);
+  const isRotatedOdd = Math.abs(rotation % 180) === 90;
+  const effPhotoW = Math.max(1, isRotatedOdd ? photoH : photoW);
+  const effPhotoH = Math.max(1, isRotatedOdd ? photoW : photoH);
+
+  // Base scale at zoom = 1.0: cover-fit the box so default 1x fills frame cleanly;
+  // when zoom < 1.0, contain-fit smoothly shrinks the entire photo inside the box.
+  const coverScale = Math.max(safeBoxW / effPhotoW, safeBoxH / effPhotoH);
+  const containScale = Math.min(safeBoxW / effPhotoW, safeBoxH / effPhotoH);
+  const baseScale = zoom < 1 ? containScale * zoom : coverScale * zoom;
+
+  const imgW = effPhotoW * baseScale;
+  const imgH = effPhotoH * baseScale;
+
+  const offsetX = (panX / 100) * safeBoxW;
+  const offsetY = (panY / 100) * safeBoxH;
+
+  const rawLeft = (safeBoxW - imgW) / 2 + offsetX;
+  const rawTop = (safeBoxH - imgH) / 2 + offsetY;
+  const rawRight = rawLeft + imgW;
+  const rawBottom = rawTop + imgH;
+
+  const visibleLeft = Math.max(0, Math.min(safeBoxW, rawLeft));
+  const visibleTop = Math.max(0, Math.min(safeBoxH, rawTop));
+  const visibleRight = Math.max(0, Math.min(safeBoxW, rawRight));
+  const visibleBottom = Math.max(0, Math.min(safeBoxH, rawBottom));
+
+  const visibleWidth = Math.max(0, visibleRight - visibleLeft);
+  const visibleHeight = Math.max(0, visibleBottom - visibleTop);
+
+  return {
+    visibleLeft,
+    visibleTop,
+    visibleWidth,
+    visibleHeight,
+    imgLeft: rawLeft - visibleLeft,
+    imgTop: rawTop - visibleTop,
+    imgWidth: imgW,
+    imgHeight: imgH,
+    hasVisibleArea: visibleWidth > 1 && visibleHeight > 1,
+  };
+}
+
+/**
+ * Checks whether a text element crosses into the unsafe trim or gutter margin zone.
+ */
+export function hasSafeMarginViolation(
+  el: PageElement,
+  trimWidthIn: number,
+  trimHeightIn: number,
+  safeMarginIn: number,
+  gutterSafeIn: number,
+  side: 'left' | 'right'
+): boolean {
+  if (el.type !== 'text') return false;
+  const leftSafe = side === 'left' ? safeMarginIn : gutterSafeIn;
+  const rightSafe = side === 'left' ? gutterSafeIn : safeMarginIn;
+  const eps = 0.02;
+  return (
+    el.rect.x < leftSafe - eps ||
+    el.rect.y < safeMarginIn - eps ||
+    el.rect.x + el.rect.width > trimWidthIn - rightSafe + eps ||
+    el.rect.y + el.rect.height > trimHeightIn - safeMarginIn + eps
+  );
+}

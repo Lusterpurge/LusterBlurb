@@ -1,5 +1,14 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.5a] - 2026-12-20
+### Added
+- **3-Phase UI/UX Overhaul — Milestone C (Photo Library Manager, Free Photo Positioning & Canvas Navigation):**
+  - **Dedicated Photo Library Manager (`PhotoLibraryModal.tsx`):** Opened from a dedicated card in `PhotoTray.tsx`; supports virtual folders, tags, drag-to-rearrange manual order, adding photos/folders, preview quality optimization, relinking photo folders, restoring individual broken image links, and batch deleting.
+  - **Icon-Only Photo Tray Badges & Folder-Tree View (`PhotoTray.tsx`):** Replaced verbose text pills with compact status/warning icons (green check circle for Used, amber `2×`/`3×` alert for Duplicates, red alert for Low Res, red broken-image icon for broken links) plus a Grid / Folder Tree toggle preserving virtual and imported subfolders.
+  - **Enhanced Lightbox Preview (`LightboxModal.tsx`):** Added quick **Fit** / **100%** full-resolution zoom toggle, detailed status/folder/tag metadata, **Restore / Replace Image**, and **Delete from Library** with placement warning.
+  - **Natural Free Photo Positioning & Smart Visible-Portion Styling (`SpreadCanvas.tsx`, `InspectorPanel.tsx`, `editingHelpers.ts`):** Fixed reversed photo dragging to natural 1:1 cursor tracking, lowered photo zoom minimum to `0.25×` so photos can sit smaller inside frames, and added smart clipped-intersection rendering so borders, corner radii, and drop shadows (`None` / `Soft` / `Lifted`) hug strictly the visible portion of the image.
+  - **On-Canvas Warnings, Bottom Navigation & Configurable Scroll Wheel (`SpreadCanvas.tsx`, `EditorWorkspace.tsx`):** Added on-canvas Low-DPI, Duplicate (`2×`+), and Safe-Margin violation badges, bottom `◀ Prev` / `Next ▶` spread navigation arrows, and a configurable scroll wheel selector (`Zoom` [default], `Flip Pages`, or `Scroll` + `Ctrl/Cmd+Wheel` alternate).
+
 ## [0.2.4u] - 2026-12-19
 ### Fixed & Changed
 - **Dropdown Viewport Auto-Flip:** Upgraded `ApplyToAllButton` and `ScopedLockButton` popovers in `InspectorPanel.tsx` to fixed viewport positioning with automatic upward flipping near the bottom of the window so options are never clipped.

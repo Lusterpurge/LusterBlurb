@@ -1133,7 +1133,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                   <input
                     id="photo-zoom-slider"
                     type="range"
-                    min={1}
+                    min={0.25}
                     max={3}
                     step={0.05}
                     value={selectedElement.zoom}
@@ -1145,7 +1145,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     className="w-full accent-amber-700"
                   />
                   <div className="flex justify-between text-[11px] text-stone-400">
-                    <span>Drag image on canvas to pan</span>
+                    <span>Below 1× shrinks inside box · Drag to position</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -1153,7 +1153,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                           el.type === 'photo' ? { ...el, zoom: 1, panX: 0, panY: 0 } : el
                         )
                       }
-                      className="text-amber-800 hover:underline cursor-pointer"
+                      className="text-amber-800 hover:underline cursor-pointer shrink-0 ml-2"
                     >
                       Reset
                     </button>
@@ -1272,6 +1272,50 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                         selectedElement.id,
                         'photo',
                         { cornerRadiusIn: selectedElement.cornerRadiusIn ?? 0 },
+                        scope
+                      )
+                    }
+                  />
+                </div>
+
+                {/* Drop Shadow */}
+                <div className="pt-3 border-t border-stone-200 space-y-2">
+                  <span className="block text-xs font-medium text-stone-700">Photo Shadow</span>
+                  <div className="grid grid-cols-3 gap-1 p-0.5 bg-stone-100 rounded-lg">
+                    {(
+                      [
+                        { id: 'none', label: 'None' },
+                        { id: 'soft', label: 'Soft' },
+                        { id: 'lifted', label: 'Lifted' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          updateElement(activePage.id, selectedElement.id, (el) =>
+                            el.type === 'photo' ? { ...el, shadow: opt.id } : el
+                          )
+                        }
+                        className={`py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                          (selectedElement.shadow ?? 'none') === opt.id
+                            ? 'bg-white text-stone-900 shadow-xs'
+                            : 'text-stone-600 hover:text-stone-900'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <ApplyToAllButton
+                    singular="photo box"
+                    plural="photo boxes"
+                    onApply={(scope) =>
+                      applyElementStyleToScope(
+                        activePage.id,
+                        selectedElement.id,
+                        'photo',
+                        { shadow: selectedElement.shadow ?? 'none' },
                         scope
                       )
                     }

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   clonePageWithFreshIds,
+  computeVisiblePhotoGeometry,
   FLOURISH_LIBRARY,
   getMarginSlotRect,
+  hasSafeMarginViolation,
   isFrameMoveLocked,
   isMarginSlotCoveredByPhoto,
   isPhotoContentLocked,
@@ -149,5 +151,39 @@ describe('Milestone B — Page Duplication', () => {
       expect(copiedPhoto.linkedCaptionId).toBe(copiedCaption.id);
       expect(copiedCaption.linkedPhotoBoxId).toBe(copiedPhoto.id);
     }
+  });
+});
+
+describe('Milestone C — Free Photo Positioning, Visible-Portion Borders & Margin Alerts', () => {
+  it('fills box at 1x, shrinks below 1x, moves naturally with positive pan, and clamps visible border rect', () => {
+    // 1x centered fills 400x300 box
+    const full = computeVisiblePhotoGeometry(400, 300, 1200, 900, 1, 0, 0, 0);
+    expect(full.visibleLeft).toBe(0);
+    expect(full.visibleTop).toBe(0);
+    expect(full.visibleWidth).toBe(400);
+    expect(full.visibleHeight).toBe(300);
+
+    // 0.5x shrinks to 200x150 centered at (100, 75)
+    const shrunk = computeVisiblePhotoGeometry(400, 300, 1200, 900, 0.5, 0, 0, 0);
+    expect(shrunk.visibleWidth).toBe(200);
+    expect(shrunk.visibleHeight).toBe(150);
+    expect(shrunk.visibleLeft).toBe(100);
+    expect(shrunk.visibleTop).toBe(75);
+
+    // Positive panX moves photo RIGHT and clamps visible rect cleanly inside box
+    const shiftedRight = computeVisiblePhotoGeometry(400, 300, 1200, 900, 0.5, 40, 0, 0);
+    expect(shiftedRight.visibleLeft).toBeGreaterThan(shrunk.visibleLeft);
+    expect(shiftedRight.visibleLeft + shiftedRight.visibleWidth).toBeLessThanOrEqual(400);
+  });
+
+  it('detects text boxes violating outer safe margin or gutter margin', () => {
+    const page = makeSamplePage();
+    const text = page.elements[1] as TextBoxElement;
+    // Safe at x=0.5, y=2.3, w=3, h=0.6 on 10x8 page with 0.375 outer / 0.5 gutter
+    expect(hasSafeMarginViolation(text, 10, 8, 0.375, 0.5, 'left')).toBe(false);
+
+    // Violates outer left margin when x=0.1
+    const edgeText: TextBoxElement = { ...text, rect: { x: 0.1, y: 2.0, width: 2, height: 0.5 } };
+    expect(hasSafeMarginViolation(edgeText, 10, 8, 0.375, 0.5, 'left')).toBe(true);
   });
 });

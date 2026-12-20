@@ -1,12 +1,39 @@
-import React, { useEffect } from 'react';
-import { X, Calendar, Maximize2, Camera, CheckCircle2, AlertTriangle } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  X,
+  Calendar,
+  Maximize2,
+  Camera,
+  CheckCircle2,
+  AlertTriangle,
+  Trash2,
+  RefreshCw,
+  Minimize2,
+  ImageOff,
+  Folder,
+  Tag,
+} from 'lucide-react';
 import { useBookStore } from '../store/bookStore';
 import { computePhotoUsageStats } from '../lib/blurbSpecs';
+import { lusterClient } from '../client/lusterClient';
 
 export const LightboxModal: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
   const lightboxPhotoId = useBookStore((s) => s.lightboxPhotoId);
+  const brokenPhotoIds = useBookStore((s) => s.brokenPhotoIds);
   const setLightboxPhoto = useBookStore((s) => s.setLightboxPhoto);
+  const deletePhotoFromLibrary = useBookStore((s) => s.deletePhotoFromLibrary);
+  const replacePhotoAsset = useBookStore((s) => s.replacePhotoAsset);
+  const markPhotoBroken = useBookStore((s) => s.markPhotoBroken);
+
+  const [zoomView, setZoomView] = useState<'fit' | 'actual'>('fit');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const restoreInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setZoomView('fit');
+    setConfirmDelete(false);
+  }, [lightboxPhotoId]);
 
   useEffect(() => {
     if (!lightboxPhotoId) return;
@@ -25,6 +52,8 @@ export const LightboxModal: React.FC = () => {
   const usageCount = stats.countByPhotoId[photo.id] ?? 0;
   const isDup = stats.duplicatePhotoIds.has(photo.id);
   const isLowRes = stats.lowResPhotoIds.has(photo.id);
+  const isBroken = Boolean(brokenPhotoIds[photo.id]);
+  const folderLabel = photo.virtualFolder ?? photo.relativeFolder;
 
   const formattedDate = (() => {
     try {
@@ -37,6 +66,22 @@ export const LightboxModal: React.FC = () => {
     }
   })();
 
+  const handleRestore = async () => {
+    if (lusterClient.isDesktop()) {
+      const imported = await lusterClient.importPhotosViaDialog(
+        activeBook.id,
+        activeBook.title,
+        'files',
+        activeBook.previewQuality ?? 'balanced'
+      );
+      if (imported.length > 0) {
+        replacePhotoAsset(photo.id, imported[0]);
+      }
+      return;
+    }
+    restoreInputRef.current?.click();
+  };
+
   return (
     <div
       role="dialog"
@@ -45,10 +90,27 @@ export const LightboxModal: React.FC = () => {
       className="fixed inset-0 z-50 bg-stone-950/85 backdrop-blur-xs flex items-center justify-center p-6"
       onClick={() => setLightboxPhoto(null)}
     >
+      <input
+        ref={restoreInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const files = e.target.files;
+          e.target.value = '';
+          if (files && files.length > 0) {
+            void lusterClient.importLocalPhotos(files).then((list) => {
+              if (list.length > 0) replacePhotoAsset(photo.id, list[0]);
+            });
+          }
+        }}
+      />
+
       <div
-        className="bg-stone-900 border border-stone-700 rounded-2xl max-w-5xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+        className="bg-stone-900 border border-stone-700 rounded-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Top Bar with Fit / 100% Zoom + Restore + Delete */}
         <div className="px-5 py-3.5 border-b border-stone-800 flex items-center justify-between gap-4">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-stone-100 truncate">{photo.filename}</h2>
@@ -57,25 +119,131 @@ export const LightboxModal: React.FC = () => {
               {photo.sizeBytes ? ` · ${(photo.sizeBytes / (1024 * 1024)).toFixed(1)} MB` : ''}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setLightboxPhoto(null)}
-            aria-label="Close photo lightbox"
-            className="p-2 rounded-lg text-stone-400 hover:text-white hover:bg-stone-800 transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Quick Fit / 100% Toggle */}
+            <div className="inline-flex items-center rounded-lg bg-stone-800 p-0.5 border border-stone-700">
+              <button
+                type="button"
+                onClick={() => setZoomView('fit')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                  zoomView === 'fit'
+                    ? 'bg-amber-700 text-white'
+                    : 'text-stone-300 hover:text-white'
+                }`}
+              >
+                <Minimize2 className="w-3.5 h-3.5" />
+                Fit
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomView('actual')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                  zoomView === 'actual'
+                    ? 'bg-amber-700 text-white'
+                    : 'text-stone-300 hover:text-white'
+                }`}
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                100%
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleRestore()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-stone-700 bg-stone-800 hover:bg-stone-700 text-xs font-medium text-stone-200 cursor-pointer"
+              title="Restore or replace this image file"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-amber-400" />
+              {isBroken ? 'Restore Image' : 'Replace'}
+            </button>
+
+            {confirmDelete ? (
+              <div className="inline-flex items-center gap-1.5 bg-red-950/80 border border-red-700 rounded-lg px-2 py-1">
+                <span className="text-[11px] text-red-200">
+                  {usageCount > 0 ? `Placed ${usageCount}× — delete?` : 'Delete photo?'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => deletePhotoFromLibrary(photo.id)}
+                  className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="px-1.5 py-0.5 text-stone-300 hover:text-white text-[11px] cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-red-900/70 bg-red-950/40 hover:bg-red-900/60 text-xs font-medium text-red-300 cursor-pointer"
+                title="Delete photo from library"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setLightboxPhoto(null)}
+              aria-label="Close photo lightbox"
+              className="p-2 rounded-lg text-stone-400 hover:text-white hover:bg-stone-800 transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
-        <div className="flex-1 bg-stone-950 flex items-center justify-center p-6 overflow-hidden min-h-[320px]">
-          <img
-            src={photo.src}
-            alt={photo.filename}
-            referrerPolicy="no-referrer"
-            className="max-h-[64vh] max-w-full object-contain rounded shadow-lg"
-          />
+        {/* Preview Stage (Fit vs 100% scrollable full-res) */}
+        <div
+          className={`flex-1 bg-stone-950 min-h-[340px] ${
+            zoomView === 'actual'
+              ? 'overflow-auto p-4'
+              : 'flex items-center justify-center p-6 overflow-hidden'
+          }`}
+        >
+          {isBroken ? (
+            <div className="flex flex-col items-center justify-center text-center text-red-300 space-y-3 py-12">
+              <ImageOff className="w-12 h-12 opacity-75" />
+              <p className="text-sm font-semibold">This photo link is broken or missing.</p>
+              <button
+                type="button"
+                onClick={() => void handleRestore()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Restore Image File…
+              </button>
+            </div>
+          ) : (
+            <img
+              src={photo.src}
+              alt={photo.filename}
+              referrerPolicy="no-referrer"
+              onError={() => markPhotoBroken(photo.id, true)}
+              onLoad={() => {
+                if (brokenPhotoIds[photo.id]) markPhotoBroken(photo.id, false);
+              }}
+              onClick={() => setZoomView((v) => (v === 'fit' ? 'actual' : 'fit'))}
+              title={zoomView === 'fit' ? 'Click for 100% zoom' : 'Click to fit'}
+              className={
+                zoomView === 'actual'
+                  ? 'max-w-none cursor-zoom-out block mx-auto shadow-lg'
+                  : 'max-h-[64vh] max-w-full object-contain rounded shadow-lg cursor-zoom-in'
+              }
+            />
+          )}
         </div>
 
+        {/* Metadata & Detailed Status Footer */}
         <div className="px-5 py-3.5 border-t border-stone-800 bg-stone-900 flex flex-wrap items-center justify-between gap-4 text-xs text-stone-300">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <span className="inline-flex items-center gap-1.5">
@@ -92,6 +260,18 @@ export const LightboxModal: React.FC = () => {
                 {photo.cameraModel}
               </span>
             )}
+            {folderLabel && (
+              <span className="inline-flex items-center gap-1.5">
+                <Folder className="w-3.5 h-3.5 text-amber-400" />
+                {folderLabel}
+              </span>
+            )}
+            {(photo.tags ?? []).length > 0 && (
+              <span className="inline-flex items-center gap-1">
+                <Tag className="w-3.5 h-3.5 text-stone-400" />
+                {(photo.tags ?? []).join(', ')}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-3">
@@ -103,10 +283,10 @@ export const LightboxModal: React.FC = () => {
             ) : (
               <span className="text-stone-400">Not placed yet</span>
             )}
-            {isDup && (
+            {(isDup || usageCount > 1) && (
               <span className="inline-flex items-center gap-1 text-amber-400 font-medium">
                 <AlertTriangle className="w-3.5 h-3.5" />
-                Duplicate file detected
+                {usageCount > 1 ? `Duplicate placement (${usageCount}×)` : 'Duplicate file detected'}
               </span>
             )}
             {isLowRes && (

@@ -8,6 +8,8 @@ import {
   AlertTriangle,
   GripHorizontal,
   Lock,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import type {
   BookPage,
@@ -24,13 +26,16 @@ import {
   buildSpreads,
   computeCoverDimensions,
   computeEffectiveDpi,
+  computePhotoUsageStats,
   COVER_TYPE_LABELS,
   SECTION_LABELS,
   snapValueIn,
 } from '../lib/blurbSpecs';
 import {
+  computeVisiblePhotoGeometry,
   FLOURISH_LIBRARY,
   getMarginSlotRect,
+  hasSafeMarginViolation,
   isFrameMoveLocked,
   isMarginSlotCoveredByPhoto,
   isPhotoContentLocked,
@@ -62,11 +67,15 @@ export const SpreadCanvas: React.FC = () => {
   const zoomMode = useBookStore((s) => s.zoomMode);
   const zoomPercent = useBookStore((s) => s.zoomPercent);
   const showPrintGuides = useBookStore((s) => s.showPrintGuides);
+  const scrollWheelMode = useBookStore((s) => s.scrollWheelMode);
 
+  const setActiveSpread = useBookStore((s) => s.setActiveSpread);
   const setActivePage = useBookStore((s) => s.setActivePage);
   const selectElement = useBookStore((s) => s.selectElement);
   const selectSpanned = useBookStore((s) => s.selectSpanned);
   const clearSelection = useBookStore((s) => s.clearSelection);
+  const stepZoom = useBookStore((s) => s.stepZoom);
+  const markPhotoBroken = useBookStore((s) => s.markPhotoBroken);
   const addPhotoBoxToPage = useBookStore((s) => s.addPhotoBoxToPage);
   const addTextBoxToPage = useBookStore((s) => s.addTextBoxToPage);
   const addSpannedPhotoToCurrentSpread = useBookStore((s) => s.addSpannedPhotoToCurrentSpread);
@@ -78,6 +87,7 @@ export const SpreadCanvas: React.FC = () => {
   const updateCover = useBookStore((s) => s.updateCover);
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const lastWheelFlipMsRef = useRef<number>(0);
   const [stageSize, setStageSize] = useState({ width: 880, height: 580 });
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [dragHoverTarget, setDragHoverTarget] = useState<string | null>(null);
@@ -117,6 +127,11 @@ export const SpreadCanvas: React.FC = () => {
     [activeBook]
   );
 
+  const usageStats = useMemo(
+    () => (activeBook ? computePhotoUsageStats(activeBook) : null),
+    [activeBook]
+  );
+
   // Compute physical-to-screen pixelsPerInch * zoom
   const format = activeBook ? BLURB_FORMATS[activeBook.formatId] : BLURB_FORMATS['10x8'];
   const coverDims = activeBook ? computeCoverDimensions(activeBook) : null;
@@ -145,8 +160,10 @@ export const SpreadCanvas: React.FC = () => {
       const dyPx = e.clientY - drag.startClientY;
 
       if (drag.kind === 'pan') {
-        const nextPanX = Math.max(-50, Math.min(50, drag.startPanX + dxPx * 0.25));
-        const nextPanY = Math.max(-50, Math.min(50, drag.startPanY + dyPx * 0.25));
+        const boxWPx = Math.max(20, drag.startRect.width * effectivePpi);
+        const boxHPx = Math.max(20, drag.startRect.height * effectivePpi);
+        const nextPanX = Math.max(-100, Math.min(100, drag.startPanX + (dxPx / boxWPx) * 100));
+        const nextPanY = Math.max(-100, Math.min(100, drag.startPanY + (dyPx / boxHPx) * 100));
         updateElement(
           drag.pageId,
           drag.elementId,
@@ -160,8 +177,9 @@ export const SpreadCanvas: React.FC = () => {
       }
 
       if (drag.kind === 'pan-spanned') {
-        const nextPanX = Math.max(-50, Math.min(50, drag.startPanX + dxPx * 0.25));
-        const nextPanY = Math.max(-50, Math.min(50, drag.startPanY + dyPx * 0.25));
+        // object-position moves image opposite to % increase, so invert delta for natural drag
+        const nextPanX = Math.max(-50, Math.min(50, drag.startPanX - dxPx * 0.25));
+        const nextPanY = Math.max(-50, Math.min(50, drag.startPanY - dyPx * 0.25));
         updateSpanned(
           drag.elementId,
           { panX: Math.round(nextPanX), panY: Math.round(nextPanY) },
@@ -380,7 +398,7 @@ export const SpreadCanvas: React.FC = () => {
     );
   };
 
-  const renderElement = (page: BookPage, el: PageElement) => {
+  const renderElement = (page: BookPage, el: PageElement, side: 'left' | 'right') => {
     const isSelected = selectedElementId === el.id && activePageId === page.id;
     const isLinkedPartner = linkedPartnerId === el.id && activePageId === page.id;
     const frameLocked = isFrameMoveLocked(activeBook.locks, page, el);
@@ -416,12 +434,33 @@ export const SpreadCanvas: React.FC = () => {
     if (el.type === 'photo') {
       const photo = el.photoId ? photoMap.get(el.photoId) : null;
       const dpi = computeEffectiveDpi(photo, el.rect, el.zoom, el.rotation);
+      const photoUsageCount = photo && usageStats ? usageStats.countByPhotoId[photo.id] ?? 0 : 0;
+      const isDuplicateOnCanvas = photoUsageCount > 1;
       const isDropHover = dragHoverTarget === `${page.id}:${el.id}`;
       const borderPxNum = el.borderWidthIn > 0 ? Math.max(1, el.borderWidthIn * effectivePpi) : 0;
       const radiusPxNum = el.cornerRadiusIn ? el.cornerRadiusIn * effectivePpi : 0;
       const outerRadiusPx = radiusPxNum > 0 ? `${radiusPxNum}px` : undefined;
       const innerRadiusPx =
         radiusPxNum > 0 ? `${Math.max(0, radiusPxNum - borderPxNum)}px` : undefined;
+      const shadowCss =
+        el.shadow === 'lifted'
+          ? '0 10px 22px -4px rgba(28, 25, 23, 0.35)'
+          : el.shadow === 'soft'
+          ? '0 4px 12px -2px rgba(28, 25, 23, 0.22)'
+          : undefined;
+
+      const geom = photo
+        ? computeVisiblePhotoGeometry(
+            widthPx,
+            heightPx,
+            photo.widthPx,
+            photo.heightPx,
+            el.zoom,
+            el.panX,
+            el.panY,
+            el.rotation
+          )
+        : null;
 
       return (
         <div
@@ -432,11 +471,6 @@ export const SpreadCanvas: React.FC = () => {
             top: topPx,
             width: widthPx,
             height: heightPx,
-            borderRadius: outerRadiusPx,
-            borderWidth: borderPxNum > 0 ? `${borderPxNum}px` : undefined,
-            borderColor: borderPxNum > 0 ? el.borderColor : undefined,
-            borderStyle: borderPxNum > 0 ? 'solid' : undefined,
-            backgroundColor: borderPxNum > 0 ? el.borderColor : undefined,
           }}
           onPointerDown={(e) => startBoxDrag(e, photo ? 'pan' : 'move')}
           onClick={(e) => {
@@ -478,61 +512,115 @@ export const SpreadCanvas: React.FC = () => {
               : 'hover:ring-1 hover:ring-amber-500/60 z-10'
           }`}
         >
-          <div
-            className="w-full h-full overflow-hidden relative bg-stone-200/75"
-            style={{ borderRadius: innerRadiusPx }}
-          >
-            {photo ? (
-              <img
-                src={photo.previewSrc || photo.src}
-                alt={photo.filename}
-                decoding="async"
-                referrerPolicy="no-referrer"
-                draggable={false}
-                className="w-full h-full object-cover select-none pointer-events-none"
-                style={{
-                  objectPosition: `${50 + el.panX}% ${50 + el.panY}%`,
-                  transform: `scale(${el.zoom}) rotate(${el.rotation}deg)`,
-                  transformOrigin: 'center center',
-                }}
-              />
-            ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center border border-dashed border-stone-400/80 bg-stone-100/90 text-stone-500">
-                <ImagePlus className="w-5 h-5 mb-1 text-stone-400" />
-                <span className="text-[11px] font-medium leading-tight">
-                  Drop photo here
-                </span>
+          {photo && geom && geom.hasVisibleArea ? (
+            /* Smart Visible-Portion Wrapper: border, corner radius & shadow hug strictly the visible photo */
+            <div
+              style={{
+                left: geom.visibleLeft,
+                top: geom.visibleTop,
+                width: geom.visibleWidth,
+                height: geom.visibleHeight,
+                borderRadius: outerRadiusPx,
+                borderWidth: borderPxNum > 0 ? `${borderPxNum}px` : undefined,
+                borderColor: borderPxNum > 0 ? el.borderColor : undefined,
+                borderStyle: borderPxNum > 0 ? 'solid' : undefined,
+                backgroundColor: borderPxNum > 0 ? el.borderColor : undefined,
+                boxShadow: shadowCss,
+              }}
+              className="absolute box-border"
+            >
+              <div
+                className="w-full h-full overflow-hidden relative"
+                style={{ borderRadius: innerRadiusPx }}
+              >
+                <img
+                  src={photo.previewSrc || photo.src}
+                  alt={photo.filename}
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  draggable={false}
+                  onError={() => markPhotoBroken(photo.id, true)}
+                  className="absolute select-none pointer-events-none max-w-none"
+                  style={{
+                    left: geom.imgLeft - borderPxNum,
+                    top: geom.imgTop - borderPxNum,
+                    width:
+                      Math.abs(el.rotation % 180) === 90 ? geom.imgHeight : geom.imgWidth,
+                    height:
+                      Math.abs(el.rotation % 180) === 90 ? geom.imgWidth : geom.imgHeight,
+                    transform:
+                      el.rotation !== 0
+                        ? `translate(${
+                            Math.abs(el.rotation % 180) === 90
+                              ? (geom.imgWidth - geom.imgHeight) / 2
+                              : 0
+                          }px, ${
+                            Math.abs(el.rotation % 180) === 90
+                              ? (geom.imgHeight - geom.imgWidth) / 2
+                              : 0
+                          }px) rotate(${el.rotation}deg)`
+                        : undefined,
+                    transformOrigin: 'center center',
+                  }}
+                />
+              </div>
+            </div>
+          ) : (
+            <div
+              style={{
+                borderRadius: outerRadiusPx,
+                borderWidth: borderPxNum > 0 ? `${borderPxNum}px` : undefined,
+                borderColor: borderPxNum > 0 ? el.borderColor : undefined,
+                borderStyle: borderPxNum > 0 ? 'solid' : undefined,
+              }}
+              className="w-full h-full flex flex-col items-center justify-center p-2 text-center border border-dashed border-stone-400/80 bg-stone-100/90 text-stone-500 overflow-hidden"
+            >
+              <ImagePlus className="w-5 h-5 mb-1 text-stone-400" />
+              <span className="text-[11px] font-medium leading-tight">
+                {photo ? 'Photo panned outside box' : 'Drop photo here'}
+              </span>
+            </div>
+          )}
+
+          {/* On-Canvas Alert Badges (Low DPI & Duplicate) */}
+          <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 pointer-events-none z-20">
+            {isDuplicateOnCanvas && (
+              <div
+                title={`Duplicate photo: placed ${photoUsageCount} times in this book`}
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/95 text-stone-950 text-[10px] font-bold font-mono-tabular shadow-xs"
+              >
+                <AlertTriangle className="w-2.5 h-2.5" />
+                {photoUsageCount}×
               </div>
             )}
-
-            {/* Low-DPI inline badge */}
             {photo && dpi.rating === 'low' && (
               <div
                 title={`Low Print Quality: ${dpi.dpi} DPI`}
-                className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-600/90 text-white text-[10px] font-semibold font-mono-tabular shadow-xs pointer-events-none"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-600/90 text-white text-[10px] font-semibold font-mono-tabular shadow-xs"
               >
                 <AlertTriangle className="w-2.5 h-2.5" />
                 {dpi.dpi} DPI
               </div>
             )}
-
-            {/* Linked caption indicator */}
-            {el.linkedCaptionId && (isSelected || isLinkedPartner) && (
-              <div className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-700/90 text-white text-[10px] font-medium pointer-events-none">
-                <Link2 className="w-2.5 h-2.5" />
-                Linked Caption
-              </div>
-            )}
-            {/* Lock badge */}
-            {(el.locked || (isSelected && frameLocked)) && (
-              <div
-                title="Locked"
-                className="absolute top-1.5 right-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full bg-amber-900/80 text-white pointer-events-none shadow-xs"
-              >
-                <Lock className="w-2.5 h-2.5" />
-              </div>
-            )}
           </div>
+
+          {/* Linked caption indicator */}
+          {el.linkedCaptionId && (isSelected || isLinkedPartner) && (
+            <div className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-700/90 text-white text-[10px] font-medium pointer-events-none z-20">
+              <Link2 className="w-2.5 h-2.5" />
+              Linked Caption
+            </div>
+          )}
+
+          {/* Lock badge */}
+          {(el.locked || (isSelected && frameLocked)) && (
+            <div
+              title="Locked"
+              className="absolute top-1.5 right-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full bg-amber-900/80 text-white pointer-events-none shadow-xs z-20"
+            >
+              <Lock className="w-2.5 h-2.5" />
+            </div>
+          )}
 
           {/* Selection Move Handle & Corner Resize Handles */}
           {isSelected && !frameLocked && (
@@ -578,6 +666,14 @@ export const SpreadCanvas: React.FC = () => {
       el.borderWidthIn && el.borderWidthIn > 0
         ? Math.max(1, el.borderWidthIn * effectivePpi)
         : 0;
+    const marginViolation = hasSafeMarginViolation(
+      el,
+      format.trimWidthIn,
+      format.trimHeightIn,
+      format.safeMarginIn,
+      format.gutterSafeIn,
+      side
+    );
 
     return (
       <div
@@ -626,6 +722,16 @@ export const SpreadCanvas: React.FC = () => {
               opacity: el.backgroundOpacity,
             }}
           />
+        )}
+
+        {marginViolation && (
+          <div
+            title="Text extends outside the safe print/gutter margin"
+            className="absolute -top-2 -left-2 z-30 inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-amber-500 text-stone-950 text-[9px] font-bold pointer-events-none shadow-xs"
+          >
+            <AlertTriangle className="w-2.5 h-2.5" />
+            Margin
+          </div>
         )}
 
         {(el.locked || (isSelected && textLocked)) && (
@@ -821,7 +927,7 @@ export const SpreadCanvas: React.FC = () => {
         )}
 
         {/* Page Elements */}
-        {page.elements.map((el) => renderElement(page, el))}
+        {page.elements.map((el) => renderElement(page, el, side))}
 
         {/* Automatic Bottom-Outer Page Number */}
         {page.pageNumber.visible && pageNumber !== null && (
@@ -1251,9 +1357,42 @@ export const SpreadCanvas: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Scrollable Center Stage */}
+      {/* Main Scrollable Center Stage (with configurable scroll wheel) */}
       <div
         ref={stageRef}
+        onWheel={(e) => {
+          const isCtrl = e.ctrlKey || e.metaKey;
+          const action: 'zoom' | 'flip' | 'scroll' =
+            scrollWheelMode === 'zoom'
+              ? isCtrl
+                ? 'flip'
+                : 'zoom'
+              : scrollWheelMode === 'flip'
+              ? isCtrl
+                ? 'zoom'
+                : 'flip'
+              : isCtrl
+              ? 'zoom'
+              : 'scroll';
+
+          if (action === 'zoom') {
+            e.preventDefault();
+            stepZoom(e.deltaY < 0 ? 10 : -10);
+          } else if (action === 'flip') {
+            e.preventDefault();
+            const now = Date.now();
+            if (now - lastWheelFlipMsRef.current < 180) return;
+            lastWheelFlipMsRef.current = now;
+            const curPos = spreads.findIndex((s) => s.index === activeSpreadIndex);
+            if (curPos >= 0) {
+              const nextPos =
+                e.deltaY > 0
+                  ? Math.min(spreads.length - 1, curPos + 1)
+                  : Math.max(0, curPos - 1);
+              if (nextPos !== curPos) setActiveSpread(spreads[nextPos].index);
+            }
+          }
+        }}
         onClick={() => {
           setEditingTextId(null);
           clearSelection();
@@ -1370,45 +1509,85 @@ export const SpreadCanvas: React.FC = () => {
               })}
             </div>
 
-            {/* Subtle Page Selection Indicators Below Spread */}
-            <div className="flex items-center justify-between w-full max-w-lg text-[11px] text-stone-500">
-              {currentSpread.leftPage ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActivePage(currentSpread.leftPage!.id);
-                  }}
-                  className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
-                    activePageId === currentSpread.leftPage.id
-                      ? 'text-amber-800 font-semibold bg-amber-100/70'
-                      : 'hover:text-stone-800'
-                  }`}
-                >
-                  Left · Page {currentSpread.leftPageNumber} ({SECTION_LABELS[currentSpread.leftPage.section]})
-                </button>
-              ) : (
-                <span className="text-stone-400">Inside Front Cover</span>
-              )}
+            {/* Bottom Canvas Page Navigation Arrows & Active Page Indicators */}
+            <div className="flex items-center justify-between gap-3 w-full max-w-2xl text-[11px] text-stone-500">
+              {(() => {
+                const curPos = spreads.findIndex((s) => s.index === activeSpreadIndex);
+                const prevSpread = curPos > 0 ? spreads[curPos - 1] : null;
+                const nextSpread =
+                  curPos >= 0 && curPos < spreads.length - 1 ? spreads[curPos + 1] : null;
+                return (
+                  <>
+                    <button
+                      type="button"
+                      disabled={!prevSpread}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (prevSpread) setActiveSpread(prevSpread.index);
+                      }}
+                      aria-label="Previous spread"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 font-medium disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      Prev
+                    </button>
 
-              {currentSpread.rightPage ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActivePage(currentSpread.rightPage!.id);
-                  }}
-                  className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
-                    activePageId === currentSpread.rightPage.id
-                      ? 'text-amber-800 font-semibold bg-amber-100/70'
-                      : 'hover:text-stone-800'
-                  }`}
-                >
-                  Right · Page {currentSpread.rightPageNumber} ({SECTION_LABELS[currentSpread.rightPage.section]})
-                </button>
-              ) : (
-                <span className="text-stone-400">Inside Back Cover</span>
-              )}
+                    <div className="flex items-center gap-3">
+                      {currentSpread.leftPage ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActivePage(currentSpread.leftPage!.id);
+                          }}
+                          className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+                            activePageId === currentSpread.leftPage.id
+                              ? 'text-amber-800 font-semibold bg-amber-100/70'
+                              : 'hover:text-stone-800'
+                          }`}
+                        >
+                          Left · Page {currentSpread.leftPageNumber} ({SECTION_LABELS[currentSpread.leftPage.section]})
+                        </button>
+                      ) : (
+                        <span className="text-stone-400">Inside Front Cover</span>
+                      )}
+
+                      {currentSpread.rightPage ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActivePage(currentSpread.rightPage!.id);
+                          }}
+                          className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+                            activePageId === currentSpread.rightPage.id
+                              ? 'text-amber-800 font-semibold bg-amber-100/70'
+                              : 'hover:text-stone-800'
+                          }`}
+                        >
+                          Right · Page {currentSpread.rightPageNumber} ({SECTION_LABELS[currentSpread.rightPage.section]})
+                        </button>
+                      ) : (
+                        <span className="text-stone-400">Inside Back Cover</span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!nextSpread}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (nextSpread) setActiveSpread(nextSpread.index);
+                      }}
+                      aria-label="Next spread"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 font-medium disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+                    >
+                      Next
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                );
+              })()}
             </div>
 
             {zoomPercent > 125 && (

@@ -25,6 +25,7 @@ import type {
   PreviewQuality,
   RectInches,
   SaveStatus,
+  ScrollWheelMode,
   SectionType,
   SpannedPhotoElement,
   StudioPhase,
@@ -119,8 +120,10 @@ interface BookStudioState {
   zoomMode: 'fit' | 'manual';
   zoomPercent: number;
   showPrintGuides: boolean;
+  scrollWheelMode: ScrollWheelMode;
   inspectorTab: 'layout' | 'page' | 'element' | 'theme';
   lightboxPhotoId: string | null;
+  brokenPhotoIds: Record<string, boolean>;
 
   // Lifecycle & Library actions
   loadLibrary: () => Promise<void>;
@@ -144,7 +147,9 @@ interface BookStudioState {
   setZoomFit: () => void;
   stepZoom: (delta: number) => void;
   togglePrintGuides: () => void;
+  setScrollWheelMode: (mode: ScrollWheelMode) => void;
   setLightboxPhoto: (photoId: string | null) => void;
+  markPhotoBroken: (photoId: string, broken: boolean) => void;
 
   // Book-level edits
   setStudioPhase: (phase: StudioPhase) => void;
@@ -163,6 +168,14 @@ interface BookStudioState {
   updateCoverOverride: (patch: Partial<CoverCalculatorOverride>) => void;
   switchTheme: (themeId: ThemeId, scope?: ApplyScope, pageId?: string) => void;
   addPhotos: (newPhotos: PhotoAsset[]) => void;
+  deletePhotoFromLibrary: (photoId: string) => void;
+  replacePhotoAsset: (photoId: string, replacement: PhotoAsset) => void;
+  reorderPhotosInLibrary: (fromPhotoId: string, toPhotoId: string) => void;
+  createVirtualFolder: (folderName: string) => void;
+  renameVirtualFolder: (oldName: string, newName: string) => void;
+  deleteVirtualFolder: (folderName: string) => void;
+  assignPhotosToFolder: (photoIds: string[], folderName: string | undefined) => void;
+  updatePhotoTags: (photoId: string, tags: string[]) => void;
   addCustomFont: (fontName: string) => void;
   setPreviewQuality: (quality: PreviewQuality) => void;
   rebuildPreviews: (quality: PreviewQuality) => Promise<void>;
@@ -327,8 +340,18 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   zoomMode: 'fit',
   zoomPercent: 100,
   showPrintGuides: false,
+  scrollWheelMode: (() => {
+    try {
+      const saved = window.localStorage?.getItem('booksmith.scrollWheelMode');
+      if (saved === 'zoom' || saved === 'flip' || saved === 'scroll') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'zoom';
+  })(),
   inspectorTab: 'layout',
   lightboxPhotoId: null,
+  brokenPhotoIds: {},
 
   loadLibrary: async () => {
     set({ loadingLibrary: true });
@@ -563,7 +586,25 @@ export const useBookStore = create<BookStudioState>((set, get) => {
 
   togglePrintGuides: () => set((s) => ({ showPrintGuides: !s.showPrintGuides })),
 
+  setScrollWheelMode: (mode) => {
+    try {
+      window.localStorage?.setItem('booksmith.scrollWheelMode', mode);
+    } catch {
+      // ignore storage errors
+    }
+    set({ scrollWheelMode: mode });
+  },
+
   setLightboxPhoto: (photoId) => set({ lightboxPhotoId: photoId }),
+
+  markPhotoBroken: (photoId, broken) =>
+    set((s) => {
+      if (Boolean(s.brokenPhotoIds[photoId]) === broken) return s;
+      const next = { ...s.brokenPhotoIds };
+      if (broken) next[photoId] = true;
+      else delete next[photoId];
+      return { brokenPhotoIds: next };
+    }),
 
   setStudioPhase: (phase) => set({ studioPhase: phase }),
 
@@ -718,6 +759,159 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       commitBookMutation(s, (book) => ({
         ...book,
         photos: [...book.photos, ...newPhotos],
+      }))
+    );
+  },
+
+  deletePhotoFromLibrary: (photoId) => {
+    set((s) => {
+      const patch = commitBookMutation(s, (book) => ({
+        ...book,
+        photos: book.photos.filter((p) => p.id !== photoId),
+        cover: {
+          ...book.cover,
+          frontPhotoId: book.cover.frontPhotoId === photoId ? null : book.cover.frontPhotoId,
+          backPhotoId: book.cover.backPhotoId === photoId ? null : book.cover.backPhotoId,
+        },
+        spannedPhotos: book.spannedPhotos.map((sp) =>
+          sp.photoId === photoId ? { ...sp, photoId: null } : sp
+        ),
+        pages: book.pages.map((page) => ({
+          ...page,
+          background:
+            page.background.photoId === photoId
+              ? { ...page.background, photoId: null }
+              : page.background,
+          elements: page.elements.map((el) =>
+            el.type === 'photo' && el.photoId === photoId ? { ...el, photoId: null } : el
+          ),
+        })),
+      }));
+      const nextBroken = { ...s.brokenPhotoIds };
+      delete nextBroken[photoId];
+      return {
+        ...patch,
+        brokenPhotoIds: nextBroken,
+        lightboxPhotoId: s.lightboxPhotoId === photoId ? null : s.lightboxPhotoId,
+      };
+    });
+  },
+
+  replacePhotoAsset: (photoId, replacement) => {
+    set((s) => {
+      const patch = commitBookMutation(s, (book) => ({
+        ...book,
+        photos: book.photos.map((p) =>
+          p.id === photoId
+            ? {
+                ...p,
+                filename: replacement.filename || p.filename,
+                src: replacement.src,
+                previewSrc: replacement.previewSrc,
+                thumbnailSrc: replacement.thumbnailSrc,
+                quarantinedFile: replacement.quarantinedFile ?? p.quarantinedFile,
+                widthPx: replacement.widthPx,
+                heightPx: replacement.heightPx,
+                sizeBytes: replacement.sizeBytes ?? p.sizeBytes,
+                fileHash: replacement.fileHash || p.fileHash,
+              }
+            : p
+        ),
+      }));
+      const nextBroken = { ...s.brokenPhotoIds };
+      delete nextBroken[photoId];
+      return {
+        ...patch,
+        brokenPhotoIds: nextBroken,
+      };
+    });
+  },
+
+  reorderPhotosInLibrary: (fromPhotoId, toPhotoId) => {
+    if (fromPhotoId === toPhotoId) return;
+    set((s) =>
+      commitBookMutation(s, (book) => {
+        const list = [...book.photos];
+        const fromIdx = list.findIndex((p) => p.id === fromPhotoId);
+        const toIdx = list.findIndex((p) => p.id === toPhotoId);
+        if (fromIdx < 0 || toIdx < 0) return book;
+        const [moved] = list.splice(fromIdx, 1);
+        list.splice(toIdx, 0, moved);
+        return {
+          ...book,
+          photos: list.map((p, idx) => ({ ...p, sortOrder: idx })),
+        };
+      })
+    );
+  },
+
+  createVirtualFolder: (folderName) => {
+    const clean = folderName.trim();
+    if (!clean) return;
+    set((s) =>
+      commitBookMutation(s, (book) => {
+        const existing = book.virtualFolders ?? [];
+        if (existing.includes(clean)) return book;
+        return { ...book, virtualFolders: [...existing, clean] };
+      })
+    );
+  },
+
+  renameVirtualFolder: (oldName, newName) => {
+    const clean = newName.trim();
+    if (!clean || clean === oldName) return;
+    set((s) =>
+      commitBookMutation(s, (book) => ({
+        ...book,
+        virtualFolders: (book.virtualFolders ?? []).map((f) => (f === oldName ? clean : f)),
+        photos: book.photos.map((p) =>
+          (p.virtualFolder ?? p.relativeFolder) === oldName
+            ? { ...p, virtualFolder: clean }
+            : p
+        ),
+      }))
+    );
+  },
+
+  deleteVirtualFolder: (folderName) => {
+    set((s) =>
+      commitBookMutation(s, (book) => ({
+        ...book,
+        virtualFolders: (book.virtualFolders ?? []).filter((f) => f !== folderName),
+        photos: book.photos.map((p) =>
+          p.virtualFolder === folderName ? { ...p, virtualFolder: undefined } : p
+        ),
+      }))
+    );
+  },
+
+  assignPhotosToFolder: (photoIds, folderName) => {
+    if (photoIds.length === 0) return;
+    const idSet = new Set(photoIds);
+    set((s) =>
+      commitBookMutation(s, (book) => ({
+        ...book,
+        virtualFolders:
+          folderName && !(book.virtualFolders ?? []).includes(folderName)
+            ? [...(book.virtualFolders ?? []), folderName]
+            : book.virtualFolders,
+        photos: book.photos.map((p) =>
+          idSet.has(p.id) ? { ...p, virtualFolder: folderName } : p
+        ),
+      }))
+    );
+  },
+
+  updatePhotoTags: (photoId, tags) => {
+    const cleaned = Array.from(
+      new Set(tags.map((t) => t.trim()).filter(Boolean))
+    );
+    set((s) =>
+      commitBookMutation(s, (book) => ({
+        ...book,
+        photos: book.photos.map((p) =>
+          p.id === photoId ? { ...p, tags: cleaned } : p
+        ),
       }))
     );
   },

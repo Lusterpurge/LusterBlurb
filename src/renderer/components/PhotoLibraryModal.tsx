@@ -1,0 +1,793 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  X,
+  FolderPlus,
+  ImagePlus,
+  Folder,
+  Tag,
+  CheckCircle2,
+  AlertTriangle,
+  ImageOff,
+  Trash2,
+  RefreshCw,
+  SlidersHorizontal,
+  Search,
+  ZoomIn,
+  GripVertical,
+  FolderInput,
+  Link2,
+} from 'lucide-react';
+import type { PhotoAsset, PreviewQuality } from '../uiTypes';
+import { useBookStore } from '../store/bookStore';
+import { computePhotoUsageStats } from '../lib/blurbSpecs';
+import { lusterClient } from '../client/lusterClient';
+
+interface PhotoLibraryModalProps {
+  onClose: () => void;
+}
+
+type LibraryView = 'all' | 'broken' | 'unused' | 'duplicates' | 'low-res';
+
+export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose }) => {
+  const activeBook = useBookStore((s) => s.activeBook);
+  const brokenPhotoIds = useBookStore((s) => s.brokenPhotoIds);
+  const addPhotos = useBookStore((s) => s.addPhotos);
+  const deletePhotoFromLibrary = useBookStore((s) => s.deletePhotoFromLibrary);
+  const replacePhotoAsset = useBookStore((s) => s.replacePhotoAsset);
+  const reorderPhotosInLibrary = useBookStore((s) => s.reorderPhotosInLibrary);
+  const createVirtualFolder = useBookStore((s) => s.createVirtualFolder);
+  const deleteVirtualFolder = useBookStore((s) => s.deleteVirtualFolder);
+  const assignPhotosToFolder = useBookStore((s) => s.assignPhotosToFolder);
+  const updatePhotoTags = useBookStore((s) => s.updatePhotoTags);
+  const markPhotoBroken = useBookStore((s) => s.markPhotoBroken);
+  const setLightboxPhoto = useBookStore((s) => s.setLightboxPhoto);
+  const setPreviewQuality = useBookStore((s) => s.setPreviewQuality);
+  const rebuildPreviews = useBookStore((s) => s.rebuildPreviews);
+  const relinkPhotoLibrary = useBookStore((s) => s.relinkPhotoLibrary);
+
+  const [view, setView] = useState<LibraryView>('all');
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [newFolderName, setNewFolderName] = useState('');
+  const [newTagInput, setNewTagInput] = useState('');
+  const [editingTagPhotoId, setEditingTagPhotoId] = useState<string | null>(null);
+  const [dragPhotoId, setDragPhotoId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const restoreTargetIdRef = useRef<string | null>(null);
+  const restoreInputRef = useRef<HTMLInputElement>(null);
+  const filesInputRef = useRef<HTMLInputElement>(null);
+
+  const stats = useMemo(
+    () => (activeBook ? computePhotoUsageStats(activeBook) : null),
+    [activeBook]
+  );
+
+  // Collect all virtual folders + imported relativeFolders
+  const allFolders = useMemo(() => {
+    if (!activeBook) return [];
+    const set = new Set<string>(activeBook.virtualFolders ?? []);
+    for (const p of activeBook.photos) {
+      const folder = p.virtualFolder ?? p.relativeFolder;
+      if (folder) set.add(folder);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [activeBook]);
+
+  // Collect all unique tags
+  const allTags = useMemo(() => {
+    if (!activeBook) return [];
+    const set = new Set<string>();
+    for (const p of activeBook.photos) {
+      for (const t of p.tags ?? []) set.add(t);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [activeBook]);
+
+  const brokenCount = useMemo(() => {
+    if (!activeBook) return 0;
+    return activeBook.photos.filter((p) => brokenPhotoIds[p.id]).length;
+  }, [activeBook, brokenPhotoIds]);
+
+  const filteredPhotos = useMemo(() => {
+    if (!activeBook || !stats) return [];
+    const q = searchQuery.trim().toLowerCase();
+    return activeBook.photos.filter((p) => {
+      if (view === 'broken' && !brokenPhotoIds[p.id]) return false;
+      if (view === 'unused' && (stats.countByPhotoId[p.id] ?? 0) > 0) return false;
+      if (view === 'duplicates' && !stats.duplicatePhotoIds.has(p.id)) return false;
+      if (view === 'low-res' && !stats.lowResPhotoIds.has(p.id)) return false;
+
+      if (selectedFolder !== null) {
+        const folder = p.virtualFolder ?? p.relativeFolder ?? '';
+        if (selectedFolder === '__unfiled__' ? folder !== '' : folder !== selectedFolder) {
+          return false;
+        }
+      }
+      if (selectedTag !== null && !(p.tags ?? []).includes(selectedTag)) return false;
+      if (q) {
+        const inName = p.filename.toLowerCase().includes(q);
+        const inTags = (p.tags ?? []).some((t) => t.toLowerCase().includes(q));
+        if (!inName && !inTags) return false;
+      }
+      return true;
+    });
+  }, [activeBook, stats, view, brokenPhotoIds, selectedFolder, selectedTag, searchQuery]);
+
+  if (!activeBook || !stats) return null;
+
+  const previewQuality: PreviewQuality = activeBook.previewQuality ?? 'balanced';
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleImport = async (mode: 'folder' | 'files') => {
+    if (!lusterClient.isDesktop()) {
+      filesInputRef.current?.click();
+      return;
+    }
+    setBusy(true);
+    try {
+      const imported = await lusterClient.importPhotosViaDialog(
+        activeBook.id,
+        activeBook.title,
+        mode,
+        previewQuality
+      );
+      if (imported.length > 0) addPhotos(imported);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestoreSinglePhoto = async (photoId: string) => {
+    if (lusterClient.isDesktop()) {
+      setBusy(true);
+      try {
+        const imported = await lusterClient.importPhotosViaDialog(
+          activeBook.id,
+          activeBook.title,
+          'files',
+          previewQuality
+        );
+        if (imported.length > 0) {
+          replacePhotoAsset(photoId, imported[0]);
+        }
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    restoreTargetIdRef.current = photoId;
+    restoreInputRef.current?.click();
+  };
+
+  const handleRestoreFileChosen = async (files: FileList | null) => {
+    const targetId = restoreTargetIdRef.current;
+    restoreTargetIdRef.current = null;
+    if (!targetId || !files || files.length === 0) return;
+    const imported = await lusterClient.importLocalPhotos(files);
+    if (imported.length > 0) {
+      replacePhotoAsset(targetId, imported[0]);
+    }
+  };
+
+  const handleOptimize = async () => {
+    if (!lusterClient.isDesktop()) return;
+    setBusy(true);
+    try {
+      await rebuildPreviews(previewQuality);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBatchAddTag = () => {
+    const tag = newTagInput.trim();
+    if (!tag || selectedIds.size === 0) return;
+    for (const id of selectedIds) {
+      const photo = activeBook.photos.find((p) => p.id === id);
+      if (photo) {
+        updatePhotoTags(id, [...(photo.tags ?? []), tag]);
+      }
+    }
+    setNewTagInput('');
+  };
+
+  const handleBatchDelete = () => {
+    if (selectedIds.size === 0) return;
+    for (const id of selectedIds) {
+      deletePhotoFromLibrary(id);
+    }
+    setSelectedIds(new Set());
+  };
+
+  const renderStatusIcons = (photo: PhotoAsset) => {
+    const usageCount = stats.countByPhotoId[photo.id] ?? 0;
+    const isLowRes = stats.lowResPhotoIds.has(photo.id);
+    const isBroken = Boolean(brokenPhotoIds[photo.id]);
+
+    return (
+      <div className="flex items-center gap-1">
+        {isBroken && (
+          <span
+            title="Broken photo link — click Restore to relink"
+            className="w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shadow-xs"
+          >
+            <ImageOff className="w-3 h-3" />
+          </span>
+        )}
+        {usageCount === 1 && (
+          <span
+            title="Used once in book"
+            className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-xs"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+          </span>
+        )}
+        {usageCount > 1 && (
+          <span
+            title={`Used ${usageCount} times (duplicate placement)`}
+            className="h-5 px-1.5 rounded-full bg-amber-500 text-stone-950 text-[10px] font-bold font-mono-tabular inline-flex items-center gap-0.5 shadow-xs"
+          >
+            <AlertTriangle className="w-2.5 h-2.5" />
+            {usageCount}×
+          </span>
+        )}
+        {isLowRes && (
+          <span
+            title="Low resolution (< 200 DPI on placed page)"
+            className="w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shadow-xs"
+          >
+            <AlertTriangle className="w-3 h-3" />
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Photo Library Manager"
+      className="fixed inset-0 z-50 bg-stone-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+    >
+      {/* Hidden browser fallbacks */}
+      <input
+        ref={restoreInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          void handleRestoreFileChosen(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={filesInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void lusterClient.importLocalPhotos(e.target.files).then((list) => {
+              if (list.length > 0) addPhotos(list);
+            });
+          }
+          e.target.value = '';
+        }}
+      />
+
+      <div className="bg-white rounded-2xl border border-stone-200 shadow-2xl w-full max-w-6xl h-[86vh] flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="px-5 py-3.5 border-b border-stone-200 bg-stone-50 flex items-center justify-between gap-4 shrink-0">
+          <div>
+            <h2 className="text-base font-semibold text-stone-900">Photo Library Manager</h2>
+            <p className="text-xs text-stone-500">
+              Organize into virtual folders, tag, rearrange order, restore broken links, or optimize previews.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleImport('folder')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 text-xs font-medium text-stone-800 cursor-pointer"
+            >
+              <FolderPlus className="w-3.5 h-3.5 text-amber-700" />
+              Import Folder
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleImport('files')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-xs font-medium text-white cursor-pointer"
+            >
+              <ImagePlus className="w-3.5 h-3.5" />
+              Add Photos
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Photo Library Manager"
+              className="p-1.5 rounded-lg text-stone-500 hover:bg-stone-200/80 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Main Split: Left Sidebar + Right Grid */}
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          {/* Left Sidebar */}
+          <aside className="w-60 shrink-0 border-r border-stone-200 bg-stone-50/70 p-3.5 overflow-y-auto studio-scroll space-y-5">
+            {/* Smart Views */}
+            <div className="space-y-1">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 px-2">
+                Library Views
+              </div>
+              {(
+                [
+                  { id: 'all', label: 'All Photos', count: activeBook.photos.length },
+                  { id: 'unused', label: 'Unused', count: activeBook.photos.filter((p) => (stats.countByPhotoId[p.id] ?? 0) === 0).length },
+                  { id: 'duplicates', label: 'Duplicates', count: stats.duplicatePhotoIds.size },
+                  { id: 'low-res', label: 'Low Resolution', count: stats.lowResPhotoIds.size },
+                  { id: 'broken', label: 'Broken Links', count: brokenCount },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setView(item.id);
+                    setSelectedFolder(null);
+                    setSelectedTag(null);
+                  }}
+                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                    view === item.id && selectedFolder === null && selectedTag === null
+                      ? 'bg-amber-100 text-amber-950'
+                      : 'text-stone-700 hover:bg-stone-200/60'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  <span
+                    className={`font-mono-tabular text-[11px] px-1.5 rounded-full ${
+                      item.id === 'broken' && item.count > 0
+                        ? 'bg-red-100 text-red-700 font-semibold'
+                        : 'text-stone-500'
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* Virtual Folders */}
+            <div className="space-y-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 px-2">
+                Folders
+              </div>
+              <div className="flex gap-1">
+                <input
+                  type="text"
+                  value={newFolderName}
+                  onChange={(e) => setNewFolderName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && newFolderName.trim()) {
+                      createVirtualFolder(newFolderName);
+                      setNewFolderName('');
+                    }
+                  }}
+                  placeholder="New folder…"
+                  className="flex-1 min-w-0 px-2 py-1 text-xs rounded-md border border-stone-300 bg-white focus:outline-none focus:border-amber-600"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (newFolderName.trim()) {
+                      createVirtualFolder(newFolderName);
+                      setNewFolderName('');
+                    }
+                  }}
+                  className="px-2 py-1 rounded-md bg-stone-800 text-white text-xs font-medium hover:bg-stone-900 cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedFolder('__unfiled__');
+                    setView('all');
+                  }}
+                  className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs cursor-pointer ${
+                    selectedFolder === '__unfiled__'
+                      ? 'bg-amber-100 text-amber-950 font-medium'
+                      : 'text-stone-600 hover:bg-stone-200/60'
+                  }`}
+                >
+                  <Folder className="w-3.5 h-3.5 opacity-60" />
+                  <span className="truncate">Unfiled</span>
+                </button>
+                {allFolders.map((folder) => (
+                  <div key={folder} className="flex items-center group">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedFolder(folder);
+                        setView('all');
+                      }}
+                      className={`flex-1 min-w-0 flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs cursor-pointer ${
+                        selectedFolder === folder
+                          ? 'bg-amber-100 text-amber-950 font-medium'
+                          : 'text-stone-700 hover:bg-stone-200/60'
+                      }`}
+                    >
+                      <Folder className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                      <span className="truncate">{folder}</span>
+                    </button>
+                    {(activeBook.virtualFolders ?? []).includes(folder) && (
+                      <button
+                        type="button"
+                        title={`Delete folder "${folder}"`}
+                        onClick={() => {
+                          deleteVirtualFolder(folder);
+                          if (selectedFolder === folder) setSelectedFolder(null);
+                        }}
+                        className="p-1 text-stone-400 hover:text-red-600 opacity-0 group-hover:opacity-100 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Tags */}
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 px-2">
+                Tags
+              </div>
+              {allTags.length === 0 ? (
+                <p className="text-[11px] text-stone-400 px-2">
+                  Select photos and add tags to filter quickly.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1 px-1">
+                  {allTags.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() =>
+                        setSelectedTag((cur) => (cur === tag ? null : tag))
+                      }
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
+                        selectedTag === tag
+                          ? 'bg-amber-700 text-white'
+                          : 'bg-stone-200/80 text-stone-700 hover:bg-stone-300/80'
+                      }`}
+                    >
+                      <Tag className="w-2.5 h-2.5" />
+                      {tag}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Optimization & Relink */}
+            <div className="pt-3 border-t border-stone-200 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-700">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-amber-700" />
+                Library Optimization
+              </div>
+              <select
+                aria-label="Preview quality preset"
+                value={previewQuality}
+                disabled={busy}
+                onChange={(e) => setPreviewQuality(e.target.value as PreviewQuality)}
+                className="w-full text-xs bg-white border border-stone-300 rounded-lg px-2 py-1.5 text-stone-800"
+              >
+                <option value="performance">Performance (1024px)</option>
+                <option value="balanced">Balanced (1600px)</option>
+                <option value="high">Best Quality (2400px)</option>
+              </select>
+              {lusterClient.isDesktop() && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy || activeBook.photos.length === 0}
+                    onClick={() => void handleOptimize()}
+                    className="w-full py-1.5 px-2.5 rounded-lg bg-stone-800 hover:bg-stone-900 disabled:opacity-50 text-white text-[11px] font-medium cursor-pointer"
+                  >
+                    Optimize Previews Now
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void relinkPhotoLibrary()}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 text-stone-700 text-[11px] font-medium cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5 text-amber-700" />
+                    Relink Photo Folder…
+                  </button>
+                </>
+              )}
+            </div>
+          </aside>
+
+          {/* Right Photo Grid Area */}
+          <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+            {/* Search + Batch Action Bar */}
+            <div className="px-4 py-2.5 border-b border-stone-200 bg-white flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="relative flex-1 min-w-[200px] max-w-xs">
+                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search filename or tag…"
+                  className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-stone-300 bg-stone-50 focus:bg-white focus:outline-none focus:border-amber-600"
+                />
+              </div>
+
+              {selectedIds.size > 0 ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-semibold text-amber-900">
+                    {selectedIds.size} selected
+                  </span>
+                  <select
+                    aria-label="Move selected photos to folder"
+                    defaultValue=""
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) return;
+                      assignPhotosToFolder(
+                        Array.from(selectedIds),
+                        val === '__unfiled__' ? undefined : val
+                      );
+                      e.target.value = '';
+                    }}
+                    className="px-2 py-1 text-xs rounded-md border border-stone-300 bg-white"
+                  >
+                    <option value="">Move to Folder…</option>
+                    <option value="__unfiled__">Unfiled</option>
+                    {allFolders.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="inline-flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={newTagInput}
+                      onChange={(e) => setNewTagInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleBatchAddTag();
+                      }}
+                      placeholder="Add tag…"
+                      className="w-24 px-2 py-1 text-xs rounded-md border border-stone-300"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleBatchAddTag}
+                      className="px-2 py-1 rounded-md bg-stone-800 text-white text-[11px] font-medium cursor-pointer"
+                    >
+                      Tag
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleBatchDelete}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-medium cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds(new Set())}
+                    className="text-stone-500 hover:text-stone-800 text-xs cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+              ) : (
+                <span className="text-[11px] text-stone-400">
+                  Drag cards to rearrange order · Click checkbox to organize into folders or tags
+                </span>
+              )}
+            </div>
+
+            {/* Grid */}
+            <div className="flex-1 overflow-y-auto studio-scroll p-4">
+              {filteredPhotos.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-stone-400 text-center space-y-2 py-12">
+                  <FolderInput className="w-10 h-10 opacity-40" />
+                  <p className="text-sm font-medium text-stone-600">No photos match this view</p>
+                  <p className="text-xs">Try clearing filters or importing more photos.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                  {filteredPhotos.map((photo) => {
+                    const isSelected = selectedIds.has(photo.id);
+                    const isBroken = Boolean(brokenPhotoIds[photo.id]);
+                    const folderLabel = photo.virtualFolder ?? photo.relativeFolder;
+                    return (
+                      <div
+                        key={photo.id}
+                        draggable
+                        onDragStart={() => setDragPhotoId(photo.id)}
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={() => {
+                          if (dragPhotoId && dragPhotoId !== photo.id) {
+                            reorderPhotosInLibrary(dragPhotoId, photo.id);
+                          }
+                          setDragPhotoId(null);
+                        }}
+                        className={`rounded-xl border overflow-hidden bg-white flex flex-col transition-all ${
+                          isSelected
+                            ? 'border-amber-600 ring-2 ring-amber-500/30'
+                            : 'border-stone-200 hover:border-stone-300'
+                        }`}
+                      >
+                        {/* Thumbnail */}
+                        <div className="aspect-[4/3] bg-stone-100 relative overflow-hidden group">
+                          {isBroken ? (
+                            <div className="w-full h-full flex flex-col items-center justify-center bg-red-50 text-red-700 p-2 text-center gap-1">
+                              <ImageOff className="w-6 h-6" />
+                              <span className="text-[10px] font-semibold">Broken Image</span>
+                            </div>
+                          ) : (
+                            <img
+                              src={photo.thumbnailSrc}
+                              alt={photo.filename}
+                              loading="lazy"
+                              decoding="async"
+                              onError={() => markPhotoBroken(photo.id, true)}
+                              onLoad={() => {
+                                if (brokenPhotoIds[photo.id]) markPhotoBroken(photo.id, false);
+                              }}
+                              className="w-full h-full object-cover"
+                            />
+                          )}
+
+                          {/* Top-left Select checkbox + Drag grip */}
+                          <div className="absolute top-1.5 left-1.5 flex items-center gap-1">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSelect(photo.id)}
+                              aria-label={`Select ${photo.filename}`}
+                              className="w-4 h-4 accent-amber-700 cursor-pointer rounded"
+                            />
+                            <span
+                              title="Drag to reorder"
+                              className="w-4 h-4 rounded bg-stone-900/50 text-white flex items-center justify-center cursor-grab opacity-0 group-hover:opacity-100"
+                            >
+                              <GripVertical className="w-3 h-3" />
+                            </span>
+                          </div>
+
+                          {/* Top-right Icon-Only Status Badges */}
+                          <div className="absolute top-1.5 right-1.5">
+                            {renderStatusIcons(photo)}
+                          </div>
+
+                          {/* Bottom hover actions */}
+                          <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <button
+                              type="button"
+                              title="Inspect full resolution"
+                              onClick={() => setLightboxPhoto(photo.id)}
+                              className="p-1 rounded-md bg-stone-900/75 hover:bg-stone-900 text-white cursor-pointer"
+                            >
+                              <ZoomIn className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Restore / Replace image file"
+                              onClick={() => void handleRestoreSinglePhoto(photo.id)}
+                              className="p-1 rounded-md bg-amber-700/90 hover:bg-amber-800 text-white cursor-pointer"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Delete photo from library"
+                              onClick={() => deletePhotoFromLibrary(photo.id)}
+                              className="p-1 rounded-md bg-red-600/90 hover:bg-red-700 text-white cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Meta footer */}
+                        <div className="p-2 space-y-1">
+                          <p className="text-[11px] font-medium text-stone-800 truncate" title={photo.filename}>
+                            {photo.filename}
+                          </p>
+                          <div className="flex items-center justify-between gap-1 text-[10px] text-stone-500">
+                            <span className="truncate">{folderLabel || 'Unfiled'}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingTagPhotoId((cur) => (cur === photo.id ? null : photo.id))
+                              }
+                              className="text-amber-800 hover:underline shrink-0 cursor-pointer"
+                            >
+                              + Tag
+                            </button>
+                          </div>
+                          {(photo.tags ?? []).length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {(photo.tags ?? []).map((t) => (
+                                <span
+                                  key={t}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-stone-100 text-stone-600 text-[9px]"
+                                >
+                                  {t}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updatePhotoTags(
+                                        photo.id,
+                                        (photo.tags ?? []).filter((x) => x !== t)
+                                      )
+                                    }
+                                    className="hover:text-red-600 cursor-pointer"
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {editingTagPhotoId === photo.id && (
+                            <input
+                              type="text"
+                              autoFocus
+                              placeholder="Tag + Enter…"
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  const val = e.currentTarget.value.trim();
+                                  if (val) {
+                                    updatePhotoTags(photo.id, [...(photo.tags ?? []), val]);
+                                  }
+                                  setEditingTagPhotoId(null);
+                                } else if (e.key === 'Escape') {
+                                  setEditingTagPhotoId(null);
+                                }
+                              }}
+                              onBlur={() => setEditingTagPhotoId(null)}
+                              className="w-full px-1.5 py-0.5 text-[10px] border border-amber-400 rounded bg-amber-50/40 focus:outline-none"
+                            />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

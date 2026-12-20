@@ -65,6 +65,9 @@ export interface PhotoAsset {
   thumbnailSrc: string;      // 400px WebP tray/filmstrip thumbnail
   quarantinedFile?: string;  // Relative path inside photos/ for Optimize Library re-scaling
   relativeFolder?: string;   // Preserved subfolder hierarchy from import (e.g. "Day 1 - Venice")
+  virtualFolder?: string;    // User-organized virtual folder inside BookSmith Library Manager
+  tags?: string[];           // User tags for filtering/organizing
+  sortOrder?: number;        // Optional manual sort order index
   widthPx: number;
   heightPx: number;
   takenAt: string; // ISO date string from EXIF
@@ -111,18 +114,22 @@ export interface BookLockState {
   lockAllText: boolean;   // Locks text boxes & text editing
 }
 
+export type ScrollWheelMode = 'zoom' | 'flip' | 'scroll';
+export type PhotoShadowStyle = 'none' | 'soft' | 'lifted';
+
 export interface PhotoBoxElement {
   id: string;
   type: 'photo';
   rect: RectInches;
   photoId: string | null;
-  zoom: number; // 1.0 to 3.0
-  panX: number; // -50 to 50 (% offset)
-  panY: number; // -50 to 50 (% offset)
+  zoom: number; // 0.25 to 3.0
+  panX: number; // -100 to 100 (% of box width)
+  panY: number; // -100 to 100 (% of box height)
   rotation: RotationDegrees;
   borderWidthIn: number;
   borderColor: string;
   cornerRadiusIn?: number;
+  shadow?: PhotoShadowStyle;
   locked?: boolean;
   linkedCaptionId?: string;
 }
@@ -300,6 +307,7 @@ export interface BookProject {
   createdAt: string;
   updatedAt: string;
   photos: PhotoAsset[];
+  virtualFolders?: string[];
   cover: CoverPanelContent;
   coverOverride: CoverCalculatorOverride;
   pages: BookPage[];
