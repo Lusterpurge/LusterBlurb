@@ -139,18 +139,23 @@ export function stripMediaUrlsToRelative(
   return {
     ...project,
     photos: (project.photos as Array<Record<string, unknown>>).map((p) => {
+      // Prefer the active URL's relative path FIRST so replacing/restoring a photo
+      // never gets reverted back to a stale previewFile/thumbnailFile on save.
       const quarantinedFile =
-        typeof p.quarantinedFile === 'string' && p.quarantinedFile.length > 0
+        toRel(p.src) ??
+        (typeof p.quarantinedFile === 'string' && p.quarantinedFile.length > 0
           ? p.quarantinedFile
-          : toRel(p.src);
+          : undefined);
       const previewFile =
-        typeof p.previewFile === 'string' && p.previewFile.length > 0
+        toRel(p.previewSrc) ??
+        (typeof p.previewFile === 'string' && p.previewFile.length > 0
           ? p.previewFile
-          : toRel(p.previewSrc);
+          : undefined);
       const thumbnailFile =
-        typeof p.thumbnailFile === 'string' && p.thumbnailFile.length > 0
+        toRel(p.thumbnailSrc) ??
+        (typeof p.thumbnailFile === 'string' && p.thumbnailFile.length > 0
           ? p.thumbnailFile
-          : toRel(p.thumbnailSrc);
+          : undefined);
 
       // Keep built-in demo asset URLs / data URLs untouched; replace luster-media:// with clean relative paths
       const cleanSrc =

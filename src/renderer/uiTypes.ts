@@ -64,6 +64,8 @@ export interface PhotoAsset {
   previewSrc?: string;       // 1024/1600/2400px WebP canvas proxy
   thumbnailSrc: string;      // 400px WebP tray/filmstrip thumbnail
   quarantinedFile?: string;  // Relative path inside photos/ for Optimize Library re-scaling
+  previewFile?: string;      // Relative path inside previews/
+  thumbnailFile?: string;    // Relative path inside thumbnails/
   relativeFolder?: string;   // Preserved subfolder hierarchy from import (e.g. "Day 1 - Venice")
   virtualFolder?: string;    // User-organized virtual folder inside BookSmith Library Manager
   tags?: string[];           // User tags for filtering/organizing

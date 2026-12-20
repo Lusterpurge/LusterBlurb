@@ -1,5 +1,11 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.9f] - 2026-12-20
+### Fixed
+- **Critical Photo Restore Persistence Bug (`bookIndex.ts`, `bookStore.ts`, `uiTypes.ts`):**
+  - Fixed `stripMediaUrlsToRelative` so it prefers the active `src`/`previewSrc`/`thumbnailSrc` relative paths **before** stale `quarantinedFile`/`previewFile`/`thumbnailFile` metadata — previously, restoring/replacing a photo updated the live URLs while open, but saving and reopening reverted `previewSrc` and `thumbnailSrc` back to the old missing filenames.
+  - Updated `replacePhotoAsset` and `batchReplacePhotoAssets` to update `previewFile` and `thumbnailFile` alongside `quarantinedFile`.
+
 ## [0.2.8u] - 2026-12-20
 ### Changed & Improved
 - **Broken Images Wizard Progress & Safety (`BrokenImagesWizardModal.tsx`, `lusterClient.ts`):**
