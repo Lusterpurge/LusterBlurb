@@ -1,5 +1,16 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.10a] - 2026-12-20
+### Added
+- **3-Phase UI/UX Overhaul — Milestone D (Finalizing & Checkout Studio):**
+  - Built full-screen `FinalizingWorkspace.tsx` wired directly into the Top 3-Phase Studio Stepper (`3. Finalizing & Export`) and toolbar (`Finalize & Export`) in `EditorWorkspace.tsx`.
+  - **1. Full-Res Chrome-Free Preview:** Renders Cover and Interior spreads using full-resolution original `photo.src` with all editing guides, dashed placeholders, selection rings, and badges hidden, plus Fit / Close-Up zoom and spread navigation.
+  - **2. Specs Review Screen:** Dedicated pre-publish specification review covering Title/Author/Edition, Trim/Bleed/Margins, Cover Type & Spine/Wrap dimensions (with Blurb Cover Calculator override toggle), Paper Stock, and Content Readiness summary.
+  - **3. Page-by-Page Step-Through Inspector:** Guided inspection across every page with per-page DPI/photo/alert summary, *"Mark Reviewed & Next Page"* progress tracking, and 1-click *"Edit Page in Studio"* jump.
+  - **4. Textbox-by-Textbox Spellcheck Proofreader:** Steps through every Cover and Interior text box in reading order inside a live-synced `<textarea spellCheck={true}>` powered by macOS/Windows/Chromium native spellcheck & grammar, flagging placeholder text and tracking proofread progress.
+  - **5. Unified Alerts & Export Settings:** Aggregates preflight errors/warnings (Low DPI, Broken Photos, Duplicate Placements, Safe Margins, Empty Frames, Placeholder Text) with 1-click *"Fix →"* jumps, plus **"Mark this export as Edition N"** (checked by default) and Edition Notes.
+  - Added `src/renderer/lib/finalizingHelpers.ts` and `tests/finalizingStudio.test.ts`.
+
 ## [0.2.9f] - 2026-12-20
 ### Fixed
 - **Critical Photo Restore Persistence Bug (`bookIndex.ts`, `bookStore.ts`, `uiTypes.ts`):**

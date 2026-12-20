@@ -28,6 +28,7 @@ import { LightboxModal } from './LightboxModal';
 import { VersionsModal } from './VersionsModal';
 import { CreationWizard } from './CreationWizard';
 import { MarginElementsModal } from './MarginElementsModal';
+import { FinalizingWorkspace } from './FinalizingWorkspace';
 
 export const EditorWorkspace: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
@@ -316,11 +317,11 @@ export const EditorWorkspace: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setPreflightOpen(true)}
+            onClick={() => setStudioPhase('finalizing')}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-medium transition-colors shadow-xs cursor-pointer whitespace-nowrap"
           >
             <FileOutput className="w-3.5 h-3.5" />
-            Preflight &amp; Export PDF
+            Finalize &amp; Export
           </button>
         </div>
       </header>
@@ -351,8 +352,12 @@ export const EditorWorkspace: React.FC = () => {
           <span className="text-stone-300">▸</span>
           <button
             type="button"
-            onClick={() => setPreflightOpen(true)}
-            className="px-2.5 py-1 rounded-md text-stone-600 hover:text-stone-900 hover:bg-stone-200/70 font-medium transition-colors cursor-pointer"
+            onClick={() => setStudioPhase('finalizing')}
+            className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+              studioPhase === 'finalizing'
+                ? 'bg-amber-100 text-amber-950'
+                : 'text-stone-600 hover:text-stone-900 hover:bg-stone-200/70'
+            }`}
           >
             3. Finalizing &amp; Export
           </button>
@@ -457,15 +462,19 @@ export const EditorWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* Center 3-Panel Studio Workspace */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        <PhotoTray />
-        <SpreadCanvas />
-        <InspectorPanel onOpenMarginElements={(pid) => setMarginModalPageId(pid)} />
-      </div>
-
-      {/* Bottom Filmstrip */}
-      <PageFilmstrip />
+      {/* Active Phase Workspace: Editing 3-Panel + Filmstrip OR Full-Screen Finalizing Studio */}
+      {studioPhase === 'finalizing' ? (
+        <FinalizingWorkspace />
+      ) : (
+        <>
+          <div className="flex-1 flex min-h-0 overflow-hidden">
+            <PhotoTray />
+            <SpreadCanvas />
+            <InspectorPanel onOpenMarginElements={(pid) => setMarginModalPageId(pid)} />
+          </div>
+          <PageFilmstrip />
+        </>
+      )}
 
       {/* Studio Modals */}
       {autoFillOpen && <AutoFillModal onClose={() => setAutoFillOpen(false)} />}
