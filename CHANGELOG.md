@@ -1,5 +1,13 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.7a] - 2026-12-20
+### Added & Fixed
+- **Dedicated Broken Images Wizard (`BrokenImagesWizardModal.tsx`):**
+  - Replaced automatic per-image `onError` scanning (which caused 300+ sequential re-renders when opening large libraries) with an on-demand **Manual Scan** that probes in batches of 20 and persists `photo.broken` directly in the book until restored.
+  - Added **Option A: Restore from Original Photo Folder(s)** — matches broken photos by filename (case-insensitive) and replaces them **in-place** (`batchReplacePhotoAssets`), preserving every canvas placement, folder, and tag with **zero duplicates** (works in both Electron Desktop and localhost browser).
+  - Added **Option B: Relink BookSmith Library Folder** for Desktop Electron books stored in `Documents\PhotoBooks`.
+- **Instant Large-Library Opening (`PhotoLibraryModal.tsx`):** Eliminated `onError` re-render storms and added 100-card pagination (`Load More`) so 400+ photo libraries open instantaneously.
+
 ## [0.2.6u] - 2026-12-20
 ### Fixed & Improved
 - **Restore All Broken Images:** Added **Restore All Broken / Relink…** in `PhotoLibraryModal.tsx` (`restoreAllBrokenPhotos` in `bookStore.ts`) to re-point the photo library folder and refresh all thumbnails/previews at once while preserving every canvas placement.

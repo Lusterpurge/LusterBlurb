@@ -22,6 +22,7 @@ import type { PhotoAsset, PreviewQuality } from '../uiTypes';
 import { useBookStore } from '../store/bookStore';
 import { computePhotoUsageStats } from '../lib/blurbSpecs';
 import { lusterClient } from '../client/lusterClient';
+import { BrokenImagesWizardModal } from './BrokenImagesWizardModal';
 
 interface PhotoLibraryModalProps {
   onClose: () => void;
@@ -31,7 +32,6 @@ type LibraryView = 'all' | 'broken' | 'unused' | 'multi-placed' | 'library-dups'
 
 export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose }) => {
   const activeBook = useBookStore((s) => s.activeBook);
-  const brokenPhotoIds = useBookStore((s) => s.brokenPhotoIds);
   const addPhotos = useBookStore((s) => s.addPhotos);
   const deletePhotoFromLibrary = useBookStore((s) => s.deletePhotoFromLibrary);
   const replacePhotoAsset = useBookStore((s) => s.replacePhotoAsset);
@@ -40,11 +40,9 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
   const deleteVirtualFolder = useBookStore((s) => s.deleteVirtualFolder);
   const assignPhotosToFolder = useBookStore((s) => s.assignPhotosToFolder);
   const updatePhotoTags = useBookStore((s) => s.updatePhotoTags);
-  const markPhotoBroken = useBookStore((s) => s.markPhotoBroken);
   const setLightboxPhoto = useBookStore((s) => s.setLightboxPhoto);
   const setPreviewQuality = useBookStore((s) => s.setPreviewQuality);
   const rebuildPreviews = useBookStore((s) => s.rebuildPreviews);
-  const restoreAllBrokenPhotos = useBookStore((s) => s.restoreAllBrokenPhotos);
 
   const [view, setView] = useState<LibraryView>('all');
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
@@ -52,6 +50,8 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(100);
   const [newFolderName, setNewFolderName] = useState('');
   const [newTagInput, setNewTagInput] = useState('');
   const [editingTagPhotoId, setEditingTagPhotoId] = useState<string | null>(null);
@@ -91,15 +91,15 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
 
   const brokenCount = useMemo(() => {
     if (!activeBook) return 0;
-    return activeBook.photos.filter((p) => brokenPhotoIds[p.id]).length;
-  }, [activeBook, brokenPhotoIds]);
+    return activeBook.photos.filter((p) => Boolean(p.broken)).length;
+  }, [activeBook]);
 
   const filteredPhotos = useMemo(() => {
     if (!activeBook || !stats) return [];
     const q = searchQuery.trim().toLowerCase();
     return activeBook.photos.filter((p) => {
       const count = stats.countByPhotoId[p.id] ?? 0;
-      if (view === 'broken' && !brokenPhotoIds[p.id]) return false;
+      if (view === 'broken' && !p.broken) return false;
       if (view === 'unused' && count > 0) return false;
       if (view === 'multi-placed' && count <= 1) return false;
       if (view === 'library-dups' && !stats.duplicatePhotoIds.has(p.id)) return false;
@@ -119,7 +119,7 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
       }
       return true;
     });
-  }, [activeBook, stats, view, brokenPhotoIds, selectedFolder, selectedTag, searchQuery]);
+  }, [activeBook, stats, view, selectedFolder, selectedTag, searchQuery]);
 
   if (!activeBook || !stats) return null;
 
@@ -225,15 +225,6 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
     setNewTagInput('');
   };
 
-  const handleRestoreAllBroken = async () => {
-    setBusy(true);
-    try {
-      await restoreAllBrokenPhotos();
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const confirmAndDelete = () => {
     if (!pendingDeleteIds || pendingDeleteIds.length === 0) return;
     for (const id of pendingDeleteIds) {
@@ -251,7 +242,7 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
     const usageCount = stats.countByPhotoId[photo.id] ?? 0;
     const isLibraryDup = stats.duplicatePhotoIds.has(photo.id);
     const isLowRes = stats.lowResPhotoIds.has(photo.id);
-    const isBroken = Boolean(brokenPhotoIds[photo.id]);
+    const isBroken = Boolean(photo.broken);
 
     return (
       <div className="flex items-center gap-1">
@@ -535,12 +526,22 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
               )}
             </div>
 
-            {/* Optimization & Relink */}
+            {/* Optimization & Broken Images Wizard */}
             <div className="pt-3 border-t border-stone-200 space-y-2.5">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-700">
                 <SlidersHorizontal className="w-3.5 h-3.5 text-amber-700" />
-                Library Optimization
+                Library Health &amp; Optimization
               </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setWizardOpen(true)}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-[11px] font-semibold cursor-pointer"
+                title="Scan for broken links on demand and restore missing photos in-place"
+              >
+                <Link2 className="w-3.5 h-3.5 text-amber-700" />
+                Broken Images Wizard…
+              </button>
               <select
                 aria-label="Preview quality preset"
                 value={previewQuality}
@@ -553,26 +554,14 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                 <option value="high">Best Quality (2400px)</option>
               </select>
               {lusterClient.isDesktop() && (
-                <>
-                  <button
-                    type="button"
-                    disabled={busy || activeBook.photos.length === 0}
-                    onClick={() => void handleOptimize()}
-                    className="w-full py-1.5 px-2.5 rounded-lg bg-stone-800 hover:bg-stone-900 disabled:opacity-50 text-white text-[11px] font-medium cursor-pointer"
-                  >
-                    Optimize Previews Now
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleRestoreAllBroken()}
-                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-[11px] font-semibold cursor-pointer"
-                    title="Re-point photo library folder and refresh all thumbnails & previews without losing canvas placements"
-                  >
-                    <Link2 className="w-3.5 h-3.5 text-amber-700" />
-                    Restore All Broken / Relink…
-                  </button>
-                </>
+                <button
+                  type="button"
+                  disabled={busy || activeBook.photos.length === 0}
+                  onClick={() => void handleOptimize()}
+                  className="w-full py-1.5 px-2.5 rounded-lg bg-stone-800 hover:bg-stone-900 disabled:opacity-50 text-white text-[11px] font-medium cursor-pointer"
+                >
+                  Optimize Previews Now
+                </button>
               )}
             </div>
           </aside>
@@ -671,9 +660,9 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                 </div>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                  {filteredPhotos.map((photo) => {
+                  {filteredPhotos.slice(0, visibleLimit).map((photo) => {
                     const isSelected = selectedIds.has(photo.id);
-                    const isBroken = Boolean(brokenPhotoIds[photo.id]);
+                    const isBroken = Boolean(photo.broken);
                     const folderLabel = photo.virtualFolder ?? photo.relativeFolder;
                     return (
                       <div
@@ -712,10 +701,6 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                               alt={photo.filename}
                               loading="lazy"
                               decoding="async"
-                              onError={() => markPhotoBroken(photo.id, true)}
-                              onLoad={() => {
-                                if (brokenPhotoIds[photo.id]) markPhotoBroken(photo.id, false);
-                              }}
                               className="w-full h-full object-cover"
                             />
                           )}
@@ -845,10 +830,25 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                   })}
                 </div>
               )}
+              {filteredPhotos.length > visibleLimit && (
+                <div className="pt-4 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleLimit((n) => n + 100)}
+                    className="px-4 py-2 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-700 cursor-pointer"
+                  >
+                    Load More ({filteredPhotos.length - visibleLimit} remaining)
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
       </div>
+
+      {wizardOpen && (
+        <BrokenImagesWizardModal onClose={() => setWizardOpen(false)} />
+      )}
 
       {/* Delete Confirmation Overlay */}
       {pendingDeleteIds && pendingDeleteIds.length > 0 && (() => {

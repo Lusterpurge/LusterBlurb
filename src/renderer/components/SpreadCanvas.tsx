@@ -75,7 +75,6 @@ export const SpreadCanvas: React.FC = () => {
   const selectSpanned = useBookStore((s) => s.selectSpanned);
   const clearSelection = useBookStore((s) => s.clearSelection);
   const stepZoom = useBookStore((s) => s.stepZoom);
-  const markPhotoBroken = useBookStore((s) => s.markPhotoBroken);
   const addPhotoBoxToPage = useBookStore((s) => s.addPhotoBoxToPage);
   const addTextBoxToPage = useBookStore((s) => s.addTextBoxToPage);
   const addSpannedPhotoToCurrentSpread = useBookStore((s) => s.addSpannedPhotoToCurrentSpread);
@@ -643,7 +642,6 @@ export const SpreadCanvas: React.FC = () => {
                   decoding="async"
                   referrerPolicy="no-referrer"
                   draggable={false}
-                  onError={() => markPhotoBroken(photo.id, true)}
                   className="absolute select-none pointer-events-none max-w-none"
                   style={{
                     left: geom.imgLeft - borderPxNum,

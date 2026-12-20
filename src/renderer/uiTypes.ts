@@ -68,6 +68,7 @@ export interface PhotoAsset {
   virtualFolder?: string;    // User-organized virtual folder inside BookSmith Library Manager
   tags?: string[];           // User tags for filtering/organizing
   sortOrder?: number;        // Optional manual sort order index
+  broken?: boolean;          // Persisted broken-link flag set by manual Broken Images scan
   widthPx: number;
   heightPx: number;
   takenAt: string; // ISO date string from EXIF

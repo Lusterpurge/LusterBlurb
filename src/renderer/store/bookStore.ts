@@ -150,6 +150,8 @@ interface BookStudioState {
   setScrollWheelMode: (mode: ScrollWheelMode) => void;
   setLightboxPhoto: (photoId: string | null) => void;
   markPhotoBroken: (photoId: string, broken: boolean) => void;
+  setBrokenPhotoScanResults: (brokenIds: string[]) => void;
+  batchReplacePhotoAssets: (replacementsByPhotoId: Record<string, PhotoAsset>) => number;
   restoreAllBrokenPhotos: () => Promise<boolean>;
 
   // Book-level edits
@@ -607,15 +609,72 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       return { brokenPhotoIds: next };
     }),
 
+  setBrokenPhotoScanResults: (brokenIds) => {
+    const brokenSet = new Set(brokenIds);
+    const nextMap: Record<string, boolean> = {};
+    for (const id of brokenIds) nextMap[id] = true;
+    set((s) => ({
+      ...commitBookMutation(s, (book) => ({
+        ...book,
+        photos: book.photos.map((p) => ({
+          ...p,
+          broken: brokenSet.has(p.id) ? true : undefined,
+        })),
+      })),
+      brokenPhotoIds: nextMap,
+    }));
+  },
+
+  batchReplacePhotoAssets: (replacementsByPhotoId) => {
+    const keys = Object.keys(replacementsByPhotoId);
+    if (keys.length === 0) return 0;
+    let restoredCount = 0;
+    set((s) => {
+      const nextBroken = { ...s.brokenPhotoIds };
+      const patch = commitBookMutation(s, (book) => ({
+        ...book,
+        photos: book.photos.map((p) => {
+          const rep = replacementsByPhotoId[p.id];
+          if (!rep) return p;
+          restoredCount += 1;
+          delete nextBroken[p.id];
+          return {
+            ...p,
+            filename: rep.filename || p.filename,
+            src: rep.src,
+            previewSrc: rep.previewSrc,
+            thumbnailSrc: rep.thumbnailSrc,
+            quarantinedFile: rep.quarantinedFile ?? p.quarantinedFile,
+            widthPx: rep.widthPx || p.widthPx,
+            heightPx: rep.heightPx || p.heightPx,
+            sizeBytes: rep.sizeBytes ?? p.sizeBytes,
+            fileHash: rep.fileHash || p.fileHash,
+            broken: undefined,
+          };
+        }),
+      }));
+      return {
+        ...patch,
+        brokenPhotoIds: nextBroken,
+      };
+    });
+    return restoredCount;
+  },
+
   restoreAllBrokenPhotos: async () => {
     const book = get().activeBook;
     if (!book) return false;
     await get().relinkPhotoLibrary();
     const updated = get().activeBook;
     if (!updated) return false;
-    // Refresh thumbnails & previews for the relinked library while preserving all canvas placements
     await get().rebuildPreviews(updated.previewQuality ?? 'balanced');
-    set({ brokenPhotoIds: {} });
+    set((s) => ({
+      ...commitBookMutation(s, (b) => ({
+        ...b,
+        photos: b.photos.map((p) => (p.broken ? { ...p, broken: undefined } : p)),
+      })),
+      brokenPhotoIds: {},
+    }));
     return true;
   },
 
@@ -827,6 +886,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
                 heightPx: replacement.heightPx,
                 sizeBytes: replacement.sizeBytes ?? p.sizeBytes,
                 fileHash: replacement.fileHash || p.fileHash,
+                broken: undefined,
               }
             : p
         ),

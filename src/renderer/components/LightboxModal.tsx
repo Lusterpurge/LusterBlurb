@@ -20,11 +20,9 @@ import { lusterClient } from '../client/lusterClient';
 export const LightboxModal: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
   const lightboxPhotoId = useBookStore((s) => s.lightboxPhotoId);
-  const brokenPhotoIds = useBookStore((s) => s.brokenPhotoIds);
   const setLightboxPhoto = useBookStore((s) => s.setLightboxPhoto);
   const deletePhotoFromLibrary = useBookStore((s) => s.deletePhotoFromLibrary);
   const replacePhotoAsset = useBookStore((s) => s.replacePhotoAsset);
-  const markPhotoBroken = useBookStore((s) => s.markPhotoBroken);
 
   const [zoomView, setZoomView] = useState<'fit' | 'actual'>('fit');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -52,7 +50,7 @@ export const LightboxModal: React.FC = () => {
   const usageCount = stats.countByPhotoId[photo.id] ?? 0;
   const isDup = stats.duplicatePhotoIds.has(photo.id);
   const isLowRes = stats.lowResPhotoIds.has(photo.id);
-  const isBroken = Boolean(brokenPhotoIds[photo.id]);
+  const isBroken = Boolean(photo.broken);
   const folderLabel = photo.virtualFolder ?? photo.relativeFolder;
 
   const formattedDate = (() => {
@@ -228,10 +226,6 @@ export const LightboxModal: React.FC = () => {
               src={photo.src}
               alt={photo.filename}
               referrerPolicy="no-referrer"
-              onError={() => markPhotoBroken(photo.id, true)}
-              onLoad={() => {
-                if (brokenPhotoIds[photo.id]) markPhotoBroken(photo.id, false);
-              }}
               onClick={() => setZoomView((v) => (v === 'fit' ? 'actual' : 'fit'))}
               title={zoomView === 'fit' ? 'Click for 100% zoom' : 'Click to fit'}
               className={

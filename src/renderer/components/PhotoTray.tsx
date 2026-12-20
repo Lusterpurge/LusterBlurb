@@ -29,9 +29,7 @@ const ROW_OVERSCAN = 8;
 export const PhotoTray: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
   const importProgress = useBookStore((s) => s.importProgress);
-  const brokenPhotoIds = useBookStore((s) => s.brokenPhotoIds);
   const setLightboxPhoto = useBookStore((s) => s.setLightboxPhoto);
-  const markPhotoBroken = useBookStore((s) => s.markPhotoBroken);
   const cancelImport = useBookStore((s) => s.cancelImport);
 
   const [filter, setFilter] = useState<PhotoFilter>('all');
@@ -115,7 +113,7 @@ export const PhotoTray: React.FC = () => {
 
   if (!activeBook || !stats) return null;
 
-  const brokenCount = activeBook.photos.filter((p) => brokenPhotoIds[p.id]).length;
+  const brokenCount = activeBook.photos.filter((p) => Boolean(p.broken)).length;
   const unusedCount = activeBook.photos.filter(
     (p) => (stats.countByPhotoId[p.id] ?? 0) === 0
   ).length;
@@ -142,7 +140,7 @@ export const PhotoTray: React.FC = () => {
     const count = stats.countByPhotoId[photo.id] ?? 0;
     const isDup = stats.duplicatePhotoIds.has(photo.id);
     const isLowRes = stats.lowResPhotoIds.has(photo.id);
-    const isBroken = Boolean(brokenPhotoIds[photo.id]);
+    const isBroken = Boolean(photo.broken);
 
     return (
       <div
@@ -173,10 +171,6 @@ export const PhotoTray: React.FC = () => {
               decoding="async"
               referrerPolicy="no-referrer"
               draggable={false}
-              onError={() => markPhotoBroken(photo.id, true)}
-              onLoad={() => {
-                if (brokenPhotoIds[photo.id]) markPhotoBroken(photo.id, false);
-              }}
               className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
             />
           )}
