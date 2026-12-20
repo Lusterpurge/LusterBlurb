@@ -12,6 +12,8 @@ import {
   FolderCog,
   ImageOff,
   X,
+  Tag,
+  Copy,
 } from 'lucide-react';
 import type { PhotoAsset } from '../uiTypes';
 import { useBookStore } from '../store/bookStore';
@@ -34,8 +36,9 @@ export const PhotoTray: React.FC = () => {
 
   const [filter, setFilter] = useState<PhotoFilter>('all');
   const [sortBy, setSortBy] = useState<PhotoSort>('oldest');
-  const [viewMode, setViewMode] = useState<'grid' | 'folders'>('grid');
+  const [viewMode, setViewMode] = useState<'grid' | 'folders' | 'tags'>('grid');
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const [collapsedTags, setCollapsedTags] = useState<Record<string, boolean>>({});
   const [libraryModalOpen, setLibraryModalOpen] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -89,6 +92,23 @@ export const PhotoTray: React.FC = () => {
     return Array.from(map.entries()).sort(([a], [b]) => {
       if (a === 'Unfiled') return 1;
       if (b === 'Unfiled') return -1;
+      return a.localeCompare(b);
+    });
+  }, [filteredPhotos]);
+
+  const tagGroups = useMemo(() => {
+    const map = new Map<string, PhotoAsset[]>();
+    for (const p of filteredPhotos) {
+      const tags = p.tags && p.tags.length > 0 ? p.tags : ['Untagged'];
+      for (const t of tags) {
+        const arr = map.get(t);
+        if (arr) arr.push(p);
+        else map.set(t, [p]);
+      }
+    }
+    return Array.from(map.entries()).sort(([a], [b]) => {
+      if (a === 'Untagged') return 1;
+      if (b === 'Untagged') return -1;
       return a.localeCompare(b);
     });
   }, [filteredPhotos]);
@@ -165,7 +185,7 @@ export const PhotoTray: React.FC = () => {
           </span>
         </button>
 
-        {/* Icon-Only Status / Warning Badges */}
+        {/* Icon-Only Status / Warning Badges (Distinct Multi-Placed vs Library Duplicate) */}
         <div className="absolute top-1.5 right-1.5 flex items-center gap-1 pointer-events-none">
           {isBroken && (
             <span
@@ -175,25 +195,29 @@ export const PhotoTray: React.FC = () => {
               <ImageOff className="w-3 h-3" />
             </span>
           )}
-          {count === 1 && !isDup && (
+          {count === 1 && (
             <span
-              title="Used in book"
+              title="Placed once in book"
               className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-xs"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
             </span>
           )}
-          {(count > 1 || isDup) && (
+          {count > 1 && (
             <span
-              title={
-                count > 1
-                  ? `Used ${count} times (duplicate)`
-                  : 'Duplicate image file detected'
-              }
+              title={`Same photo placed ${count} times in book`}
               className="h-5 px-1.5 rounded-full bg-amber-500 text-stone-950 text-[10px] font-bold font-mono-tabular inline-flex items-center gap-0.5 shadow-xs"
             >
               <AlertTriangle className="w-2.5 h-2.5" />
-              {count > 1 ? `${count}×` : '2×'}
+              {count}×
+            </span>
+          )}
+          {isDup && (
+            <span
+              title="Duplicate image file in photo library (imported more than once)"
+              className="w-5 h-5 rounded-full bg-violet-600 text-white flex items-center justify-center shadow-xs"
+            >
+              <Copy className="w-3 h-3" />
             </span>
           )}
           {isLowRes && (
@@ -239,8 +263,18 @@ export const PhotoTray: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setViewMode('folders')}
-              title="Preserve folder structure"
+              onClick={() => {
+                if (viewMode === 'folders') {
+                  // Clicking Folder Tree again toggles Collapse All / Expand All
+                  const anyOpen = folderGroups.some(([name]) => !collapsedFolders[name]);
+                  const next: Record<string, boolean> = {};
+                  for (const [name] of folderGroups) next[name] = anyOpen;
+                  setCollapsedFolders(next);
+                } else {
+                  setViewMode('folders');
+                }
+              }}
+              title="Organize by folders (click again to collapse/expand all)"
               aria-label="Folder tree view"
               className={`p-1 rounded-md cursor-pointer ${
                 viewMode === 'folders'
@@ -249,6 +283,28 @@ export const PhotoTray: React.FC = () => {
               }`}
             >
               <FolderTree className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (viewMode === 'tags') {
+                  const anyOpen = tagGroups.some(([name]) => !collapsedTags[name]);
+                  const next: Record<string, boolean> = {};
+                  for (const [name] of tagGroups) next[name] = anyOpen;
+                  setCollapsedTags(next);
+                } else {
+                  setViewMode('tags');
+                }
+              }}
+              title="Organize by tags (click again to collapse/expand all)"
+              aria-label="Organize by tags view"
+              className={`p-1 rounded-md cursor-pointer ${
+                viewMode === 'tags'
+                  ? 'bg-amber-100 text-amber-900'
+                  : 'text-stone-400 hover:text-stone-700 hover:bg-stone-100'
+              }`}
+            >
+              <Tag className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -408,6 +464,44 @@ export const PhotoTray: React.FC = () => {
                       )}
                       <Folder className="w-3.5 h-3.5 text-amber-700 shrink-0" />
                       <span className="truncate">{folderName}</span>
+                    </span>
+                    <span className="text-[10px] font-mono-tabular text-stone-500">
+                      {items.length}
+                    </span>
+                  </button>
+                  {!collapsed && (
+                    <div className="grid grid-cols-2 gap-2">
+                      {items.map((photo) => renderPhotoCard(photo))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : viewMode === 'tags' ? (
+          <div className="space-y-3">
+            {tagGroups.map(([tagName, items]) => {
+              const collapsed = Boolean(collapsedTags[tagName]);
+              return (
+                <div key={tagName} className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedTags((prev) => ({
+                        ...prev,
+                        [tagName]: !prev[tagName],
+                      }))
+                    }
+                    className="w-full flex items-center justify-between px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200/70 text-xs font-semibold text-stone-700 cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5 truncate">
+                      {collapsed ? (
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <Tag className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                      <span className="truncate">{tagName}</span>
                     </span>
                     <span className="text-[10px] font-mono-tabular text-stone-500">
                       {items.length}

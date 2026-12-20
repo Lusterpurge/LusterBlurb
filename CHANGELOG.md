@@ -1,5 +1,14 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.6u] - 2026-12-20
+### Fixed & Improved
+- **Restore All Broken Images:** Added **Restore All Broken / Relink…** in `PhotoLibraryModal.tsx` (`restoreAllBrokenPhotos` in `bookStore.ts`) to re-point the photo library folder and refresh all thumbnails/previews at once while preserving every canvas placement.
+- **Distinct Duplicate Indicators:** Separated **Same Photo Placed Multiple Times** (amber `2×`/`3×` alert badge) from **Duplicate File in Library** (violet `Copy` badge) across `PhotoTray.tsx`, `PhotoLibraryModal.tsx`, and `LightboxModal.tsx`.
+- **Photo Tray Organization:** Clicking the **Folder Tree** icon again now toggles **Expand All / Collapse All** folders, and added a 3rd **Organize by Tags** view (also supporting Expand/Collapse All).
+- **Library Manager Safety & Multi-Select:** Added a Delete confirmation dialog (warning when placed photos are affected) and **Shift+Click** range selection (plus Ctrl/Cmd+Click toggle) in `PhotoLibraryModal.tsx`.
+- **Accurate DPI Below 100% Zoom, Double-Click Recenter & Smooth 60fps Dragging:** Fixed `computeEffectiveDpi` in `blurbSpecs.ts` for `zoom < 1.0`, added double-click on placed photos to recenter, and moved transient pan/move/resize frames to local component state (committing once on `pointerup` and deferring shadow paint during pan) for silky-smooth dragging.
+- **Magnetic Smart Alignment Guides:** Moving or resizing photo/text boxes now magnetically snaps to sibling element edges & centers (rose guide lines) as well as page margins & centers (amber guide lines).
+
 ## [0.2.5a] - 2026-12-20
 ### Added
 - **3-Phase UI/UX Overhaul — Milestone C (Photo Library Manager, Free Photo Positioning & Canvas Navigation):**

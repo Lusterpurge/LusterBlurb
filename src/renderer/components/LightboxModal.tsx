@@ -283,10 +283,16 @@ export const LightboxModal: React.FC = () => {
             ) : (
               <span className="text-stone-400">Not placed yet</span>
             )}
-            {(isDup || usageCount > 1) && (
+            {usageCount > 1 && (
               <span className="inline-flex items-center gap-1 text-amber-400 font-medium">
                 <AlertTriangle className="w-3.5 h-3.5" />
-                {usageCount > 1 ? `Duplicate placement (${usageCount}×)` : 'Duplicate file detected'}
+                Placed {usageCount}× in book
+              </span>
+            )}
+            {isDup && (
+              <span className="inline-flex items-center gap-1 text-violet-400 font-medium">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                Duplicate file in library
               </span>
             )}
             {isLowRes && (

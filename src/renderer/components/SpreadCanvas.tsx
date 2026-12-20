@@ -91,7 +91,26 @@ export const SpreadCanvas: React.FC = () => {
   const [stageSize, setStageSize] = useState({ width: 880, height: 580 });
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [dragHoverTarget, setDragHoverTarget] = useState<string | null>(null);
-  const [snapGuide, setSnapGuide] = useState<{ pageId: string; xIn?: number | null; yIn?: number | null } | null>(null);
+  const [snapGuide, setSnapGuide] = useState<{
+    pageId: string;
+    xIn?: number | null;
+    yIn?: number | null;
+    xIsSibling?: boolean;
+    yIsSibling?: boolean;
+  } | null>(null);
+  const [livePan, setLivePan] = useState<{
+    pageId: string;
+    elementId: string;
+    panX: number;
+    panY: number;
+  } | null>(null);
+  const [liveRect, setLiveRect] = useState<{
+    pageId: string;
+    elementId: string;
+    rect: RectInches;
+  } | null>(null);
+  const livePanRef = useRef(livePan);
+  const liveRectRef = useRef(liveRect);
   const interactionRef = useRef<DragInteraction | null>(null);
 
   useEffect(() => {
@@ -164,15 +183,14 @@ export const SpreadCanvas: React.FC = () => {
         const boxHPx = Math.max(20, drag.startRect.height * effectivePpi);
         const nextPanX = Math.max(-100, Math.min(100, drag.startPanX + (dxPx / boxWPx) * 100));
         const nextPanY = Math.max(-100, Math.min(100, drag.startPanY + (dyPx / boxHPx) * 100));
-        updateElement(
-          drag.pageId,
-          drag.elementId,
-          (el) =>
-            el.type === 'photo'
-              ? { ...el, panX: Math.round(nextPanX), panY: Math.round(nextPanY) }
-              : el,
-          true
-        );
+        const nextLive = {
+          pageId: drag.pageId,
+          elementId: drag.elementId,
+          panX: Math.round(nextPanX),
+          panY: Math.round(nextPanY),
+        };
+        livePanRef.current = nextLive;
+        setLivePan(nextLive);
         return;
       }
 
@@ -192,88 +210,153 @@ export const SpreadCanvas: React.FC = () => {
       const dyIn = dyPx / effectivePpi;
       const wIn = format.trimWidthIn;
       const hIn = format.trimHeightIn;
-      const snapTargetsX = [0, format.safeMarginIn, format.gutterSafeIn, wIn / 2, wIn - format.safeMarginIn, wIn - format.gutterSafeIn, wIn];
-      const snapTargetsY = [0, format.safeMarginIn, hIn / 2, hIn - format.safeMarginIn, hIn];
+      const pageSnapX = [0, format.safeMarginIn, format.gutterSafeIn, wIn / 2, wIn - format.safeMarginIn, wIn - format.gutterSafeIn, wIn];
+      const pageSnapY = [0, format.safeMarginIn, hIn / 2, hIn - format.safeMarginIn, hIn];
+
+      // Gather sibling element edges & centers for magnetic smart alignment guides
+      const currentPage = activeBook.pages.find((p) => p.id === drag.pageId);
+      const siblingSnapX: number[] = [];
+      const siblingSnapY: number[] = [];
+      if (currentPage) {
+        for (const other of currentPage.elements) {
+          if (other.id === drag.elementId) continue;
+          siblingSnapX.push(
+            other.rect.x,
+            other.rect.x + other.rect.width / 2,
+            other.rect.x + other.rect.width
+          );
+          siblingSnapY.push(
+            other.rect.y,
+            other.rect.y + other.rect.height / 2,
+            other.rect.y + other.rect.height
+          );
+        }
+      }
+      const snapTargetsX = [...siblingSnapX, ...pageSnapX];
+      const snapTargetsY = [...siblingSnapY, ...pageSnapY];
 
       if (drag.kind === 'move') {
         const rawX = Math.max(-format.bleedIn, Math.min(wIn - drag.startRect.width + format.bleedIn, drag.startRect.x + dxIn));
         const rawY = Math.max(-format.bleedIn, Math.min(hIn - drag.startRect.height + format.bleedIn, drag.startRect.y + dyIn));
 
         const snappedLeft = snapValueIn(rawX, snapTargetsX);
+        const snappedCenterX = snapValueIn(rawX + drag.startRect.width / 2, snapTargetsX);
         const snappedRight = snapValueIn(rawX + drag.startRect.width, snapTargetsX);
         let finalX = rawX;
         let guideX: number | null = null;
         if (snappedLeft.snappedTo !== null) {
           finalX = snappedLeft.value;
           guideX = snappedLeft.snappedTo;
+        } else if (snappedCenterX.snappedTo !== null) {
+          finalX = snappedCenterX.value - drag.startRect.width / 2;
+          guideX = snappedCenterX.snappedTo;
         } else if (snappedRight.snappedTo !== null) {
           finalX = snappedRight.value - drag.startRect.width;
           guideX = snappedRight.snappedTo;
         }
 
         const snappedTop = snapValueIn(rawY, snapTargetsY);
+        const snappedCenterY = snapValueIn(rawY + drag.startRect.height / 2, snapTargetsY);
         const snappedBottom = snapValueIn(rawY + drag.startRect.height, snapTargetsY);
         let finalY = rawY;
         let guideY: number | null = null;
         if (snappedTop.snappedTo !== null) {
           finalY = snappedTop.value;
           guideY = snappedTop.snappedTo;
+        } else if (snappedCenterY.snappedTo !== null) {
+          finalY = snappedCenterY.value - drag.startRect.height / 2;
+          guideY = snappedCenterY.snappedTo;
         } else if (snappedBottom.snappedTo !== null) {
           finalY = snappedBottom.value - drag.startRect.height;
           guideY = snappedBottom.snappedTo;
         }
 
-        setSnapGuide({ pageId: drag.pageId, xIn: guideX, yIn: guideY });
-        updateElementRect(
-          drag.pageId,
-          drag.elementId,
-          {
+        const xIsSibling = guideX !== null && siblingSnapX.some((v) => Math.abs(v - guideX!) < 0.002);
+        const yIsSibling = guideY !== null && siblingSnapY.some((v) => Math.abs(v - guideY!) < 0.002);
+        setSnapGuide({ pageId: drag.pageId, xIn: guideX, yIn: guideY, xIsSibling, yIsSibling });
+
+        const nextLiveRect = {
+          pageId: drag.pageId,
+          elementId: drag.elementId,
+          rect: {
             ...drag.startRect,
             x: Number(finalX.toFixed(3)),
             y: Number(finalY.toFixed(3)),
           },
-          false
-        );
+        };
+        liveRectRef.current = nextLiveRect;
+        setLiveRect(nextLiveRect);
       } else if (drag.kind === 'resize' && drag.corner) {
         const minSize = 0.6;
         let { x, y, width, height } = drag.startRect;
+        let guideX: number | null = null;
+        let guideY: number | null = null;
 
         if (drag.corner.includes('e')) {
           const rightSnap = snapValueIn(x + Math.max(minSize, width + dxIn), snapTargetsX);
           width = Math.max(minSize, rightSnap.value - x);
+          if (rightSnap.snappedTo !== null) guideX = rightSnap.snappedTo;
         }
         if (drag.corner.includes('w')) {
           const newX = Math.min(x + width - minSize, x + dxIn);
           const leftSnap = snapValueIn(newX, snapTargetsX);
           width = width + (x - leftSnap.value);
           x = leftSnap.value;
+          if (leftSnap.snappedTo !== null) guideX = leftSnap.snappedTo;
         }
         if (drag.corner.includes('s')) {
           const bottomSnap = snapValueIn(y + Math.max(minSize, height + dyIn), snapTargetsY);
           height = Math.max(minSize, bottomSnap.value - y);
+          if (bottomSnap.snappedTo !== null) guideY = bottomSnap.snappedTo;
         }
         if (drag.corner.includes('n')) {
           const newY = Math.min(y + height - minSize, y + dyIn);
           const topSnap = snapValueIn(newY, snapTargetsY);
           height = height + (y - topSnap.value);
           y = topSnap.value;
+          if (topSnap.snappedTo !== null) guideY = topSnap.snappedTo;
         }
 
-        updateElementRect(
-          drag.pageId,
-          drag.elementId,
-          {
+        const xIsSibling = guideX !== null && siblingSnapX.some((v) => Math.abs(v - guideX!) < 0.002);
+        const yIsSibling = guideY !== null && siblingSnapY.some((v) => Math.abs(v - guideY!) < 0.002);
+        setSnapGuide({ pageId: drag.pageId, xIn: guideX, yIn: guideY, xIsSibling, yIsSibling });
+
+        const nextLiveRect = {
+          pageId: drag.pageId,
+          elementId: drag.elementId,
+          rect: {
             x: Number(x.toFixed(3)),
             y: Number(y.toFixed(3)),
             width: Number(Math.max(minSize, width).toFixed(3)),
             height: Number(Math.max(minSize, height).toFixed(3)),
           },
-          false
-        );
+        };
+        liveRectRef.current = nextLiveRect;
+        setLiveRect(nextLiveRect);
       }
     };
 
     const handlePointerUp = () => {
+      if (livePanRef.current) {
+        const committed = livePanRef.current;
+        livePanRef.current = null;
+        setLivePan(null);
+        updateElement(
+          committed.pageId,
+          committed.elementId,
+          (el) =>
+            el.type === 'photo'
+              ? { ...el, panX: committed.panX, panY: committed.panY }
+              : el,
+          false
+        );
+      }
+      if (liveRectRef.current) {
+        const committed = liveRectRef.current;
+        liveRectRef.current = null;
+        setLiveRect(null);
+        updateElementRect(committed.pageId, committed.elementId, committed.rect, true);
+      }
       if (interactionRef.current) {
         interactionRef.current = null;
         setSnapGuide(null);
@@ -404,10 +487,14 @@ export const SpreadCanvas: React.FC = () => {
     const frameLocked = isFrameMoveLocked(activeBook.locks, page, el);
     const photoLocked = isPhotoContentLocked(activeBook.locks, page, el);
     const textLocked = isTextContentLocked(activeBook.locks, page, el);
-    const leftPx = el.rect.x * effectivePpi;
-    const topPx = el.rect.y * effectivePpi;
-    const widthPx = el.rect.width * effectivePpi;
-    const heightPx = el.rect.height * effectivePpi;
+    const activeRect =
+      liveRect && liveRect.pageId === page.id && liveRect.elementId === el.id
+        ? liveRect.rect
+        : el.rect;
+    const leftPx = activeRect.x * effectivePpi;
+    const topPx = activeRect.y * effectivePpi;
+    const widthPx = activeRect.width * effectivePpi;
+    const heightPx = activeRect.height * effectivePpi;
 
     const startBoxDrag = (
       e: React.PointerEvent,
@@ -433,7 +520,11 @@ export const SpreadCanvas: React.FC = () => {
 
     if (el.type === 'photo') {
       const photo = el.photoId ? photoMap.get(el.photoId) : null;
-      const dpi = computeEffectiveDpi(photo, el.rect, el.zoom, el.rotation);
+      const isPanningThis =
+        livePan !== null && livePan.pageId === page.id && livePan.elementId === el.id;
+      const activePanX = isPanningThis ? livePan!.panX : el.panX;
+      const activePanY = isPanningThis ? livePan!.panY : el.panY;
+      const dpi = computeEffectiveDpi(photo, activeRect, el.zoom, el.rotation);
       const photoUsageCount = photo && usageStats ? usageStats.countByPhotoId[photo.id] ?? 0 : 0;
       const isDuplicateOnCanvas = photoUsageCount > 1;
       const isDropHover = dragHoverTarget === `${page.id}:${el.id}`;
@@ -442,12 +533,14 @@ export const SpreadCanvas: React.FC = () => {
       const outerRadiusPx = radiusPxNum > 0 ? `${radiusPxNum}px` : undefined;
       const innerRadiusPx =
         radiusPxNum > 0 ? `${Math.max(0, radiusPxNum - borderPxNum)}px` : undefined;
-      const shadowCss =
-        el.shadow === 'lifted'
-          ? '0 10px 22px -4px rgba(28, 25, 23, 0.35)'
-          : el.shadow === 'soft'
-          ? '0 4px 12px -2px rgba(28, 25, 23, 0.22)'
-          : undefined;
+      // Defer heavy shadow rendering during active pointer pan for 60-120fps responsiveness
+      const shadowCss = isPanningThis
+        ? undefined
+        : el.shadow === 'lifted'
+        ? '0 10px 22px -4px rgba(28, 25, 23, 0.35)'
+        : el.shadow === 'soft'
+        ? '0 4px 12px -2px rgba(28, 25, 23, 0.22)'
+        : undefined;
 
       const geom = photo
         ? computeVisiblePhotoGeometry(
@@ -456,8 +549,8 @@ export const SpreadCanvas: React.FC = () => {
             photo.widthPx,
             photo.heightPx,
             el.zoom,
-            el.panX,
-            el.panY,
+            activePanX,
+            activePanY,
             el.rotation
           )
         : null;
@@ -473,6 +566,17 @@ export const SpreadCanvas: React.FC = () => {
             height: heightPx,
           }}
           onPointerDown={(e) => startBoxDrag(e, photo ? 'pan' : 'move')}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            if (!photo || photoLocked) return;
+            // Double-click recenters photo inside the box (fitting box edges cleanly when zoom >= 1)
+            updateElement(
+              page.id,
+              el.id,
+              (item) => (item.type === 'photo' ? { ...item, panX: 0, panY: 0 } : item),
+              false
+            );
+          }}
           onClick={(e) => {
             e.stopPropagation();
             selectElement(page.id, el.id);
@@ -1061,18 +1165,22 @@ export const SpreadCanvas: React.FC = () => {
           </div>
         )}
 
-        {/* Snap-to-Margin Live Guide Lines */}
+        {/* Snap-to-Margin & Sibling Smart Alignment Guide Lines */}
         {snapGuide && snapGuide.pageId === page.id && (
           <div className="absolute inset-0 pointer-events-none z-35">
             {snapGuide.xIn !== null && snapGuide.xIn !== undefined && (
               <div
-                className="absolute top-0 bottom-0 w-px bg-amber-500"
+                className={`absolute top-0 bottom-0 w-px ${
+                  snapGuide.xIsSibling ? 'bg-rose-500' : 'bg-amber-500'
+                }`}
                 style={{ left: snapGuide.xIn * effectivePpi }}
               />
             )}
             {snapGuide.yIn !== null && snapGuide.yIn !== undefined && (
               <div
-                className="absolute left-0 right-0 h-px bg-amber-500"
+                className={`absolute left-0 right-0 h-px ${
+                  snapGuide.yIsSibling ? 'bg-rose-500' : 'bg-amber-500'
+                }`}
                 style={{ top: snapGuide.yIn * effectivePpi }}
               />
             )}

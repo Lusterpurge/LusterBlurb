@@ -150,6 +150,7 @@ interface BookStudioState {
   setScrollWheelMode: (mode: ScrollWheelMode) => void;
   setLightboxPhoto: (photoId: string | null) => void;
   markPhotoBroken: (photoId: string, broken: boolean) => void;
+  restoreAllBrokenPhotos: () => Promise<boolean>;
 
   // Book-level edits
   setStudioPhase: (phase: StudioPhase) => void;
@@ -605,6 +606,18 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       else delete next[photoId];
       return { brokenPhotoIds: next };
     }),
+
+  restoreAllBrokenPhotos: async () => {
+    const book = get().activeBook;
+    if (!book) return false;
+    await get().relinkPhotoLibrary();
+    const updated = get().activeBook;
+    if (!updated) return false;
+    // Refresh thumbnails & previews for the relinked library while preserving all canvas placements
+    await get().rebuildPreviews(updated.previewQuality ?? 'balanced');
+    set({ brokenPhotoIds: {} });
+    return true;
+  },
 
   setStudioPhase: (phase) => set({ studioPhase: phase }),
 

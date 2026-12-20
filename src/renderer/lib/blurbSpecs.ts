@@ -203,8 +203,8 @@ export function computeCoverDimensions(book: Pick<BookProject, 'formatId' | 'cov
 }
 
 /**
- * Computes effective print DPI for a placed photo accounting for object-cover scaling,
- * user zoom factor (1.0x - 3.0x), and 90°/270° rotation.
+ * Computes effective print DPI for a placed photo accounting for cover scaling (zoom >= 1),
+ * contain scaling (zoom < 1, when photo is shrunk inside the frame), and 90°/270° rotation.
  */
 export function computeEffectiveDpi(
   photo: Pick<PhotoAsset, 'widthPx' | 'heightPx'> | undefined | null,
@@ -212,7 +212,7 @@ export function computeEffectiveDpi(
   zoom = 1,
   rotation: RotationDegrees = 0
 ): DpiMeasurement {
-  if (!photo || rect.width <= 0 || rect.height <= 0) {
+  if (!photo || rect.width <= 0 || rect.height <= 0 || photo.widthPx <= 0 || photo.heightPx <= 0) {
     return { dpi: 0, rating: 'empty', label: 'No Photo' };
   }
 
@@ -220,25 +220,12 @@ export function computeEffectiveDpi(
   const srcW = rotated ? photo.heightPx : photo.widthPx;
   const srcH = rotated ? photo.widthPx : photo.heightPx;
 
-  const boxAspect = rect.width / rect.height;
-  const imgAspect = srcW / srcH;
+  const safeZoom = Math.max(0.05, zoom);
+  const coverInPerPx = Math.max(rect.width / srcW, rect.height / srcH);
+  const containInPerPx = Math.min(rect.width / srcW, rect.height / srcH);
+  const inchesPerPx = safeZoom < 1 ? containInPerPx * safeZoom : coverInPerPx * safeZoom;
 
-  // In object-fit: cover, the limiting dimension maps the full box dimension
-  let visiblePixelsW: number;
-  let visiblePixelsH: number;
-  if (imgAspect > boxAspect) {
-    // Image is wider than box -> height fills box, width is cropped
-    visiblePixelsH = srcH / Math.max(1, zoom);
-    visiblePixelsW = visiblePixelsH * boxAspect;
-  } else {
-    // Image is taller than box -> width fills box, height is cropped
-    visiblePixelsW = srcW / Math.max(1, zoom);
-    visiblePixelsH = visiblePixelsW / boxAspect;
-  }
-
-  const dpiW = visiblePixelsW / rect.width;
-  const dpiH = visiblePixelsH / rect.height;
-  const dpi = Math.round(Math.min(dpiW, dpiH));
+  const dpi = Math.round(1 / inchesPerPx);
 
   if (dpi >= 300) {
     return { dpi, rating: 'great', label: 'Great' };

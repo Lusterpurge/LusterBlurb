@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { computeEffectiveDpi } from '../src/renderer/lib/blurbSpecs';
 import {
   clonePageWithFreshIds,
   computeVisiblePhotoGeometry,
@@ -185,5 +186,18 @@ describe('Milestone C — Free Photo Positioning, Visible-Portion Borders & Marg
     // Violates outer left margin when x=0.1
     const edgeText: TextBoxElement = { ...text, rect: { x: 0.1, y: 2.0, width: 2, height: 0.5 } };
     expect(hasSafeMarginViolation(edgeText, 10, 8, 0.375, 0.5, 'left')).toBe(true);
+  });
+
+  it('computes accurate effective DPI when zoomed below 100% (shrunk smaller than box)', () => {
+    // 1200x900 photo in 4x3 in box: 300 DPI at 1x, 600 DPI at 0.5x, 150 DPI at 2x
+    const at1x = computeEffectiveDpi({ widthPx: 1200, heightPx: 900 }, { width: 4, height: 3 }, 1, 0);
+    const atHalf = computeEffectiveDpi({ widthPx: 1200, heightPx: 900 }, { width: 4, height: 3 }, 0.5, 0);
+    const at2x = computeEffectiveDpi({ widthPx: 1200, heightPx: 900 }, { width: 4, height: 3 }, 2, 0);
+
+    expect(at1x.dpi).toBe(300);
+    expect(atHalf.dpi).toBe(600);
+    expect(atHalf.rating).toBe('great');
+    expect(at2x.dpi).toBe(150);
+    expect(at2x.rating).toBe('low');
   });
 });

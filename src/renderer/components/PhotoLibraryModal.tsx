@@ -16,6 +16,7 @@ import {
   GripVertical,
   FolderInput,
   Link2,
+  Copy,
 } from 'lucide-react';
 import type { PhotoAsset, PreviewQuality } from '../uiTypes';
 import { useBookStore } from '../store/bookStore';
@@ -26,7 +27,7 @@ interface PhotoLibraryModalProps {
   onClose: () => void;
 }
 
-type LibraryView = 'all' | 'broken' | 'unused' | 'duplicates' | 'low-res';
+type LibraryView = 'all' | 'broken' | 'unused' | 'multi-placed' | 'library-dups' | 'low-res';
 
 export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose }) => {
   const activeBook = useBookStore((s) => s.activeBook);
@@ -43,19 +44,21 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
   const setLightboxPhoto = useBookStore((s) => s.setLightboxPhoto);
   const setPreviewQuality = useBookStore((s) => s.setPreviewQuality);
   const rebuildPreviews = useBookStore((s) => s.rebuildPreviews);
-  const relinkPhotoLibrary = useBookStore((s) => s.relinkPhotoLibrary);
+  const restoreAllBrokenPhotos = useBookStore((s) => s.restoreAllBrokenPhotos);
 
   const [view, setView] = useState<LibraryView>('all');
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
   const [newFolderName, setNewFolderName] = useState('');
   const [newTagInput, setNewTagInput] = useState('');
   const [editingTagPhotoId, setEditingTagPhotoId] = useState<string | null>(null);
   const [dragPhotoId, setDragPhotoId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const lastSelectedIdRef = useRef<string | null>(null);
   const restoreTargetIdRef = useRef<string | null>(null);
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const filesInputRef = useRef<HTMLInputElement>(null);
@@ -95,9 +98,11 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
     if (!activeBook || !stats) return [];
     const q = searchQuery.trim().toLowerCase();
     return activeBook.photos.filter((p) => {
+      const count = stats.countByPhotoId[p.id] ?? 0;
       if (view === 'broken' && !brokenPhotoIds[p.id]) return false;
-      if (view === 'unused' && (stats.countByPhotoId[p.id] ?? 0) > 0) return false;
-      if (view === 'duplicates' && !stats.duplicatePhotoIds.has(p.id)) return false;
+      if (view === 'unused' && count > 0) return false;
+      if (view === 'multi-placed' && count <= 1) return false;
+      if (view === 'library-dups' && !stats.duplicatePhotoIds.has(p.id)) return false;
       if (view === 'low-res' && !stats.lowResPhotoIds.has(p.id)) return false;
 
       if (selectedFolder !== null) {
@@ -120,13 +125,31 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
 
   const previewQuality: PreviewQuality = activeBook.previewQuality ?? 'balanced';
 
-  const toggleSelect = (id: string) => {
+  const handleSelectPhoto = (id: string, e?: React.MouseEvent | React.ChangeEvent) => {
+    const shiftKey = Boolean(e && 'shiftKey' in e && e.shiftKey);
+    if (shiftKey && lastSelectedIdRef.current) {
+      const idxA = filteredPhotos.findIndex((p) => p.id === lastSelectedIdRef.current);
+      const idxB = filteredPhotos.findIndex((p) => p.id === id);
+      if (idxA >= 0 && idxB >= 0) {
+        const [start, end] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          for (let i = start; i <= end; i++) {
+            next.add(filteredPhotos[i].id);
+          }
+          return next;
+        });
+        lastSelectedIdRef.current = id;
+        return;
+      }
+    }
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
+    lastSelectedIdRef.current = id;
   };
 
   const handleImport = async (mode: 'folder' | 'files') => {
@@ -202,16 +225,31 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
     setNewTagInput('');
   };
 
-  const handleBatchDelete = () => {
-    if (selectedIds.size === 0) return;
-    for (const id of selectedIds) {
+  const handleRestoreAllBroken = async () => {
+    setBusy(true);
+    try {
+      await restoreAllBrokenPhotos();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmAndDelete = () => {
+    if (!pendingDeleteIds || pendingDeleteIds.length === 0) return;
+    for (const id of pendingDeleteIds) {
       deletePhotoFromLibrary(id);
     }
-    setSelectedIds(new Set());
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of pendingDeleteIds) next.delete(id);
+      return next;
+    });
+    setPendingDeleteIds(null);
   };
 
   const renderStatusIcons = (photo: PhotoAsset) => {
     const usageCount = stats.countByPhotoId[photo.id] ?? 0;
+    const isLibraryDup = stats.duplicatePhotoIds.has(photo.id);
     const isLowRes = stats.lowResPhotoIds.has(photo.id);
     const isBroken = Boolean(brokenPhotoIds[photo.id]);
 
@@ -227,7 +265,7 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
         )}
         {usageCount === 1 && (
           <span
-            title="Used once in book"
+            title="Placed once in book"
             className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-xs"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
@@ -235,11 +273,19 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
         )}
         {usageCount > 1 && (
           <span
-            title={`Used ${usageCount} times (duplicate placement)`}
+            title={`Same photo placed ${usageCount} times in book`}
             className="h-5 px-1.5 rounded-full bg-amber-500 text-stone-950 text-[10px] font-bold font-mono-tabular inline-flex items-center gap-0.5 shadow-xs"
           >
             <AlertTriangle className="w-2.5 h-2.5" />
             {usageCount}×
+          </span>
+        )}
+        {isLibraryDup && (
+          <span
+            title="Duplicate file in library (imported more than once)"
+            className="w-5 h-5 rounded-full bg-violet-600 text-white flex items-center justify-center shadow-xs"
+          >
+            <Copy className="w-3 h-3" />
           </span>
         )}
         {isLowRes && (
@@ -340,7 +386,8 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                 [
                   { id: 'all', label: 'All Photos', count: activeBook.photos.length },
                   { id: 'unused', label: 'Unused', count: activeBook.photos.filter((p) => (stats.countByPhotoId[p.id] ?? 0) === 0).length },
-                  { id: 'duplicates', label: 'Duplicates', count: stats.duplicatePhotoIds.size },
+                  { id: 'multi-placed', label: 'Placed 2×+', count: activeBook.photos.filter((p) => (stats.countByPhotoId[p.id] ?? 0) > 1).length },
+                  { id: 'library-dups', label: 'Library Duplicates', count: stats.duplicatePhotoIds.size },
                   { id: 'low-res', label: 'Low Resolution', count: stats.lowResPhotoIds.size },
                   { id: 'broken', label: 'Broken Links', count: brokenCount },
                 ] as const
@@ -518,11 +565,12 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void relinkPhotoLibrary()}
-                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 text-stone-700 text-[11px] font-medium cursor-pointer"
+                    onClick={() => void handleRestoreAllBroken()}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-[11px] font-semibold cursor-pointer"
+                    title="Re-point photo library folder and refresh all thumbnails & previews without losing canvas placements"
                   >
                     <Link2 className="w-3.5 h-3.5 text-amber-700" />
-                    Relink Photo Folder…
+                    Restore All Broken / Relink…
                   </button>
                 </>
               )}
@@ -592,7 +640,7 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                   </div>
                   <button
                     type="button"
-                    onClick={handleBatchDelete}
+                    onClick={() => setPendingDeleteIds(Array.from(selectedIds))}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-medium cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -608,7 +656,7 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                 </div>
               ) : (
                 <span className="text-[11px] text-stone-400">
-                  Drag cards to rearrange order · Click checkbox to organize into folders or tags
+                  Shift+Click to select a range · Drag cards to rearrange order
                 </span>
               )}
             </div>
@@ -631,6 +679,12 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                       <div
                         key={photo.id}
                         draggable
+                        onClick={(e) => {
+                          if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                            e.preventDefault();
+                            handleSelectPhoto(photo.id, e);
+                          }
+                        }}
                         onDragStart={() => setDragPhotoId(photo.id)}
                         onDragOver={(e) => e.preventDefault()}
                         onDrop={() => {
@@ -671,7 +725,11 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                             <input
                               type="checkbox"
                               checked={isSelected}
-                              onChange={() => toggleSelect(photo.id)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSelectPhoto(photo.id, e);
+                              }}
+                              onChange={() => {}}
                               aria-label={`Select ${photo.filename}`}
                               className="w-4 h-4 accent-amber-700 cursor-pointer rounded"
                             />
@@ -709,7 +767,10 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
                             <button
                               type="button"
                               title="Delete photo from library"
-                              onClick={() => deletePhotoFromLibrary(photo.id)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPendingDeleteIds([photo.id]);
+                              }}
                               className="p-1 rounded-md bg-red-600/90 hover:bg-red-700 text-white cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -788,6 +849,67 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
           </div>
         </div>
       </div>
+
+      {/* Delete Confirmation Overlay */}
+      {pendingDeleteIds && pendingDeleteIds.length > 0 && (() => {
+        const placedCount = pendingDeleteIds.filter(
+          (id) => (stats.countByPhotoId[id] ?? 0) > 0
+        ).length;
+        return (
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            className="fixed inset-0 z-60 bg-stone-950/60 flex items-center justify-center p-4"
+            onClick={() => setPendingDeleteIds(null)}
+          >
+            <div
+              className="bg-white rounded-2xl border border-stone-200 shadow-2xl max-w-md w-full p-5 space-y-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <span className="w-9 h-9 rounded-full bg-red-100 text-red-700 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </span>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-semibold text-stone-900">
+                    Delete {pendingDeleteIds.length}{' '}
+                    {pendingDeleteIds.length === 1 ? 'photo' : 'photos'} from library?
+                  </h3>
+                  <p className="text-xs text-stone-600 leading-relaxed">
+                    {placedCount > 0 ? (
+                      <>
+                        <strong>
+                          {placedCount} {placedCount === 1 ? 'photo is' : 'photos are'} currently
+                          placed in your book
+                        </strong>{' '}
+                        and will be cleared from those frames. You can undo with Ctrl+Z.
+                      </>
+                    ) : (
+                      'These photos will be removed from this book’s library. You can undo with Ctrl+Z.'
+                    )}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteIds(null)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium text-stone-600 hover:bg-stone-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmAndDelete}
+                  className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Delete {pendingDeleteIds.length === 1 ? 'Photo' : `${pendingDeleteIds.length} Photos`}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
