@@ -48,6 +48,21 @@ import {
   generateAutoFillPages,
   PAGE_TEMPLATES,
 } from '../lib/themesAndTemplates';
+import {
+  classifySpreadPhotoRect,
+  getPageSide,
+  getSpreadPageIdsForPage,
+  mirrorMarginSlots,
+  mirrorPageForSideChange,
+  reconcilePagesAfterParityShift,
+  reconcileSpannedPhotosForPages,
+} from '../lib/pageMirroring';
+import {
+  applyPageTemplateDefinition,
+  applySpreadTemplateDefinition,
+  getTemplateDefinitionById,
+  instantiatePageTemplate,
+} from '../lib/templateRegistry';
 import { CreateBookInput, lusterClient } from '../client/lusterClient';
 
 export const MAX_HISTORY = 30;
@@ -213,7 +228,9 @@ interface BookStudioState {
   updatePageSection: (pageId: string, section: Exclude<SectionType, 'cover'>) => void;
   updateSubsectionTitle: (pageId: string, title: string) => void;
   setTocAutoUpdate: (pageId: string, auto: boolean) => void;
+  setAutoMirrorTemplates: (enabled: boolean) => void;
   applyTemplateToPage: (pageId: string, templateId: string, scope?: ApplyScope) => void;
+  applySpreadTemplate: (leftPageId: string, rightPageId: string, templateId: string) => void;
   applyCustomLayoutToPage: (pageId: string, layoutId: string) => void;
   saveCurrentPageAsCustomLayout: (pageId: string, name: string) => void;
   updatePageBackground: (pageId: string, patch: Partial<PageBackground>, scope?: ApplyScope) => void;
@@ -227,6 +244,11 @@ interface BookStudioState {
     patch: Partial<PhotoBoxElement> | Partial<TextBoxElement>,
     scope: ApplyScope
   ) => void;
+  applySpannedStyleToScope: (
+    spannedId: string,
+    patch: Partial<Pick<PhotoBoxElement, 'borderWidthIn' | 'borderColor' | 'cornerRadiusIn' | 'shadow'>>,
+    scope: ApplyScope
+  ) => void;
 
   // Granular Lock actions
   updateBookLocks: (patch: Partial<BookLockState>) => void;
@@ -234,6 +256,7 @@ interface BookStudioState {
   toggleElementLock: (pageId: string, elementId: string) => void;
   setFrameLockScope: (pageId: string, locked: boolean, scope: ApplyScope) => void;
   setElementLockScope: (pageId: string, elementId: string, locked: boolean, scope: ApplyScope) => void;
+  setSpannedLockScope: (spannedId: string, locked: boolean, scope: ApplyScope) => void;
 
   // Element & Spanned Photo actions
   addPhotoBoxToPage: (pageId: string) => void;
@@ -243,6 +266,12 @@ interface BookStudioState {
   assignPhotoToSpanned: (spannedId: string, photoId: string | null) => void;
   updateElement: (pageId: string, elementId: string, updater: (el: PageElement) => PageElement, skipHistory?: boolean) => void;
   updateElementRect: (pageId: string, elementId: string, rect: RectInches, commitHistory?: boolean) => void;
+  commitPhotoBoxSpreadRect: (
+    source: { kind: 'page'; pageId: string; elementId: string } | { kind: 'spanned'; spannedId: string },
+    spreadRect: RectInches,
+    leftPageId: string,
+    rightPageId: string
+  ) => void;
   updateSpanned: (spannedId: string, patch: Partial<SpannedPhotoElement>, skipHistory?: boolean) => void;
   unlinkCaptionFromPhoto: (pageId: string, photoBoxId: string) => void;
   deleteElement: (pageId: string, elementId: string, includeLinkedCaption?: boolean) => void;
@@ -788,6 +817,10 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       commitBookMutation(s, (book) => {
         const nextTheme = BOOK_THEMES[themeId];
         const targetPage = pageId ? book.pages.find((p) => p.id === pageId) : null;
+        const spreadPageIds =
+          pageId && scope === 'spread'
+            ? getSpreadPageIdsForPage(book.pages, pageId)
+            : new Set<string>();
         return {
           ...book,
           themeId: scope === 'book' ? themeId : book.themeId,
@@ -797,6 +830,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
                 ? true
                 : scope === 'section'
                 ? Boolean(targetPage && page.section === targetPage.section)
+                : scope === 'spread'
+                ? spreadPageIds.has(page.id)
                 : Boolean(pageId && page.id === pageId);
             if (!matches) return page;
             return {
@@ -859,6 +894,9 @@ export const useBookStore = create<BookStudioState>((set, get) => {
           elements: page.elements.map((el) =>
             el.type === 'photo' && el.photoId === photoId ? { ...el, photoId: null } : el
           ),
+          stashedPhotos: page.stashedPhotos
+            ? page.stashedPhotos.filter((st) => st.photoId !== photoId)
+            : undefined,
         })),
       }));
       const nextBroken = { ...s.brokenPhotoIds };
@@ -1184,22 +1222,47 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     if (!book) return;
     const format = BLURB_FORMATS[book.formatId];
     const theme = BOOK_THEMES[book.themeId];
+    const mirrorElements = book.autoMirrorTemplates !== false;
 
     const defaultTemplateMap: Record<Exclude<SectionType, 'cover'>, string> = {
       copyright: 'copyright-classic',
       'about-author': 'about-author-portrait',
       toc: 'toc-editorial',
-      index: 'toc-editorial',
+      index: 'index-columns',
       subsection: 'subsection-centered',
       body: 'blank-canvas',
       misc: 'blank-canvas',
     };
 
     const targetTemplateId = blank ? 'blank-canvas' : defaultTemplateMap[section];
+    const tplDef =
+      getTemplateDefinitionById(targetTemplateId) ??
+      getTemplateDefinitionById('blank-canvas');
     const template =
       PAGE_TEMPLATES.find((t) => t.id === targetTemplateId) ??
       PAGE_TEMPLATES.find((t) => t.id === 'blank-canvas') ??
       PAGE_TEMPLATES[0];
+
+    const insertIdx = (() => {
+      const idx = insertAfterPageId
+        ? book.pages.findIndex((p) => p.id === insertAfterPageId)
+        : book.pages.length - 1;
+      return idx >= 0 ? idx + 1 : book.pages.length;
+    })();
+    const newSide = getPageSide(insertIdx);
+    const instantiated = tplDef
+      ? instantiatePageTemplate(
+          tplDef,
+          format.trimWidthIn,
+          format.trimHeightIn,
+          theme,
+          newSide,
+          mirrorElements
+        )
+      : {
+          elements: template.buildElements(format.trimWidthIn, format.trimHeightIn, theme),
+          pageFlourishes: undefined,
+        };
 
     const newPage: BookPage = {
       id: createElementId('pg'),
@@ -1220,7 +1283,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         siderEnabled: false,
         siderText: '',
       },
-      elements: template.buildElements(format.trimWidthIn, format.trimHeightIn, theme).map((el) =>
+      marginSlots: instantiated.pageFlourishes,
+      elements: instantiated.elements.map((el) =>
         section === 'subsection' && el.type === 'text' && el.role === 'title'
           ? { ...el, content: 'New Chapter' }
           : el
@@ -1232,9 +1296,19 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         const idx = insertAfterPageId
           ? b.pages.findIndex((p) => p.id === insertAfterPageId)
           : b.pages.length - 1;
-        const nextPages = [...b.pages];
-        nextPages.splice(idx >= 0 ? idx + 1 : nextPages.length, 0, newPage);
-        return { ...b, pages: nextPages };
+        const rawPages = [...b.pages];
+        rawPages.splice(idx >= 0 ? idx + 1 : rawPages.length, 0, newPage);
+        const reconciledPages = reconcilePagesAfterParityShift(
+          b.pages,
+          rawPages,
+          format.trimWidthIn,
+          b.autoMirrorTemplates !== false
+        );
+        return {
+          ...b,
+          pages: reconciledPages,
+          spannedPhotos: reconcileSpannedPhotosForPages(b.spannedPhotos, reconciledPages),
+        };
       });
       const updatedPages = patch.activeBook?.pages ?? book.pages;
       return {
@@ -1282,9 +1356,19 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         const idx = insertAfterPageId
           ? b.pages.findIndex((p) => p.id === insertAfterPageId)
           : b.pages.length - 1;
-        const nextPages = [...b.pages];
-        nextPages.splice(idx >= 0 ? idx + 1 : nextPages.length, 0, leftNew, rightNew);
-        return { ...b, pages: nextPages };
+        const rawPages = [...b.pages];
+        rawPages.splice(idx >= 0 ? idx + 1 : rawPages.length, 0, leftNew, rightNew);
+        const reconciledPages = reconcilePagesAfterParityShift(
+          b.pages,
+          rawPages,
+          format.trimWidthIn,
+          b.autoMirrorTemplates !== false
+        );
+        return {
+          ...b,
+          pages: reconciledPages,
+          spannedPhotos: reconcileSpannedPhotosForPages(b.spannedPhotos, reconciledPages),
+        };
       });
       const updatedPages = patch.activeBook?.pages ?? book.pages;
       return {
@@ -1302,15 +1386,34 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     const state = get();
     const book = state.activeBook;
     if (!book) return;
-    const target = book.pages.find((p) => p.id === pageId);
-    if (!target) return;
-    const copy = clonePageWithFreshIds(target);
+    const sourceIdx = book.pages.findIndex((p) => p.id === pageId);
+    if (sourceIdx < 0) return;
+    const format = BLURB_FORMATS[book.formatId];
+    const target = book.pages[sourceIdx];
+    const rawCopy = clonePageWithFreshIds(target);
+    const insertIdx = sourceIdx + 1;
+    // Duplicate lands on the immediately adjacent side (opposite parity of source)
+    const copy =
+      getPageSide(sourceIdx) !== getPageSide(insertIdx)
+        ? mirrorPageForSideChange(rawCopy, format.trimWidthIn, book.autoMirrorTemplates !== false)
+        : rawCopy;
+
     set((s) => {
       const patch = commitBookMutation(s, (b) => {
         const idx = b.pages.findIndex((p) => p.id === pageId);
-        const nextPages = [...b.pages];
-        nextPages.splice(idx >= 0 ? idx + 1 : nextPages.length, 0, copy);
-        return { ...b, pages: nextPages };
+        const rawPages = [...b.pages];
+        rawPages.splice(idx >= 0 ? idx + 1 : rawPages.length, 0, copy);
+        const reconciledPages = reconcilePagesAfterParityShift(
+          b.pages,
+          rawPages,
+          format.trimWidthIn,
+          b.autoMirrorTemplates !== false
+        );
+        return {
+          ...b,
+          pages: reconciledPages,
+          spannedPhotos: reconcileSpannedPhotosForPages(b.spannedPhotos, reconciledPages),
+        };
       });
       const updatedPages = patch.activeBook?.pages ?? book.pages;
       return {
@@ -1327,6 +1430,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     const state = get();
     const book = state.activeBook;
     if (!book) return;
+    const format = BLURB_FORMATS[book.formatId];
     const sourceIds = [leftPageId, rightPageId].filter((id): id is string => Boolean(id));
     if (sourceIds.length === 0) return;
     const copies = sourceIds
@@ -1338,9 +1442,19 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     set((s) => {
       const patch = commitBookMutation(s, (b) => {
         const idx = b.pages.findIndex((p) => p.id === insertAfterId);
-        const nextPages = [...b.pages];
-        nextPages.splice(idx >= 0 ? idx + 1 : nextPages.length, 0, ...copies);
-        return { ...b, pages: nextPages };
+        const rawPages = [...b.pages];
+        rawPages.splice(idx >= 0 ? idx + 1 : rawPages.length, 0, ...copies);
+        const reconciledPages = reconcilePagesAfterParityShift(
+          b.pages,
+          rawPages,
+          format.trimWidthIn,
+          b.autoMirrorTemplates !== false
+        );
+        return {
+          ...b,
+          pages: reconciledPages,
+          spannedPhotos: reconcileSpannedPhotosForPages(b.spannedPhotos, reconciledPages),
+        };
       });
       const updatedPages = patch.activeBook?.pages ?? book.pages;
       return {
@@ -1356,14 +1470,22 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   deletePage: (pageId) => {
     const state = get();
     if (!state.activeBook || state.activeBook.pages.length <= 2) return;
+    const format = BLURB_FORMATS[state.activeBook.formatId];
     set((s) => {
-      const patch = commitBookMutation(s, (b) => ({
-        ...b,
-        pages: b.pages.filter((p) => p.id !== pageId),
-        spannedPhotos: b.spannedPhotos.filter(
-          (sp) => sp.leftPageId !== pageId && sp.rightPageId !== pageId
-        ),
-      }));
+      const patch = commitBookMutation(s, (b) => {
+        const rawPages = b.pages.filter((p) => p.id !== pageId);
+        const reconciledPages = reconcilePagesAfterParityShift(
+          b.pages,
+          rawPages,
+          format.trimWidthIn,
+          b.autoMirrorTemplates !== false
+        );
+        return {
+          ...b,
+          pages: reconciledPages,
+          spannedPhotos: reconcileSpannedPhotosForPages(b.spannedPhotos, reconciledPages),
+        };
+      });
       const remaining = patch.activeBook?.pages ?? [];
       const fallback = remaining[0] ?? null;
       return {
@@ -1380,18 +1502,26 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     const state = get();
     const book = state.activeBook;
     if (!book) return;
+    const format = BLURB_FORMATS[book.formatId];
     const idsToRemove = new Set(
       [leftPageId, rightPageId].filter((id): id is string => Boolean(id))
     );
     if (idsToRemove.size === 0 || book.pages.length - idsToRemove.size < 2) return;
     set((s) => {
-      const patch = commitBookMutation(s, (b) => ({
-        ...b,
-        pages: b.pages.filter((p) => !idsToRemove.has(p.id)),
-        spannedPhotos: b.spannedPhotos.filter(
-          (sp) => !idsToRemove.has(sp.leftPageId) && !idsToRemove.has(sp.rightPageId)
-        ),
-      }));
+      const patch = commitBookMutation(s, (b) => {
+        const rawPages = b.pages.filter((p) => !idsToRemove.has(p.id));
+        const reconciledPages = reconcilePagesAfterParityShift(
+          b.pages,
+          rawPages,
+          format.trimWidthIn,
+          b.autoMirrorTemplates !== false
+        );
+        return {
+          ...b,
+          pages: reconciledPages,
+          spannedPhotos: reconcileSpannedPhotosForPages(b.spannedPhotos, reconciledPages),
+        };
+      });
       const remaining = patch.activeBook?.pages ?? [];
       const fallback = remaining[0] ?? null;
       return {
@@ -1416,10 +1546,21 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         ) {
           return b;
         }
-        const nextPages = [...b.pages];
-        const [moved] = nextPages.splice(fromIndex, 1);
-        nextPages.splice(toIndex, 0, moved);
-        return { ...b, pages: nextPages };
+        const format = BLURB_FORMATS[b.formatId];
+        const rawPages = [...b.pages];
+        const [moved] = rawPages.splice(fromIndex, 1);
+        rawPages.splice(toIndex, 0, moved);
+        const reconciledPages = reconcilePagesAfterParityShift(
+          b.pages,
+          rawPages,
+          format.trimWidthIn,
+          b.autoMirrorTemplates !== false
+        );
+        return {
+          ...b,
+          pages: reconciledPages,
+          spannedPhotos: reconcileSpannedPhotosForPages(b.spannedPhotos, reconciledPages),
+        };
       })
     );
   },
@@ -1492,36 +1633,91 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       }))
     ),
 
+  setAutoMirrorTemplates: (enabled) =>
+    set((s) =>
+      commitBookMutation(s, (book) => ({
+        ...book,
+        autoMirrorTemplates: enabled,
+      }))
+    ),
+
   applyTemplateToPage: (pageId, templateId, scope = 'page') =>
     set((s) =>
       commitBookMutation(s, (book) => {
-        const template = PAGE_TEMPLATES.find((t) => t.id === templateId);
-        if (!template) return book;
+        const def = getTemplateDefinitionById(templateId);
+        const legacyTpl = PAGE_TEMPLATES.find((t) => t.id === templateId);
+        if (!def && !legacyTpl) return book;
         const targetPage = book.pages.find((p) => p.id === pageId);
         if (!targetPage) return book;
         const format = BLURB_FORMATS[book.formatId];
         const theme = BOOK_THEMES[book.themeId];
+        const mirrorElements = book.autoMirrorTemplates !== false;
+        const spreadPageIds =
+          scope === 'spread' ? getSpreadPageIdsForPage(book.pages, pageId) : new Set<string>();
         return {
           ...book,
-          pages: book.pages.map((page) => {
+          pages: book.pages.map((page, pageIdx) => {
             const matches =
               scope === 'book'
                 ? page.section === 'body' || page.id === pageId
                 : scope === 'section'
                 ? page.section === targetPage.section
+                : scope === 'spread'
+                ? spreadPageIds.has(page.id)
                 : page.id === pageId;
             if (!matches || page.locked) return page;
+            const side = getPageSide(pageIdx);
+            if (def && def.scope === 'page') {
+              return applyPageTemplateDefinition(
+                page,
+                def,
+                format.trimWidthIn,
+                format.trimHeightIn,
+                theme,
+                side,
+                mirrorElements
+              );
+            }
             return applyTemplatePreservingPhotos(
               page,
-              template,
+              legacyTpl!,
               format.trimWidthIn,
               format.trimHeightIn,
-              theme
+              theme,
+              side,
+              mirrorElements
             );
           }),
         };
       })
     ),
+
+  applySpreadTemplate: (leftPageId, rightPageId, templateId) =>
+    set((s) => {
+      const patch = commitBookMutation(s, (book) => {
+        const def = getTemplateDefinitionById(templateId);
+        if (!def || def.scope !== 'spread') return book;
+        const leftPage = book.pages.find((p) => p.id === leftPageId);
+        const rightPage = book.pages.find((p) => p.id === rightPageId);
+        if (!leftPage || !rightPage || leftPage.locked || rightPage.locked) return book;
+        const format = BLURB_FORMATS[book.formatId];
+        const theme = BOOK_THEMES[book.themeId];
+        return applySpreadTemplateDefinition(
+          book,
+          leftPageId,
+          rightPageId,
+          def,
+          format.trimWidthIn,
+          format.trimHeightIn,
+          theme
+        );
+      });
+      return {
+        ...patch,
+        selectedElementId: null,
+        selectedSpannedId: null,
+      };
+    }),
 
   applyCustomLayoutToPage: (pageId, layoutId) =>
     set((s) =>
@@ -1623,6 +1819,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     set((s) =>
       commitBookMutation(s, (book) => {
         const targetPage = book.pages.find((p) => p.id === pageId);
+        const spreadPageIds =
+          scope === 'spread' ? getSpreadPageIdsForPage(book.pages, pageId) : new Set<string>();
         return {
           ...book,
           pages: book.pages.map((p) => {
@@ -1631,6 +1829,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
                 ? true
                 : scope === 'section'
                 ? Boolean(targetPage && p.section === targetPage.section)
+                : scope === 'spread'
+                ? spreadPageIds.has(p.id)
                 : p.id === pageId;
             return matches ? { ...p, background: { ...p.background, ...patch } } : p;
           }),
@@ -1642,6 +1842,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     set((s) =>
       commitBookMutation(s, (book) => {
         const targetPage = book.pages.find((p) => p.id === pageId);
+        const spreadPageIds =
+          scope === 'spread' ? getSpreadPageIdsForPage(book.pages, pageId) : new Set<string>();
         return {
           ...book,
           pages: book.pages.map((p) => {
@@ -1650,6 +1852,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
                 ? true
                 : scope === 'section'
                 ? Boolean(targetPage && p.section === targetPage.section)
+                : scope === 'spread'
+                ? spreadPageIds.has(p.id)
                 : p.id === pageId;
             return matches ? { ...p, pageNumber: { ...p.pageNumber, ...patch } } : p;
           }),
@@ -1661,6 +1865,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     set((s) =>
       commitBookMutation(s, (book) => {
         const targetPage = book.pages.find((p) => p.id === pageId);
+        const spreadPageIds =
+          scope === 'spread' ? getSpreadPageIdsForPage(book.pages, pageId) : new Set<string>();
         return {
           ...book,
           pages: book.pages.map((p) => {
@@ -1669,6 +1875,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
                 ? true
                 : scope === 'section'
                 ? Boolean(targetPage && p.section === targetPage.section)
+                : scope === 'spread'
+                ? spreadPageIds.has(p.id)
                 : p.id === pageId;
             return matches ? { ...p, strips: { ...p.strips, ...patch } } : p;
           }),
@@ -1679,19 +1887,30 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   applyMarginSlotsToScope: (pageId, marginSlots, scope) =>
     set((s) =>
       commitBookMutation(s, (book) => {
-        const targetPage = book.pages.find((p) => p.id === pageId);
+        const targetIdx = book.pages.findIndex((p) => p.id === pageId);
+        const targetPage = targetIdx >= 0 ? book.pages[targetIdx] : undefined;
+        const targetSide = targetIdx >= 0 ? getPageSide(targetIdx) : 'right';
+        const spreadPageIds =
+          scope === 'spread' ? getSpreadPageIdsForPage(book.pages, pageId) : new Set<string>();
         const clonedSlots: PageMarginSlots = JSON.parse(JSON.stringify(marginSlots));
+        const oppositeSlots: PageMarginSlots = mirrorMarginSlots(clonedSlots) ?? {};
         return {
           ...book,
           defaultMarginSlots: scope === 'book' ? clonedSlots : book.defaultMarginSlots,
-          pages: book.pages.map((p) => {
+          pages: book.pages.map((p, idx) => {
             const matches =
               scope === 'book'
                 ? true
                 : scope === 'section'
                 ? Boolean(targetPage && p.section === targetPage.section)
+                : scope === 'spread'
+                ? spreadPageIds.has(p.id)
                 : p.id === pageId;
-            return matches ? { ...p, marginSlots: JSON.parse(JSON.stringify(clonedSlots)) } : p;
+            if (!matches) return p;
+            // Page-level flourishes & corner chrome always mirror across Left/Right sides
+            const slotsForPage =
+              getPageSide(idx) === targetSide ? clonedSlots : oppositeSlots;
+            return { ...p, marginSlots: JSON.parse(JSON.stringify(slotsForPage)) };
           }),
         };
       })
@@ -1701,6 +1920,23 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     set((s) =>
       commitBookMutation(s, (book) => {
         const targetPage = book.pages.find((p) => p.id === pageId);
+        const spreadPageIds =
+          scope === 'spread' ? getSpreadPageIdsForPage(book.pages, pageId) : new Set<string>();
+        const sectionPageIds = new Set(
+          targetPage
+            ? book.pages.filter((p) => p.section === targetPage.section).map((p) => p.id)
+            : []
+        );
+        const photoStylePatch =
+          elementType === 'photo'
+            ? (patch as Partial<
+                Pick<
+                  PhotoBoxElement,
+                  'borderWidthIn' | 'borderColor' | 'cornerRadiusIn' | 'shadow'
+                >
+              >)
+            : null;
+
         return {
           ...book,
           pages: book.pages.map((p) => {
@@ -1709,6 +1945,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
                 ? true
                 : scope === 'section'
                 ? Boolean(targetPage && p.section === targetPage.section)
+                : scope === 'spread'
+                ? spreadPageIds.has(p.id)
                 : p.id === pageId;
             if (!pageMatches) return p;
             return {
@@ -1720,6 +1958,63 @@ export const useBookStore = create<BookStudioState>((set, get) => {
               }),
             };
           }),
+          spannedPhotos:
+            photoStylePatch && scope !== 'page'
+              ? book.spannedPhotos.map((sp) => {
+                  const matches =
+                    scope === 'book' ||
+                    (scope === 'spread'
+                      ? spreadPageIds.has(sp.leftPageId) || spreadPageIds.has(sp.rightPageId)
+                      : sectionPageIds.has(sp.leftPageId) || sectionPageIds.has(sp.rightPageId));
+                  return matches ? { ...sp, ...photoStylePatch } : sp;
+                })
+              : book.spannedPhotos,
+        };
+      })
+    ),
+
+  applySpannedStyleToScope: (spannedId, patch, scope) =>
+    set((s) =>
+      commitBookMutation(s, (book) => {
+        const targetSpan = book.spannedPhotos.find((sp) => sp.id === spannedId);
+        if (!targetSpan) return book;
+        const leftPage = book.pages.find((p) => p.id === targetSpan.leftPageId);
+        const section = leftPage?.section ?? 'body';
+        const spreadPageIds = new Set([targetSpan.leftPageId, targetSpan.rightPageId]);
+        const sectionPageIds = new Set(
+          book.pages.filter((p) => p.section === section).map((p) => p.id)
+        );
+        return {
+          ...book,
+          spannedPhotos: book.spannedPhotos.map((sp) => {
+            const matches =
+              scope === 'book'
+                ? true
+                : scope === 'section'
+                ? sectionPageIds.has(sp.leftPageId) || sectionPageIds.has(sp.rightPageId)
+                : scope === 'spread'
+                ? spreadPageIds.has(sp.leftPageId) || spreadPageIds.has(sp.rightPageId)
+                : sp.id === spannedId;
+            return matches ? { ...sp, ...patch } : sp;
+          }),
+          pages:
+            scope === 'page'
+              ? book.pages
+              : book.pages.map((p) => {
+                  const matches =
+                    scope === 'book'
+                      ? true
+                      : scope === 'spread'
+                      ? spreadPageIds.has(p.id)
+                      : p.section === section;
+                  if (!matches) return p;
+                  return {
+                    ...p,
+                    elements: p.elements.map((el) =>
+                      el.type === 'photo' ? { ...el, ...patch } : el
+                    ),
+                  };
+                }),
         };
       })
     ),
@@ -1769,6 +2064,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     set((s) =>
       commitBookMutation(s, (book) => {
         const targetPage = book.pages.find((p) => p.id === pageId);
+        const spreadPageIds =
+          scope === 'spread' ? getSpreadPageIdsForPage(book.pages, pageId) : new Set<string>();
         return {
           ...book,
           // Clear legacy global lockAllFrames so per-page/section unlocking always works cleanly
@@ -1779,6 +2076,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
                 ? true
                 : scope === 'section'
                 ? Boolean(targetPage && p.section === targetPage.section)
+                : scope === 'spread'
+                ? spreadPageIds.has(p.id)
                 : p.id === pageId;
             return matches ? { ...p, framesLocked: locked, locked: locked ? p.locked : false } : p;
           }),
@@ -1793,6 +2092,13 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         const targetEl = targetPage?.elements.find((e) => e.id === elementId);
         if (!targetEl) return book;
         const targetType = targetEl.type;
+        const spreadPageIds =
+          scope === 'spread' ? getSpreadPageIdsForPage(book.pages, pageId) : new Set<string>();
+        const sectionPageIds = new Set(
+          targetPage
+            ? book.pages.filter((p) => p.section === targetPage.section).map((p) => p.id)
+            : []
+        );
         return {
           ...book,
           // Clear legacy global type lock for this type so partial unlocks always work cleanly
@@ -1809,6 +2115,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
                 ? true
                 : scope === 'section'
                 ? Boolean(targetPage && p.section === targetPage.section)
+                : scope === 'spread'
+                ? spreadPageIds.has(p.id)
                 : p.id === pageId;
             if (!pageMatches) return p;
             return {
@@ -1820,6 +2128,64 @@ export const useBookStore = create<BookStudioState>((set, get) => {
               }),
             };
           }),
+          spannedPhotos:
+            targetType === 'photo' && scope !== 'page'
+              ? book.spannedPhotos.map((sp) => {
+                  const matches =
+                    scope === 'book' ||
+                    (scope === 'spread'
+                      ? spreadPageIds.has(sp.leftPageId) || spreadPageIds.has(sp.rightPageId)
+                      : sectionPageIds.has(sp.leftPageId) || sectionPageIds.has(sp.rightPageId));
+                  return matches ? { ...sp, locked } : sp;
+                })
+              : book.spannedPhotos,
+        };
+      })
+    ),
+
+  setSpannedLockScope: (spannedId, locked, scope) =>
+    set((s) =>
+      commitBookMutation(s, (book) => {
+        const targetSpan = book.spannedPhotos.find((sp) => sp.id === spannedId);
+        if (!targetSpan) return book;
+        const leftPage = book.pages.find((p) => p.id === targetSpan.leftPageId);
+        const section = leftPage?.section ?? 'body';
+        const spreadPageIds = new Set([targetSpan.leftPageId, targetSpan.rightPageId]);
+        const sectionPageIds = new Set(
+          book.pages.filter((p) => p.section === section).map((p) => p.id)
+        );
+        return {
+          ...book,
+          locks: book.locks ? { ...book.locks, lockAllPhotos: false } : undefined,
+          spannedPhotos: book.spannedPhotos.map((sp) => {
+            const matches =
+              scope === 'book'
+                ? true
+                : scope === 'section'
+                ? sectionPageIds.has(sp.leftPageId) || sectionPageIds.has(sp.rightPageId)
+                : scope === 'spread'
+                ? spreadPageIds.has(sp.leftPageId) || spreadPageIds.has(sp.rightPageId)
+                : sp.id === spannedId;
+            return matches ? { ...sp, locked } : sp;
+          }),
+          pages:
+            scope === 'page'
+              ? book.pages
+              : book.pages.map((p) => {
+                  const matches =
+                    scope === 'book'
+                      ? true
+                      : scope === 'spread'
+                      ? spreadPageIds.has(p.id)
+                      : p.section === section;
+                  if (!matches) return p;
+                  return {
+                    ...p,
+                    elements: p.elements.map((el) =>
+                      el.type === 'photo' ? { ...el, locked } : el
+                    ),
+                  };
+                }),
         };
       })
     ),
@@ -2023,6 +2389,199 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       )
     ),
 
+  commitPhotoBoxSpreadRect: (source, spreadRect, leftPageId, rightPageId) => {
+    set((s) => {
+      const book = s.activeBook;
+      if (!book) return {};
+      const format = BLURB_FORMATS[book.formatId];
+      const trimW = format.trimWidthIn;
+      const targetSide = classifySpreadPhotoRect(spreadRect, trimW);
+
+      const round = (n: number) => Number(n.toFixed(3));
+      const toLocalRect = (side: 'left' | 'right'): RectInches => {
+        const rawX = side === 'left' ? spreadRect.x : spreadRect.x - trimW;
+        return {
+          x: round(Math.max(-format.bleedIn, Math.min(trimW - 0.25, rawX))),
+          y: round(spreadRect.y),
+          width: round(Math.max(0.5, Math.min(trimW + format.bleedIn * 2, spreadRect.width))),
+          height: round(Math.max(0.5, spreadRect.height)),
+        };
+      };
+
+      if (source.kind === 'page') {
+        const srcPage = book.pages.find((p) => p.id === source.pageId);
+        const srcEl = srcPage?.elements.find(
+          (e): e is PhotoBoxElement => e.id === source.elementId && e.type === 'photo'
+        );
+        if (!srcPage || !srcEl) return {};
+
+        const isStayingSamePage =
+          (targetSide === 'left' && source.pageId === leftPageId) ||
+          (targetSide === 'right' && source.pageId === rightPageId);
+
+        if (isStayingSamePage) {
+          const localRect = toLocalRect(targetSide);
+          return commitBookMutation(s, (b) => ({
+            ...b,
+            pages: b.pages.map((p) =>
+              p.id === source.pageId
+                ? {
+                    ...p,
+                    elements: p.elements.map((el) =>
+                      el.id === source.elementId ? { ...el, rect: localRect } : el
+                    ),
+                  }
+                : p
+            ),
+          }));
+        }
+
+        if (targetSide === 'spanned') {
+          const newSpan: SpannedPhotoElement = {
+            id: createElementId('span'),
+            type: 'spanned-photo',
+            leftPageId,
+            rightPageId,
+            rect: {
+              x: round(spreadRect.x),
+              y: round(spreadRect.y),
+              width: round(spreadRect.width),
+              height: round(spreadRect.height),
+            },
+            photoId: srcEl.photoId,
+            zoom: srcEl.zoom,
+            panX: srcEl.panX,
+            panY: srcEl.panY,
+            rotation: srcEl.rotation,
+            borderWidthIn: srcEl.borderWidthIn,
+            borderColor: srcEl.borderColor,
+            cornerRadiusIn: srcEl.cornerRadiusIn,
+            shadow: srcEl.shadow,
+            locked: srcEl.locked,
+          };
+          const patch = commitBookMutation(s, (b) => ({
+            ...b,
+            pages: b.pages.map((p) =>
+              p.id === source.pageId
+                ? {
+                    ...p,
+                    elements: p.elements
+                      .filter((el) => el.id !== source.elementId)
+                      .map((el) =>
+                        el.type === 'text' && el.linkedPhotoBoxId === source.elementId
+                          ? { ...el, linkedPhotoBoxId: undefined }
+                          : el
+                      ),
+                  }
+                : p
+            ),
+            spannedPhotos: [...b.spannedPhotos, newSpan],
+          }));
+          return {
+            ...patch,
+            selectedElementId: null,
+            selectedSpannedId: newSpan.id,
+            inspectorTab: 'element',
+          };
+        }
+
+        // Moving cleanly from Left page -> Right page (or vice versa)
+        const destPageId = targetSide === 'left' ? leftPageId : rightPageId;
+        const movedBox: PhotoBoxElement = {
+          ...srcEl,
+          rect: toLocalRect(targetSide),
+          linkedCaptionId: undefined,
+        };
+        const patch = commitBookMutation(s, (b) => ({
+          ...b,
+          pages: b.pages.map((p) => {
+            if (p.id === source.pageId) {
+              return {
+                ...p,
+                elements: p.elements
+                  .filter((el) => el.id !== source.elementId)
+                  .map((el) =>
+                    el.type === 'text' && el.linkedPhotoBoxId === source.elementId
+                      ? { ...el, linkedPhotoBoxId: undefined }
+                      : el
+                  ),
+              };
+            }
+            if (p.id === destPageId) {
+              return {
+                ...p,
+                elements: [...p.elements, movedBox],
+              };
+            }
+            return p;
+          }),
+        }));
+        return {
+          ...patch,
+          activePageId: destPageId,
+          selectedElementId: movedBox.id,
+          selectedSpannedId: null,
+          inspectorTab: 'element',
+        };
+      }
+
+      // Source is a SpannedPhotoElement
+      const srcSpan = book.spannedPhotos.find((sp) => sp.id === source.spannedId);
+      if (!srcSpan) return {};
+
+      if (targetSide === 'spanned') {
+        return commitBookMutation(s, (b) => ({
+          ...b,
+          spannedPhotos: b.spannedPhotos.map((sp) =>
+            sp.id === source.spannedId
+              ? {
+                  ...sp,
+                  rect: {
+                    x: round(spreadRect.x),
+                    y: round(spreadRect.y),
+                    width: round(spreadRect.width),
+                    height: round(spreadRect.height),
+                  },
+                }
+              : sp
+          ),
+        }));
+      }
+
+      // Re-attach Spanned photo onto Left or Right page
+      const destPageId = targetSide === 'left' ? leftPageId : rightPageId;
+      const demotedBox: PhotoBoxElement = {
+        id: createElementId('ph'),
+        type: 'photo',
+        rect: toLocalRect(targetSide),
+        photoId: srcSpan.photoId,
+        zoom: srcSpan.zoom,
+        panX: srcSpan.panX,
+        panY: srcSpan.panY,
+        rotation: srcSpan.rotation,
+        borderWidthIn: srcSpan.borderWidthIn,
+        borderColor: srcSpan.borderColor,
+        cornerRadiusIn: srcSpan.cornerRadiusIn,
+        shadow: srcSpan.shadow,
+        locked: srcSpan.locked,
+      };
+      const patch = commitBookMutation(s, (b) => ({
+        ...b,
+        spannedPhotos: b.spannedPhotos.filter((sp) => sp.id !== source.spannedId),
+        pages: b.pages.map((p) =>
+          p.id === destPageId ? { ...p, elements: [...p.elements, demotedBox] } : p
+        ),
+      }));
+      return {
+        ...patch,
+        activePageId: destPageId,
+        selectedElementId: demotedBox.id,
+        selectedSpannedId: null,
+        inspectorTab: 'element',
+      };
+    });
+  },
+
   updateSpanned: (spannedId, patch, skipHistory = false) =>
     set((s) =>
       commitBookMutation(
@@ -2033,7 +2592,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
             sp.id === spannedId ? { ...sp, ...patch } : sp
           ),
         }),
-        skipHistory
+        skipHistory,
+        `span:${spannedId}`
       )
     ),
 
@@ -2132,25 +2692,40 @@ export const useBookStore = create<BookStudioState>((set, get) => {
 
     if (chosen.length === 0) return 0;
 
+    const lastIsMisc =
+      book.pages.length > 1 && book.pages[book.pages.length - 1].section === 'misc';
+    const insertStartIdx = lastIsMisc ? book.pages.length - 1 : book.pages.length;
+    const format = BLURB_FORMATS[book.formatId];
+
     const generated = generateAutoFillPages(
       chosen,
       book.formatId,
       book.themeId,
       density,
-      includeCaptions
+      includeCaptions,
+      insertStartIdx,
+      book.autoMirrorTemplates !== false
     );
 
     set((s) => {
       const patch = commitBookMutation(s, (b) => {
-        // Insert before final misc/colophon page if present, else append
-        const lastIsMisc = b.pages.length > 1 && b.pages[b.pages.length - 1].section === 'misc';
-        const nextPages = [...b.pages];
+        const rawPages = [...b.pages];
         if (lastIsMisc) {
-          nextPages.splice(nextPages.length - 1, 0, ...generated);
+          rawPages.splice(rawPages.length - 1, 0, ...generated);
         } else {
-          nextPages.push(...generated);
+          rawPages.push(...generated);
         }
-        return { ...b, pages: nextPages };
+        const reconciledPages = reconcilePagesAfterParityShift(
+          b.pages,
+          rawPages,
+          format.trimWidthIn,
+          b.autoMirrorTemplates !== false
+        );
+        return {
+          ...b,
+          pages: reconciledPages,
+          spannedPhotos: reconcileSpannedPhotosForPages(b.spannedPhotos, reconciledPages),
+        };
       });
       const firstNew = generated[0];
       const nextPages = patch.activeBook?.pages ?? book.pages;

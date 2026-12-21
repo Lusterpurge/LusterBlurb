@@ -24,28 +24,38 @@ import {
   Unlock,
   Sparkles,
   ChevronDown,
+  ArrowLeftRight,
 } from 'lucide-react';
 import type {
   ApplyScope,
   BackgroundMode,
-  PageTemplate,
+  PhotoBoxElement,
+  PhotoShadowStyle,
+  RectInches,
   RotationDegrees,
   SectionType,
+  TemplateScope,
+  TemplateStyleId,
   TextAlign,
   ThemeId,
 } from '../uiTypes';
 import {
   BLURB_FORMATS,
+  buildSpreads,
   computeEffectiveDpi,
   COVER_TYPE_LABELS,
   SECTION_LABELS,
 } from '../lib/blurbSpecs';
 import { isTextContentLocked } from '../lib/editingHelpers';
+import { getPageSide } from '../lib/pageMirroring';
 import {
-  BOOK_THEMES,
-  CURATED_FONTS,
-  getTemplatesForSection,
-} from '../lib/themesAndTemplates';
+  filterTemplates,
+  getAllTemplateStyles,
+  instantiatePageTemplate,
+  instantiateSpreadTemplate,
+  type TemplateDefinition,
+} from '../lib/templateRegistry';
+import { BOOK_THEMES, CURATED_FONTS } from '../lib/themesAndTemplates';
 import { useBookStore } from '../store/bookStore';
 import { ColorSwatchPicker } from './ColorSwatchPicker';
 
@@ -71,12 +81,14 @@ const SOLID_BG_SWATCHES = ['#FDFCFA', '#F9F5EE', '#F5F5F4', '#E7E5E4', '#292524'
 interface ApplyToAllButtonProps {
   singular: string;
   plural: string;
+  sectionName: string;
   onApply: (scope: ApplyScope) => void;
 }
 
 const ApplyToAllButton: React.FC<ApplyToAllButtonProps> = ({
   singular,
   plural,
+  sectionName,
   onApply,
 }) => {
   const [open, setOpen] = useState(false);
@@ -87,8 +99,8 @@ const ApplyToAllButton: React.FC<ApplyToAllButtonProps> = ({
   const toggleMenu = () => {
     if (!open && btnRef.current) {
       const rect = btnRef.current.getBoundingClientRect();
-      const menuW = 224;
-      const menuH = 108;
+      const menuW = 252;
+      const menuH = 140;
       const spaceBelow = window.innerHeight - rect.bottom;
       const top =
         spaceBelow < menuH + 12
@@ -124,7 +136,7 @@ const ApplyToAllButton: React.FC<ApplyToAllButtonProps> = ({
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
           <div
             role="menu"
-            style={{ top: menuPos.top, left: menuPos.left, width: 224 }}
+            style={{ top: menuPos.top, left: menuPos.left, width: 252 }}
             className="fixed bg-white rounded-lg border border-stone-200 shadow-xl py-1 z-50"
           >
             <button
@@ -138,10 +150,18 @@ const ApplyToAllButton: React.FC<ApplyToAllButtonProps> = ({
             <button
               type="button"
               role="menuitem"
-              onClick={() => handleChoose('section', 'Section')}
+              onClick={() => handleChoose('spread', 'This spread')}
               className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
             >
-              Apply to all {plural} in this section
+              Apply to all {plural} in this spread
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => handleChoose('section', sectionName)}
+              className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+            >
+              Apply to all {plural} in {sectionName}
             </button>
             <button
               type="button"
@@ -164,6 +184,7 @@ interface ScopedLockButtonProps {
   labelUnlocked: string;
   singular: string;
   plural: string;
+  sectionName: string;
   onApplyLock: (nextLocked: boolean, scope: ApplyScope) => void;
 }
 
@@ -173,6 +194,7 @@ const ScopedLockButton: React.FC<ScopedLockButtonProps> = ({
   labelUnlocked,
   singular,
   plural,
+  sectionName,
   onApplyLock,
 }) => {
   const [open, setOpen] = useState(false);
@@ -183,8 +205,8 @@ const ScopedLockButton: React.FC<ScopedLockButtonProps> = ({
   const toggleMenu = () => {
     if (!open && btnRef.current) {
       const rect = btnRef.current.getBoundingClientRect();
-      const menuW = 224;
-      const menuH = 128;
+      const menuW = 248;
+      const menuH = 156;
       const spaceBelow = window.innerHeight - rect.bottom;
       const top =
         spaceBelow < menuH + 12
@@ -223,7 +245,7 @@ const ScopedLockButton: React.FC<ScopedLockButtonProps> = ({
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
           <div
             role="menu"
-            style={{ top: menuPos.top, left: menuPos.left, width: 224 }}
+            style={{ top: menuPos.top, left: menuPos.left, width: 248 }}
             className="fixed bg-white rounded-lg border border-stone-200 shadow-xl py-1 z-50"
           >
             <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
@@ -240,10 +262,18 @@ const ScopedLockButton: React.FC<ScopedLockButtonProps> = ({
             <button
               type="button"
               role="menuitem"
+              onClick={() => handleChoose('spread')}
+              className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+            >
+              {verb} all {plural} in this spread
+            </button>
+            <button
+              type="button"
+              role="menuitem"
               onClick={() => handleChoose('section')}
               className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
             >
-              {verb} all {plural} in this section
+              {verb} all {plural} in {sectionName}
             </button>
             <button
               type="button"
@@ -277,14 +307,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
   const updatePageSection = useBookStore((s) => s.updatePageSection);
   const updateSubsectionTitle = useBookStore((s) => s.updateSubsectionTitle);
   const setTocAutoUpdate = useBookStore((s) => s.setTocAutoUpdate);
+  const setAutoMirrorTemplates = useBookStore((s) => s.setAutoMirrorTemplates);
   const applyTemplateToPage = useBookStore((s) => s.applyTemplateToPage);
+  const applySpreadTemplate = useBookStore((s) => s.applySpreadTemplate);
   const applyCustomLayoutToPage = useBookStore((s) => s.applyCustomLayoutToPage);
   const updatePageBackground = useBookStore((s) => s.updatePageBackground);
   const updatePageNumberSettings = useBookStore((s) => s.updatePageNumberSettings);
   const updatePageStrips = useBookStore((s) => s.updatePageStrips);
   const applyMarginSlotsToScope = useBookStore((s) => s.applyMarginSlotsToScope);
   const applyElementStyleToScope = useBookStore((s) => s.applyElementStyleToScope);
+  const applySpannedStyleToScope = useBookStore((s) => s.applySpannedStyleToScope);
   const setElementLockScope = useBookStore((s) => s.setElementLockScope);
+  const setSpannedLockScope = useBookStore((s) => s.setSpannedLockScope);
   const updateElement = useBookStore((s) => s.updateElement);
   const updateSpanned = useBookStore((s) => s.updateSpanned);
   const unlinkCaptionFromPhoto = useBookStore((s) => s.unlinkCaptionFromPhoto);
@@ -293,8 +327,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
   const switchTheme = useBookStore((s) => s.switchTheme);
   const addCustomFont = useBookStore((s) => s.addCustomFont);
 
-  const [photoCountFilter, setPhotoCountFilter] = useState<'all' | '0' | '1' | '2' | '3' | '4'>('all');
-  const [captionFilter, setCaptionFilter] = useState<'all' | 'with' | 'without'>('all');
+  const [photoCountFilter, setPhotoCountFilter] = useState<'all' | '0' | '1' | '2' | '3' | '4' | '5+'>('all');
+  const [layoutScope, setLayoutScope] = useState<TemplateScope>('page');
+  const [captionFilter, setCaptionFilter] = useState<'any' | 'with' | 'without'>('any');
+  const [styleFilter, setStyleFilter] = useState<'all' | TemplateStyleId>('all');
   const [selectedThemeId, setSelectedThemeId] = useState<ThemeId>(activeBook?.themeId ?? 'modern-gallery');
   const fontFileRef = useRef<HTMLInputElement>(null);
 
@@ -313,23 +349,53 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
     [activeBook, selectedSpannedId]
   );
 
+  const currentSpread = useMemo(() => {
+    if (!activeBook) return null;
+    const spreads = buildSpreads(activeBook.pages);
+    return spreads.find((sp) => sp.index === activeSpreadIndex) ?? null;
+  }, [activeBook, activeSpreadIndex]);
+
+  const availableStyles = useMemo(() => getAllTemplateStyles(), []);
+
   if (!activeBook) return null;
 
   const isCoverView = activeSpreadIndex === -1;
   const format = BLURB_FORMATS[activeBook.formatId];
   const theme = BOOK_THEMES[activeBook.themeId];
-  const pageNumber = activePage
-    ? activeBook.pages.findIndex((p) => p.id === activePage.id) + 1
-    : null;
+  const activePageIdx = activePage
+    ? activeBook.pages.findIndex((p) => p.id === activePage.id)
+    : -1;
+  const pageNumber = activePageIdx >= 0 ? activePageIdx + 1 : null;
+  const activePageSide = activePageIdx >= 0 ? getPageSide(activePageIdx) : 'right';
+  const autoMirrorEnabled = activeBook.autoMirrorTemplates !== false;
 
-  const templatesForPage = activePage
-    ? getTemplatesForSection(activePage.section).filter((tpl) => {
-        if (photoCountFilter !== 'all' && tpl.photoCount !== Number(photoCountFilter)) {
-          return false;
-        }
-        if (captionFilter === 'with' && !tpl.hasCaptions) return false;
-        if (captionFilter === 'without' && tpl.hasCaptions) return false;
-        return true;
+  const canUseSpread = Boolean(
+    currentSpread &&
+      currentSpread.kind === 'spread' &&
+      currentSpread.leftPage &&
+      currentSpread.rightPage
+  );
+
+  const effectiveSection = activePage?.section ?? 'body';
+  const activeSectionName = SECTION_LABELS[effectiveSection];
+  const photoTargetSectionName = selectedSpanned
+    ? SECTION_LABELS[
+        (activeBook.pages.find((p) => p.id === selectedSpanned.leftPageId) ?? activePage)
+          ?.section ?? 'body'
+      ]
+    : activeSectionName;
+  const templatesToShow = activePage
+    ? filterTemplates({
+        section:
+          layoutScope === 'spread' &&
+          effectiveSection !== 'body' &&
+          effectiveSection !== 'misc'
+            ? 'body'
+            : effectiveSection,
+        scope: layoutScope,
+        photoCount: photoCountFilter,
+        captionMode: captionFilter,
+        styleId: styleFilter,
       })
     : [];
 
@@ -354,8 +420,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
     }
   };
 
-  const renderTemplateMiniPreview = (tpl: PageTemplate) => {
-    const previewEls = tpl.buildElements(format.trimWidthIn, format.trimHeightIn, theme);
+  const renderPageTemplateWireframe = (tpl: TemplateDefinition) => {
+    const { elements: previewEls } = instantiatePageTemplate(
+      tpl,
+      format.trimWidthIn,
+      format.trimHeightIn,
+      theme,
+      activePageSide,
+      autoMirrorEnabled
+    );
+    const hasThickBorder = (tpl.design?.photoStyle?.borderWidthIn ?? 0) >= 0.08;
     return (
       <div
         className="w-full bg-stone-50 border border-stone-200 rounded-[3px] relative overflow-hidden"
@@ -372,9 +446,77 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
             }}
             className={`absolute ${
               el.type === 'photo'
-                ? 'bg-stone-300/90 border border-stone-400/50 rounded-[1px]'
-                : 'bg-amber-700/25 rounded-[1px]'
+                ? hasThickBorder
+                  ? 'bg-stone-300/90 border-2 border-stone-800 rounded-[1px]'
+                  : 'bg-stone-300/90 border border-stone-400/50 rounded-[1px]'
+                : 'bg-amber-700/30 rounded-[1px]'
             }`}
+          />
+        ))}
+      </div>
+    );
+  };
+
+  const renderSpreadTemplateWireframe = (tpl: TemplateDefinition) => {
+    const { leftElements, rightElements, spannedPhotos } = instantiateSpreadTemplate(
+      tpl,
+      'preview-l',
+      'preview-r',
+      format.trimWidthIn,
+      format.trimHeightIn,
+      theme
+    );
+    const spreadW = format.trimWidthIn * 2;
+    const hasThickBorder = (tpl.design?.photoStyle?.borderWidthIn ?? 0) >= 0.08;
+    const photoCls = hasThickBorder
+      ? 'bg-stone-300/90 border-2 border-stone-800 rounded-[1px]'
+      : 'bg-stone-300/90 border border-stone-400/50 rounded-[1px]';
+
+    return (
+      <div
+        className="w-full bg-stone-50 border border-stone-200 rounded-[3px] relative overflow-hidden"
+        style={{ aspectRatio: `${spreadW} / ${format.trimHeightIn}` }}
+      >
+        {/* Center spine fold line */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-px border-l border-dashed border-stone-400/80 z-20 pointer-events-none"
+        />
+
+        {leftElements.map((el, i) => (
+          <div
+            key={`l-${i}`}
+            style={{
+              left: `${(el.rect.x / spreadW) * 100}%`,
+              top: `${(el.rect.y / format.trimHeightIn) * 100}%`,
+              width: `${(el.rect.width / spreadW) * 100}%`,
+              height: `${(el.rect.height / format.trimHeightIn) * 100}%`,
+            }}
+            className={`absolute ${el.type === 'photo' ? photoCls : 'bg-amber-700/30 rounded-[1px]'}`}
+          />
+        ))}
+        {rightElements.map((el, i) => (
+          <div
+            key={`r-${i}`}
+            style={{
+              left: `${((el.rect.x + format.trimWidthIn) / spreadW) * 100}%`,
+              top: `${(el.rect.y / format.trimHeightIn) * 100}%`,
+              width: `${(el.rect.width / spreadW) * 100}%`,
+              height: `${(el.rect.height / format.trimHeightIn) * 100}%`,
+            }}
+            className={`absolute ${el.type === 'photo' ? photoCls : 'bg-amber-700/30 rounded-[1px]'}`}
+          />
+        ))}
+        {spannedPhotos.map((sp, i) => (
+          <div
+            key={`s-${i}`}
+            style={{
+              left: `${(sp.rect.x / spreadW) * 100}%`,
+              top: `${(sp.rect.y / format.trimHeightIn) * 100}%`,
+              width: `${(sp.rect.width / spreadW) * 100}%`,
+              height: `${(sp.rect.height / format.trimHeightIn) * 100}%`,
+            }}
+            className={`absolute z-10 ${photoCls}`}
           />
         ))}
       </div>
@@ -513,92 +655,225 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
               </div>
             ) : activePage ? (
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-start justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-semibold text-stone-900">
-                      Page {pageNumber} Templates
+                      {layoutScope === 'spread' && canUseSpread
+                        ? `Pages ${currentSpread!.leftPageNumber}–${currentSpread!.rightPageNumber} Spreads`
+                        : `Page ${pageNumber} Templates`}
                     </h3>
                     <p className="text-[11px] text-stone-500">
-                      Switching templates preserves placed photos.
+                      {layoutScope === 'spread'
+                        ? 'Preserves existing photos across both pages.'
+                        : 'Switching templates preserves placed photos.'}
                     </p>
+                  </div>
+                  <span className="text-[10px] font-mono-tabular text-stone-500 shrink-0 mt-0.5">
+                    {layoutScope === 'spread'
+                      ? '2-Page'
+                      : activePageSide === 'left'
+                      ? 'Left'
+                      : 'Right'}
+                  </span>
+                </div>
+
+                {/* Two-Row Template Filter Bar + Style & Mirror Controls */}
+                <div className="space-y-1.5">
+                  {/* Top Row: [All | 1 | 2 | 3 | 4 | 5+ | Blank] */}
+                  <div
+                    role="group"
+                    aria-label="Photo count filter"
+                    className="grid grid-cols-7 gap-0.5 p-0.5 bg-stone-100 rounded-md"
+                  >
+                    {(['all', '1', '2', '3', '4', '5+', '0'] as const).map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        aria-pressed={photoCountFilter === cnt}
+                        onClick={() => setPhotoCountFilter(cnt)}
+                        className={`py-1 px-0.5 rounded text-[10px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                          photoCountFilter === cnt
+                            ? 'bg-white text-stone-900 shadow-xs'
+                            : 'text-stone-600 hover:text-stone-900'
+                        }`}
+                      >
+                        {cnt === 'all' ? 'All' : cnt === '0' ? 'Blank' : cnt}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Bottom Row: Cycle toggles for [Single Page ↔ Spread] and [Any Captions → With Captions → No Captions] */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLayoutScope((prev) => (prev === 'page' ? 'spread' : 'page'))
+                      }
+                      title="Click to switch between Single Page and Spread templates"
+                      aria-label={`Template scope: ${
+                        layoutScope === 'page' ? 'Single Page' : 'Spread'
+                      }`}
+                      className={`inline-flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-md border text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap shadow-xs ${
+                        layoutScope === 'spread'
+                          ? 'bg-amber-50 border-amber-400/90 text-amber-950 hover:bg-amber-100/70'
+                          : 'bg-white border-stone-200 text-stone-800 hover:bg-stone-50'
+                      }`}
+                    >
+                      <span>{layoutScope === 'page' ? 'Single Page' : 'Spread'}</span>
+                      <ArrowLeftRight className="w-3 h-3 shrink-0 opacity-50" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCaptionFilter((prev) =>
+                          prev === 'any' ? 'with' : prev === 'with' ? 'without' : 'any'
+                        )
+                      }
+                      title="Click to cycle: Any Captions → With Captions → No Captions"
+                      aria-label={`Caption filter: ${
+                        captionFilter === 'with'
+                          ? 'With Captions'
+                          : captionFilter === 'without'
+                          ? 'No Captions'
+                          : 'Any Captions'
+                      }`}
+                      className={`inline-flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-md border text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap shadow-xs ${
+                        captionFilter !== 'any'
+                          ? 'bg-amber-50 border-amber-400/90 text-amber-950 hover:bg-amber-100/70'
+                          : 'bg-white border-stone-200 text-stone-800 hover:bg-stone-50'
+                      }`}
+                    >
+                      <span>
+                        {captionFilter === 'with'
+                          ? 'With Captions'
+                          : captionFilter === 'without'
+                          ? 'No Captions'
+                          : 'Any Captions'}
+                      </span>
+                      <ArrowLeftRight className="w-3 h-3 shrink-0 opacity-50" />
+                    </button>
+                  </div>
+
+                  {/* Style Selector + Inline Mirror Templates Toggle */}
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <label
+                        htmlFor="inspector-template-style"
+                        className="text-[11px] font-medium text-stone-600 shrink-0"
+                      >
+                        Style
+                      </label>
+                      <select
+                        id="inspector-template-style"
+                        value={styleFilter}
+                        onChange={(e) => setStyleFilter(e.target.value as 'all' | TemplateStyleId)}
+                        className="px-2 py-1 text-[11px] rounded-md border border-stone-300 bg-white text-stone-800 focus:outline-none focus:ring-2 focus:ring-amber-600/30"
+                      >
+                        <option value="all">All Styles</option>
+                        {availableStyles.map((st) => (
+                          <option key={st.id} value={st.id}>
+                            {st.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <label
+                      title="Automatically mirrors single-page templates on Left pages and mirrors elements when page shifts change Left/Right parity. Page numbers & flourishes always mirror."
+                      className="inline-flex items-center gap-1.5 text-[11px] text-stone-700 cursor-pointer shrink-0 select-none"
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label="Mirror templates on Left pages and page shifts"
+                        checked={autoMirrorEnabled}
+                        onChange={(e) => setAutoMirrorTemplates(e.target.checked)}
+                        className="w-3.5 h-3.5 accent-amber-700 cursor-pointer"
+                      />
+                      <span className="whitespace-nowrap">Mirror Left Pages</span>
+                    </label>
                   </div>
                 </div>
 
-                {/* Photo Count & Caption Filters */}
-                {(activePage.section === 'body' || activePage.section === 'misc') && (
-                  <div className="space-y-1.5">
-                    <div className="grid grid-cols-6 gap-1 p-0.5 bg-stone-100 rounded-md">
-                      {(['all', '1', '2', '3', '4', '0'] as const).map((cnt) => (
+                {/* Template Cards Grid */}
+                {layoutScope === 'spread' && !canUseSpread ? (
+                  <div className="py-6 px-3 rounded-lg bg-stone-50 border border-stone-200 text-center space-y-1">
+                    <p className="text-xs font-medium text-stone-700">Solo Page Focused</p>
+                    <p className="text-[11px] text-stone-500">
+                      Navigate to a 2-page interior spread to apply spread templates.
+                    </p>
+                  </div>
+                ) : templatesToShow.length === 0 ? (
+                  <div className="py-6 px-3 rounded-lg bg-stone-50 border border-stone-200 text-center space-y-1">
+                    <p className="text-xs font-medium text-stone-700">No matching templates</p>
+                    <p className="text-[11px] text-stone-500">
+                      Try clearing the photo count, caption, or style filter.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {templatesToShow.map((tpl) => {
+                      const active =
+                        layoutScope === 'spread' && canUseSpread
+                          ? currentSpread!.leftPage!.templateId === tpl.id &&
+                            currentSpread!.rightPage!.templateId === tpl.id
+                          : activePage.templateId === tpl.id;
+                      const styleLabel =
+                        tpl.style !== 'basic'
+                          ? availableStyles.find((s) => s.id === tpl.style)?.name ?? tpl.style
+                          : null;
+
+                      return (
                         <button
-                          key={cnt}
+                          key={tpl.id}
                           type="button"
-                          onClick={() => setPhotoCountFilter(cnt)}
-                          className={`py-1 rounded text-[11px] font-medium cursor-pointer transition-colors ${
-                            photoCountFilter === cnt
-                              ? 'bg-white text-stone-900 shadow-xs'
-                              : 'text-stone-600 hover:text-stone-900'
+                          aria-label={tpl.name}
+                          onClick={() => {
+                            if (layoutScope === 'spread' && canUseSpread) {
+                              applySpreadTemplate(
+                                currentSpread!.leftPage!.id,
+                                currentSpread!.rightPage!.id,
+                                tpl.id
+                              );
+                            } else {
+                              applyTemplateToPage(activePage.id, tpl.id, 'page');
+                            }
+                          }}
+                          className={`p-2 rounded-lg border text-left transition-all cursor-pointer space-y-1.5 ${
+                            active
+                              ? 'border-amber-600 bg-amber-50/70 ring-1 ring-amber-600'
+                              : 'border-stone-200 hover:border-stone-300 bg-white'
                           }`}
                         >
-                          {cnt === 'all' ? 'All' : cnt === '0' ? 'Blank' : cnt}
+                          {layoutScope === 'spread'
+                            ? renderSpreadTemplateWireframe(tpl)
+                            : renderPageTemplateWireframe(tpl)}
+                          <div className="space-y-0.5">
+                            <span className="block text-[11px] font-medium text-stone-800 leading-tight truncate">
+                              {tpl.name}
+                            </span>
+                            {styleLabel && (
+                              <span className="block text-[10px] text-amber-800 font-medium leading-none">
+                                {styleLabel}
+                              </span>
+                            )}
+                          </div>
                         </button>
-                      ))}
-                    </div>
-                    <div className="grid grid-cols-3 gap-1 p-0.5 bg-stone-100 rounded-md">
-                      {(
-                        [
-                          { id: 'all', label: 'Any Caption' },
-                          { id: 'with', label: 'With Captions' },
-                          { id: 'without', label: 'No Captions' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setCaptionFilter(opt.id)}
-                          className={`py-1 rounded text-[10px] font-medium cursor-pointer transition-colors ${
-                            captionFilter === opt.id
-                              ? 'bg-white text-stone-900 shadow-xs'
-                              : 'text-stone-600 hover:text-stone-900'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
+                      );
+                    })}
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-2.5">
-                  {templatesForPage.map((tpl) => {
-                    const active = activePage.templateId === tpl.id;
-                    return (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        aria-label={tpl.name}
-                        onClick={() => applyTemplateToPage(activePage.id, tpl.id, 'page')}
-                        className={`p-2 rounded-lg border text-left transition-all cursor-pointer space-y-1.5 ${
-                          active
-                            ? 'border-amber-600 bg-amber-50/70 ring-1 ring-amber-600'
-                            : 'border-stone-200 hover:border-stone-300 bg-white'
-                        }`}
-                      >
-                        {renderTemplateMiniPreview(tpl)}
-                        <span className="block text-[11px] font-medium text-stone-800 leading-tight truncate">
-                          {tpl.name}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <ApplyToAllButton
-                  singular="page"
-                  plural="pages"
-                  onApply={(scope) =>
-                    applyTemplateToPage(activePage.id, activePage.templateId, scope)
-                  }
-                />
+                {layoutScope === 'page' && (
+                  <ApplyToAllButton
+                    singular="page"
+                    plural="pages"
+                    sectionName={activeSectionName}
+                    onApply={(scope) =>
+                      applyTemplateToPage(activePage.id, activePage.templateId, scope)
+                    }
+                  />
+                )}
 
                 {/* Greyed-out Save Layout to Template (Deferred) */}
                 <div className="pt-2 border-t border-stone-200">
@@ -922,6 +1197,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                   <ApplyToAllButton
                     singular="page"
                     plural="pages"
+                    sectionName={activeSectionName}
                     onApply={(scope) =>
                       updatePageBackground(activePage.id, { ...activePage.background }, scope)
                     }
@@ -1013,6 +1289,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                   <ApplyToAllButton
                     singular="page"
                     plural="pages"
+                    sectionName={activeSectionName}
                     onApply={(scope) => {
                       updatePageNumberSettings(activePage.id, { ...activePage.pageNumber }, scope);
                       updatePageStrips(activePage.id, { ...activePage.strips }, scope);
@@ -1032,332 +1309,347 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
         {/* === ELEMENT TAB === */}
         {inspectorTab === 'element' && (
           <>
-            {selectedSpanned ? (
-              <div className="space-y-4">
-                <div>
-                  <h3 className="text-sm font-semibold text-stone-900">
-                    Spanned 2-Page Photo
-                  </h3>
-                  <p className="text-xs text-stone-500 font-mono-tabular mt-0.5">
-                    {selectedSpanned.rect.width.toFixed(2)}" × {selectedSpanned.rect.height.toFixed(2)}" across spread
-                  </p>
-                </div>
-
-                {renderDpiMeter(
-                  selectedSpanned.photoId,
-                  selectedSpanned.rect,
-                  selectedSpanned.zoom,
-                  selectedSpanned.rotation
-                )}
-
-                <div>
-                  <div className="flex justify-between text-xs text-stone-700 mb-1">
-                    <span className="font-medium">Zoom / Crop</span>
-                    <span className="font-mono-tabular">{selectedSpanned.zoom.toFixed(2)}×</span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Spanned photo zoom"
-                    min={1}
-                    max={3}
-                    step={0.05}
-                    value={selectedSpanned.zoom}
-                    onChange={(e) =>
-                      updateSpanned(selectedSpanned.id, { zoom: Number(e.target.value) })
-                    }
-                    className="w-full accent-amber-700"
-                  />
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateSpanned(selectedSpanned.id, {
-                        rotation: (((selectedSpanned.rotation + 90) % 360) as RotationDegrees),
-                      })
-                    }
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800 cursor-pointer"
-                  >
-                    <RotateCw className="w-3.5 h-3.5" />
-                    Rotate 90°
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => deleteSpanned(selectedSpanned.id)}
-                    className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-medium text-red-700 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Delete
-                  </button>
-                </div>
-              </div>
-            ) : activePage && selectedElement?.type === 'photo' ? (
-              <div className="space-y-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-semibold text-stone-900">Photo Box</h3>
-                    <p className="text-xs text-stone-500 font-mono-tabular mt-0.5">
-                      {selectedElement.rect.width.toFixed(2)}" × {selectedElement.rect.height.toFixed(2)}"
-                    </p>
-                  </div>
-                  <ScopedLockButton
-                    isLocked={Boolean(
-                      selectedElement.locked || activeBook.locks?.lockAllPhotos
-                    )}
-                    labelLocked="Unlock…"
-                    labelUnlocked="Lock…"
-                    singular="photo box"
-                    plural="photo boxes"
-                    onApplyLock={(nextLocked, scope) =>
-                      setElementLockScope(activePage.id, selectedElement.id, nextLocked, scope)
-                    }
-                  />
-                </div>
-
-                {renderDpiMeter(
-                  selectedElement.photoId,
-                  selectedElement.rect,
-                  selectedElement.zoom,
-                  selectedElement.rotation
-                )}
-
-                {/* Zoom / Crop Slider */}
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-xs text-stone-700">
-                    <label htmlFor="photo-zoom-slider" className="font-medium">
-                      Zoom / Crop
-                    </label>
-                    <span className="font-mono-tabular">{selectedElement.zoom.toFixed(2)}×</span>
-                  </div>
-                  <input
-                    id="photo-zoom-slider"
-                    type="range"
-                    min={0.25}
-                    max={3}
-                    step={0.05}
-                    value={selectedElement.zoom}
-                    onChange={(e) =>
+            {(() => {
+              const photoTarget:
+                | {
+                    isSpanned: boolean;
+                    rect: RectInches;
+                    photoId: string | null;
+                    zoom: number;
+                    rotation: RotationDegrees;
+                    borderWidthIn: number;
+                    borderColor: string;
+                    cornerRadiusIn?: number;
+                    shadow?: PhotoShadowStyle;
+                    locked?: boolean;
+                    linkedCaptionId?: string;
+                    onPatch: (
+                      patch: Partial<
+                        Pick<
+                          PhotoBoxElement,
+                          | 'zoom'
+                          | 'panX'
+                          | 'panY'
+                          | 'rotation'
+                          | 'borderWidthIn'
+                          | 'borderColor'
+                          | 'cornerRadiusIn'
+                          | 'shadow'
+                        >
+                      >
+                    ) => void;
+                    onApplyStyle: (
+                      patch: Partial<
+                        Pick<
+                          PhotoBoxElement,
+                          'borderWidthIn' | 'borderColor' | 'cornerRadiusIn' | 'shadow'
+                        >
+                      >,
+                      scope: ApplyScope
+                    ) => void;
+                    onApplyLock: (nextLocked: boolean, scope: ApplyScope) => void;
+                    onUnlinkCaption?: () => void;
+                    onDelete: (includeCaption: boolean) => void;
+                  }
+                | null = selectedSpanned
+                ? {
+                    isSpanned: true,
+                    rect: selectedSpanned.rect,
+                    photoId: selectedSpanned.photoId,
+                    zoom: selectedSpanned.zoom,
+                    rotation: selectedSpanned.rotation,
+                    borderWidthIn: selectedSpanned.borderWidthIn,
+                    borderColor: selectedSpanned.borderColor,
+                    cornerRadiusIn: selectedSpanned.cornerRadiusIn,
+                    shadow: selectedSpanned.shadow,
+                    locked: selectedSpanned.locked,
+                    onPatch: (patch) => updateSpanned(selectedSpanned.id, patch),
+                    onApplyStyle: (patch, scope) =>
+                      applySpannedStyleToScope(selectedSpanned.id, patch, scope),
+                    onApplyLock: (nextLocked, scope) =>
+                      setSpannedLockScope(selectedSpanned.id, nextLocked, scope),
+                    onDelete: () => deleteSpanned(selectedSpanned.id),
+                  }
+                : activePage && selectedElement?.type === 'photo'
+                ? {
+                    isSpanned: false,
+                    rect: selectedElement.rect,
+                    photoId: selectedElement.photoId,
+                    zoom: selectedElement.zoom,
+                    rotation: selectedElement.rotation,
+                    borderWidthIn: selectedElement.borderWidthIn,
+                    borderColor: selectedElement.borderColor,
+                    cornerRadiusIn: selectedElement.cornerRadiusIn,
+                    shadow: selectedElement.shadow,
+                    locked: selectedElement.locked,
+                    linkedCaptionId: selectedElement.linkedCaptionId,
+                    onPatch: (patch) =>
                       updateElement(activePage.id, selectedElement.id, (el) =>
-                        el.type === 'photo' ? { ...el, zoom: Number(e.target.value) } : el
-                      )
-                    }
-                    className="w-full accent-amber-700"
-                  />
-                  <div className="flex justify-between text-[11px] text-stone-400">
-                    <span>Below 1× shrinks inside box · Drag to position</span>
+                        el.type === 'photo' ? { ...el, ...patch } : el
+                      ),
+                    onApplyStyle: (patch, scope) =>
+                      applyElementStyleToScope(
+                        activePage.id,
+                        selectedElement.id,
+                        'photo',
+                        patch,
+                        scope
+                      ),
+                    onApplyLock: (nextLocked, scope) =>
+                      setElementLockScope(activePage.id, selectedElement.id, nextLocked, scope),
+                    onUnlinkCaption: selectedElement.linkedCaptionId
+                      ? () => unlinkCaptionFromPhoto(activePage.id, selectedElement.id)
+                      : undefined,
+                    onDelete: (includeCaption) =>
+                      deleteElement(activePage.id, selectedElement.id, includeCaption),
+                  }
+                : null;
+
+              if (!photoTarget) return null;
+
+              return (
+                <div className="space-y-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-stone-900">
+                        Photo Box
+                        {photoTarget.isSpanned && (
+                          <span className="ml-1.5 text-[11px] font-medium text-amber-800">
+                            · Spans 2 Pages
+                          </span>
+                        )}
+                      </h3>
+                      <p className="text-xs text-stone-500 font-mono-tabular mt-0.5">
+                        {photoTarget.rect.width.toFixed(2)}" × {photoTarget.rect.height.toFixed(2)}"
+                        {photoTarget.isSpanned ? ' across spread' : ''}
+                      </p>
+                    </div>
+                    <ScopedLockButton
+                      isLocked={Boolean(
+                        photoTarget.locked || activeBook.locks?.lockAllPhotos
+                      )}
+                      labelLocked="Unlock…"
+                      labelUnlocked="Lock…"
+                      singular="photo box"
+                      plural="photo boxes"
+                      sectionName={photoTargetSectionName}
+                      onApplyLock={photoTarget.onApplyLock}
+                    />
+                  </div>
+
+                  {renderDpiMeter(
+                    photoTarget.photoId,
+                    photoTarget.rect,
+                    photoTarget.zoom,
+                    photoTarget.rotation
+                  )}
+
+                  {/* Zoom / Crop Slider */}
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs text-stone-700">
+                      <label htmlFor="photo-zoom-slider" className="font-medium">
+                        Zoom / Crop
+                      </label>
+                      <span className="font-mono-tabular">{photoTarget.zoom.toFixed(2)}×</span>
+                    </div>
+                    <input
+                      id="photo-zoom-slider"
+                      type="range"
+                      min={0.25}
+                      max={3}
+                      step={0.05}
+                      value={photoTarget.zoom}
+                      onChange={(e) => photoTarget.onPatch({ zoom: Number(e.target.value) })}
+                      className="w-full accent-amber-700"
+                    />
+                    <div className="flex justify-between text-[11px] text-stone-400">
+                      <span>Below 1× shrinks inside box · Drag to position</span>
+                      <button
+                        type="button"
+                        onClick={() => photoTarget.onPatch({ zoom: 1, panX: 0, panY: 0 })}
+                        className="text-amber-800 hover:underline cursor-pointer shrink-0 ml-2"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Rotate 90° */}
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() =>
-                        updateElement(activePage.id, selectedElement.id, (el) =>
-                          el.type === 'photo' ? { ...el, zoom: 1, panX: 0, panY: 0 } : el
-                        )
+                        photoTarget.onPatch({
+                          rotation: (((photoTarget.rotation + 90) % 360) as RotationDegrees),
+                        })
                       }
-                      className="text-amber-800 hover:underline cursor-pointer shrink-0 ml-2"
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800 cursor-pointer"
                     >
-                      Reset
+                      <RotateCw className="w-3.5 h-3.5 text-amber-700" />
+                      Rotate 90° ({photoTarget.rotation}°)
                     </button>
                   </div>
-                </div>
 
-                {/* Rotate 90° */}
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateElement(activePage.id, selectedElement.id, (el) =>
-                        el.type === 'photo'
-                          ? { ...el, rotation: (((el.rotation + 90) % 360) as RotationDegrees) }
-                          : el
-                      )
-                    }
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800 cursor-pointer"
-                  >
-                    <RotateCw className="w-3.5 h-3.5 text-amber-700" />
-                    Rotate 90° ({selectedElement.rotation}°)
-                  </button>
-                </div>
-
-                {/* Frame Border */}
-                <div className="pt-3 border-t border-stone-200 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <label htmlFor="photo-border-width" className="font-medium text-stone-700">
-                      Frame Border
-                    </label>
-                    <span className="font-mono-tabular text-stone-500">
-                      {selectedElement.borderWidthIn === 0
-                        ? 'None'
-                        : `${selectedElement.borderWidthIn.toFixed(2)}"`}
-                    </span>
+                  {/* Frame Border */}
+                  <div className="pt-3 border-t border-stone-200 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <label htmlFor="photo-border-width" className="font-medium text-stone-700">
+                        Frame Border
+                      </label>
+                      <span className="font-mono-tabular text-stone-500">
+                        {photoTarget.borderWidthIn === 0
+                          ? 'None'
+                          : `${photoTarget.borderWidthIn.toFixed(2)}"`}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <input
+                        id="photo-border-width"
+                        type="range"
+                        min={0}
+                        max={0.2}
+                        step={0.02}
+                        value={photoTarget.borderWidthIn}
+                        onChange={(e) =>
+                          photoTarget.onPatch({ borderWidthIn: Number(e.target.value) })
+                        }
+                        className="flex-1 accent-amber-700"
+                      />
+                      <ColorSwatchPicker
+                        ariaLabel="Photo border color"
+                        value={photoTarget.borderColor}
+                        onChange={(hex) => photoTarget.onPatch({ borderColor: hex })}
+                      />
+                    </div>
+                    <ApplyToAllButton
+                      singular="photo box"
+                      plural="photo boxes"
+                      sectionName={photoTargetSectionName}
+                      onApply={(scope) =>
+                        photoTarget.onApplyStyle(
+                          {
+                            borderWidthIn: photoTarget.borderWidthIn,
+                            borderColor: photoTarget.borderColor,
+                          },
+                          scope
+                        )
+                      }
+                    />
                   </div>
-                  <div className="flex items-center gap-3">
+
+                  {/* Corner Radius */}
+                  <div className="pt-3 border-t border-stone-200 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <label htmlFor="photo-corner-radius" className="font-medium text-stone-700">
+                        Corner Radius
+                      </label>
+                      <span className="font-mono-tabular text-stone-500">
+                        {(photoTarget.cornerRadiusIn ?? 0) === 0
+                          ? 'Sharp'
+                          : `${(photoTarget.cornerRadiusIn ?? 0).toFixed(2)}"`}
+                      </span>
+                    </div>
                     <input
-                      id="photo-border-width"
+                      id="photo-corner-radius"
                       type="range"
                       min={0}
-                      max={0.2}
+                      max={0.4}
                       step={0.02}
-                      value={selectedElement.borderWidthIn}
+                      value={photoTarget.cornerRadiusIn ?? 0}
                       onChange={(e) =>
-                        updateElement(activePage.id, selectedElement.id, (el) =>
-                          el.type === 'photo'
-                            ? { ...el, borderWidthIn: Number(e.target.value) }
-                            : el
-                        )
+                        photoTarget.onPatch({ cornerRadiusIn: Number(e.target.value) })
                       }
-                      className="flex-1 accent-amber-700"
+                      className="w-full accent-amber-700"
                     />
-                    <ColorSwatchPicker
-                      ariaLabel="Photo border color"
-                      value={selectedElement.borderColor}
-                      onChange={(hex) =>
-                        updateElement(activePage.id, selectedElement.id, (el) =>
-                          el.type === 'photo' ? { ...el, borderColor: hex } : el
+                    <ApplyToAllButton
+                      singular="photo box"
+                      plural="photo boxes"
+                      sectionName={photoTargetSectionName}
+                      onApply={(scope) =>
+                        photoTarget.onApplyStyle(
+                          { cornerRadiusIn: photoTarget.cornerRadiusIn ?? 0 },
+                          scope
                         )
                       }
                     />
                   </div>
-                  <ApplyToAllButton
-                    singular="photo box"
-                    plural="photo boxes"
-                    onApply={(scope) =>
-                      applyElementStyleToScope(
-                        activePage.id,
-                        selectedElement.id,
-                        'photo',
-                        {
-                          borderWidthIn: selectedElement.borderWidthIn,
-                          borderColor: selectedElement.borderColor,
-                        },
-                        scope
-                      )
-                    }
-                  />
-                </div>
 
-                {/* Corner Radius */}
-                <div className="pt-3 border-t border-stone-200 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <label htmlFor="photo-corner-radius" className="font-medium text-stone-700">
-                      Corner Radius
-                    </label>
-                    <span className="font-mono-tabular text-stone-500">
-                      {(selectedElement.cornerRadiusIn ?? 0) === 0
-                        ? 'Sharp'
-                        : `${(selectedElement.cornerRadiusIn ?? 0).toFixed(2)}"`}
-                    </span>
-                  </div>
-                  <input
-                    id="photo-corner-radius"
-                    type="range"
-                    min={0}
-                    max={0.4}
-                    step={0.02}
-                    value={selectedElement.cornerRadiusIn ?? 0}
-                    onChange={(e) =>
-                      updateElement(activePage.id, selectedElement.id, (el) =>
-                        el.type === 'photo'
-                          ? { ...el, cornerRadiusIn: Number(e.target.value) }
-                          : el
-                      )
-                    }
-                    className="w-full accent-amber-700"
-                  />
-                  <ApplyToAllButton
-                    singular="photo box"
-                    plural="photo boxes"
-                    onApply={(scope) =>
-                      applyElementStyleToScope(
-                        activePage.id,
-                        selectedElement.id,
-                        'photo',
-                        { cornerRadiusIn: selectedElement.cornerRadiusIn ?? 0 },
-                        scope
-                      )
-                    }
-                  />
-                </div>
-
-                {/* Drop Shadow */}
-                <div className="pt-3 border-t border-stone-200 space-y-2">
-                  <span className="block text-xs font-medium text-stone-700">Photo Shadow</span>
-                  <div className="grid grid-cols-3 gap-1 p-0.5 bg-stone-100 rounded-lg">
-                    {(
-                      [
-                        { id: 'none', label: 'None' },
-                        { id: 'soft', label: 'Soft' },
-                        { id: 'lifted', label: 'Lifted' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() =>
-                          updateElement(activePage.id, selectedElement.id, (el) =>
-                            el.type === 'photo' ? { ...el, shadow: opt.id } : el
-                          )
-                        }
-                        className={`py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
-                          (selectedElement.shadow ?? 'none') === opt.id
-                            ? 'bg-white text-stone-900 shadow-xs'
-                            : 'text-stone-600 hover:text-stone-900'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                  <ApplyToAllButton
-                    singular="photo box"
-                    plural="photo boxes"
-                    onApply={(scope) =>
-                      applyElementStyleToScope(
-                        activePage.id,
-                        selectedElement.id,
-                        'photo',
-                        { shadow: selectedElement.shadow ?? 'none' },
-                        scope
-                      )
-                    }
-                  />
-                </div>
-
-                {/* Linked Caption Controls */}
-                {selectedElement.linkedCaptionId && (
+                  {/* Drop Shadow */}
                   <div className="pt-3 border-t border-stone-200 space-y-2">
-                    <p className="text-xs font-semibold text-stone-800">Linked Caption</p>
+                    <span className="block text-xs font-medium text-stone-700">Photo Shadow</span>
+                    <div className="grid grid-cols-3 gap-1 p-0.5 bg-stone-100 rounded-lg">
+                      {(
+                        [
+                          { id: 'none', label: 'None' },
+                          { id: 'soft', label: 'Soft' },
+                          { id: 'lifted', label: 'Lifted' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => photoTarget.onPatch({ shadow: opt.id })}
+                          className={`py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                            (photoTarget.shadow ?? 'none') === opt.id
+                              ? 'bg-white text-stone-900 shadow-xs'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <ApplyToAllButton
+                      singular="photo box"
+                      plural="photo boxes"
+                      sectionName={photoTargetSectionName}
+                      onApply={(scope) =>
+                        photoTarget.onApplyStyle(
+                          { shadow: photoTarget.shadow ?? 'none' },
+                          scope
+                        )
+                      }
+                    />
+                  </div>
+
+                  {/* Linked Caption Controls (Single-Page Photo Boxes) */}
+                  {photoTarget.linkedCaptionId && photoTarget.onUnlinkCaption && (
+                    <div className="pt-3 border-t border-stone-200 space-y-2">
+                      <p className="text-xs font-semibold text-stone-800">Linked Caption</p>
+                      <button
+                        type="button"
+                        onClick={photoTarget.onUnlinkCaption}
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-medium text-stone-800 cursor-pointer"
+                      >
+                        <Unlink className="w-3.5 h-3.5 text-amber-700" />
+                        Unlink Caption
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => photoTarget.onDelete(true)}
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-medium text-red-700 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Photo &amp; Caption
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Delete Photo Box */}
+                  <div className="pt-3 border-t border-stone-200">
                     <button
                       type="button"
-                      onClick={() => unlinkCaptionFromPhoto(activePage.id, selectedElement.id)}
-                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-medium text-stone-800 cursor-pointer"
-                    >
-                      <Unlink className="w-3.5 h-3.5 text-amber-700" />
-                      Unlink Caption
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteElement(activePage.id, selectedElement.id, true)}
-                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-medium text-red-700 cursor-pointer"
+                      onClick={() => photoTarget.onDelete(false)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-stone-300 hover:border-red-300 hover:bg-red-50 hover:text-red-700 text-xs font-medium text-stone-700 transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      Delete Photo &amp; Caption
+                      Delete Photo Box
                     </button>
                   </div>
-                )}
-
-                {/* Delete Photo Box */}
-                <div className="pt-3 border-t border-stone-200">
-                  <button
-                    type="button"
-                    onClick={() => deleteElement(activePage.id, selectedElement.id, false)}
-                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-stone-300 hover:border-red-300 hover:bg-red-50 hover:text-red-700 text-xs font-medium text-stone-700 transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Delete Photo Box
-                  </button>
                 </div>
-              </div>
-            ) : activePage && selectedElement?.type === 'text' ? (
+              );
+            })()}
+            {!selectedSpanned && activePage && selectedElement?.type === 'text' ? (
               <div className="space-y-4">
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -1374,6 +1666,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     labelUnlocked="Lock…"
                     singular="text box"
                     plural="text boxes"
+                    sectionName={activeSectionName}
                     onApplyLock={(nextLocked, scope) =>
                       setElementLockScope(activePage.id, selectedElement.id, nextLocked, scope)
                     }
@@ -1438,6 +1731,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                   <ApplyToAllButton
                     singular="text box"
                     plural="text boxes"
+                    sectionName={activeSectionName}
                     onApply={(scope) =>
                       applyElementStyleToScope(
                         activePage.id,
@@ -1475,6 +1769,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                   <ApplyToAllButton
                     singular="text box"
                     plural="text boxes"
+                    sectionName={activeSectionName}
                     onApply={(scope) =>
                       applyElementStyleToScope(
                         activePage.id,
@@ -1576,6 +1871,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                   <ApplyToAllButton
                     singular="text box"
                     plural="text boxes"
+                    sectionName={activeSectionName}
                     onApply={(scope) =>
                       applyElementStyleToScope(
                         activePage.id,
@@ -1617,6 +1913,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                   <ApplyToAllButton
                     singular="text box"
                     plural="text boxes"
+                    sectionName={activeSectionName}
                     onApply={(scope) =>
                       applyElementStyleToScope(
                         activePage.id,
@@ -1750,6 +2047,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                   <ApplyToAllButton
                     singular="text box"
                     plural="text boxes"
+                    sectionName={activeSectionName}
                     onApply={(scope) =>
                       applyElementStyleToScope(
                         activePage.id,
@@ -1779,7 +2077,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                   </button>
                 </div>
               </div>
-            ) : (
+            ) : !selectedSpanned && !(activePage && selectedElement?.type === 'photo') ? (
               <div className="py-12 px-4 text-center space-y-2">
                 <ImageIcon className="w-8 h-8 text-stone-300 mx-auto" />
                 <p className="text-sm font-medium text-stone-700">No element selected</p>
@@ -1787,7 +2085,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                   Click any photo box, spanned spread image, or text box on the canvas to adjust crop, DPI, borders, locks, or typography.
                 </p>
               </div>
-            )}
+            ) : null}
           </>
         )}
 
@@ -1861,6 +2159,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
             <ApplyToAllButton
               singular="page"
               plural="pages"
+              sectionName={activeSectionName}
               onApply={(scope) =>
                 switchTheme(selectedThemeId, scope, activePage?.id)
               }

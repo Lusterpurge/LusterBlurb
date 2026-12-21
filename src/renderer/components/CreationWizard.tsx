@@ -15,6 +15,8 @@ import {
   LayoutTemplate,
   Layers,
   Copy,
+  Images,
+  Trash2,
 } from 'lucide-react';
 import type {
   BlurbFormatId,
@@ -41,6 +43,7 @@ import {
   SECTION_LABELS,
 } from '../lib/blurbSpecs';
 import { CURATED_FONTS } from '../lib/themesAndTemplates';
+import { SAMPLE_PHOTO_PACKS, type SamplePackId } from '../lib/samplePhotoLibrary';
 import { lusterClient } from '../client/lusterClient';
 import { useBookStore } from '../store/bookStore';
 
@@ -148,6 +151,7 @@ export const CreationWizard: React.FC<CreationWizardProps> = ({
     isEditMode ? activeBook!.photos : []
   );
   const [importing, setImporting] = useState(false);
+  const [sampleFeedback, setSampleFeedback] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const filesInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -171,6 +175,23 @@ export const CreationWizard: React.FC<CreationWizardProps> = ({
     setIncludedSections((prev) =>
       prev.includes(sec) ? prev.filter((s) => s !== sec) : [...prev, sec]
     );
+  };
+
+  const handleLoadSamplePack = (packId: SamplePackId) => {
+    const { added, skippedCount } = lusterClient.loadSamplePhotos(packId, stagedPhotos);
+    if (added.length > 0) {
+      if (isEditMode) {
+        addPhotos(added);
+      }
+      setStagedPhotos((prev) => [...prev, ...added]);
+      setSampleFeedback(
+        skippedCount > 0
+          ? `Added ${added.length} high-res sample photo${added.length === 1 ? '' : 's'} (${skippedCount} already staged).`
+          : `Loaded ${added.length} high-res sample photo${added.length === 1 ? '' : 's'} ready for layout & 300+ DPI print tests.`
+      );
+    } else {
+      setSampleFeedback('All photos from this sample pack are already staged in your book.');
+    }
   };
 
   const handleBrowserFiles = async (files: FileList | null) => {
@@ -902,6 +923,66 @@ export const CreationWizard: React.FC<CreationWizardProps> = ({
                 </div>
               </div>
 
+              {/* Built-In High-Res Sample Photo Library */}
+              <div className="p-4 rounded-2xl border border-amber-200/90 bg-amber-50/55 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-stone-900 flex items-center gap-1.5">
+                      <Images className="w-4 h-4 text-amber-700" />
+                      Built-In High-Resolution Studio Sample Photos
+                    </div>
+                    <p className="text-[11px] text-stone-600 mt-0.5">
+                      Load bundled 300+ DPI photographs (panoramics, portraits, landscapes &amp; square with folders and tags) to test layouts immediately.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleLoadSamplePack('all-12')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold whitespace-nowrap cursor-pointer shadow-xs"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Load All 12 High-Res Samples
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {SAMPLE_PHOTO_PACKS.filter((p) => p.id !== 'all-12').map((pack) => (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      onClick={() => handleLoadSamplePack(pack.id)}
+                      className="p-2.5 rounded-xl border border-stone-200 bg-white hover:border-amber-500 hover:bg-amber-50/40 text-left transition-colors cursor-pointer flex items-center gap-2.5"
+                    >
+                      <div className="flex -space-x-2 shrink-0">
+                        {pack.previewSrcs.slice(0, 2).map((src, idx) => (
+                          <img
+                            key={idx}
+                            src={src}
+                            alt={`${pack.label} preview ${idx + 1}`}
+                            referrerPolicy="no-referrer"
+                            className="w-9 h-9 rounded-lg object-cover border border-white shadow-xs"
+                          />
+                        ))}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-stone-900 truncate">
+                          {pack.label}
+                        </div>
+                        <div className="text-[10px] text-stone-500 truncate">
+                          {pack.countLabel}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                {sampleFeedback && (
+                  <p className="text-[11px] font-medium text-amber-900 bg-white/80 border border-amber-200 rounded-lg px-3 py-1.5">
+                    {sampleFeedback}
+                  </p>
+                )}
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl bg-stone-50 border border-stone-200">
                 <label className="inline-flex items-center gap-2 text-xs font-medium text-stone-800 cursor-pointer">
                   <input
@@ -934,14 +1015,52 @@ export const CreationWizard: React.FC<CreationWizardProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center justify-between text-xs text-stone-600">
-                <span>
-                  <strong>{stagedPhotos.length}</strong> photo{stagedPhotos.length === 1 ? '' : 's'} ready for this book
-                </span>
-                {stagedPhotos.length === 0 && !isEditMode && (
-                  <span className="text-stone-400">
-                    Optional — you can also import photos later in Editing.
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-xs text-stone-600">
+                  <span>
+                    <strong>{stagedPhotos.length}</strong> photo{stagedPhotos.length === 1 ? '' : 's'} ready for this book
                   </span>
+                  {stagedPhotos.length > 0 && !isEditMode ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStagedPhotos([]);
+                        setSampleFeedback(null);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-stone-500 hover:text-red-700 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Clear staged
+                    </button>
+                  ) : stagedPhotos.length === 0 && !isEditMode ? (
+                    <span className="text-stone-400">
+                      Optional — starter samples load automatically if left empty.
+                    </span>
+                  ) : null}
+                </div>
+
+                {stagedPhotos.length > 0 && (
+                  <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 max-h-40 overflow-y-auto studio-scroll p-2 rounded-xl bg-stone-50 border border-stone-200">
+                    {stagedPhotos.map((photo) => (
+                      <div
+                        key={photo.id}
+                        title={`${photo.filename} · ${photo.widthPx}×${photo.heightPx}px${photo.relativeFolder ? ` · ${photo.relativeFolder}` : ''}`}
+                        className="rounded-lg overflow-hidden border border-stone-200 bg-white"
+                      >
+                        <div className="aspect-[4/3] bg-stone-100 overflow-hidden">
+                          <img
+                            src={photo.thumbnailSrc}
+                            alt={photo.filename}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="px-1.5 py-0.5 text-[9px] text-stone-600 truncate font-mono-tabular">
+                          {photo.widthPx}×{photo.heightPx}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             </div>

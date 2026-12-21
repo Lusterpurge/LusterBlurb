@@ -33,6 +33,12 @@ export interface UpdateCheckResult {
 }
 import { BLURB_FORMATS, computeCoverDimensions, syncAutoTocPages } from '../lib/blurbSpecs';
 import { BOOK_THEMES, createElementId, PAGE_TEMPLATES } from '../lib/themesAndTemplates';
+import {
+  createSamplePhotoAssets,
+  SAMPLE_PHOTO_PACKS,
+  type SamplePackId,
+  type SamplePhotoPackMeta,
+} from '../lib/samplePhotoLibrary';
 
 const STORAGE_KEY = 'lusterblurb_books_v1';
 
@@ -980,41 +986,7 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
   const photosList: PhotoAsset[] =
     input.initialPhotos && input.initialPhotos.length > 0
       ? input.initialPhotos
-      : [
-          {
-            id: createElementId('ph-asset'),
-            filename: 'Sample_SeaStacks_Sunrise.jpg',
-            src: DEMO_IMG_COAST,
-            thumbnailSrc: DEMO_IMG_COAST,
-            widthPx: 6000,
-            heightPx: 3375,
-            takenAt: '2026-10-04T06:42:00Z',
-            fileHash: 'sha256-sample-coast',
-            cameraModel: 'Starter Sample',
-          },
-          {
-            id: createElementId('ph-asset'),
-            filename: 'Sample_CedarBridge_Autumn.jpg',
-            src: DEMO_IMG_MAPLE,
-            thumbnailSrc: DEMO_IMG_MAPLE,
-            widthPx: 4600,
-            heightPx: 3450,
-            takenAt: '2026-10-05T16:10:00Z',
-            fileHash: 'sha256-sample-maple',
-            cameraModel: 'Starter Sample',
-          },
-          {
-            id: createElementId('ph-asset'),
-            filename: 'Sample_Harbor_Boats.jpg',
-            src: DEMO_IMG_HARBOR,
-            thumbnailSrc: DEMO_IMG_HARBOR,
-            widthPx: 4800,
-            heightPx: 3600,
-            takenAt: '2026-10-06T08:15:00Z',
-            fileHash: 'sha256-sample-harbor',
-            cameraModel: 'Starter Sample',
-          },
-        ];
+      : createSamplePhotoAssets('coastal-alpine').added;
 
   const targetTotal = Math.max(4, input.targetPageCount ?? 6);
   const reserveTail = included.has('index') ? 1 : 0;
@@ -2051,6 +2023,17 @@ export const lusterClient = {
     return forked;
   },
 
+  getSamplePhotoPacks(): SamplePhotoPackMeta[] {
+    return SAMPLE_PHOTO_PACKS;
+  },
+
+  loadSamplePhotos(
+    packId: SamplePackId,
+    existingPhotos: PhotoAsset[] = []
+  ): { added: PhotoAsset[]; skippedCount: number } {
+    return createSamplePhotoAssets(packId, existingPhotos);
+  },
+
   async importLocalPhotos(
     files: FileList | File[],
     onProgress?: (processed: number, total: number, currentFile: string) => void
@@ -2065,17 +2048,22 @@ export const lusterClient = {
       onProgress?.(i, fileArray.length, file.name);
       const objectUrl = URL.createObjectURL(file);
       const dims = await readImageDimensions(objectUrl);
+      const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath ?? '';
+      const slashIdx = relPath.lastIndexOf('/');
+      const relativeFolder = slashIdx > 0 ? relPath.slice(0, slashIdx) : undefined;
       const hash = `local-${file.name.toLowerCase()}-${file.size}-${dims.width}x${dims.height}`;
       results.push({
         id: createElementId('ph-local'),
         filename: file.name,
         src: objectUrl,
+        previewSrc: objectUrl,
         thumbnailSrc: objectUrl,
         widthPx: dims.width,
         heightPx: dims.height,
         takenAt: new Date(file.lastModified || Date.now()).toISOString(),
         fileHash: hash,
         sizeBytes: file.size,
+        relativeFolder,
       });
       onProgress?.(i + 1, fileArray.length, file.name);
     }

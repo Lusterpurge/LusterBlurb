@@ -19,6 +19,8 @@ import type {
   PageMarginSlots,
 } from '../uiTypes';
 import { FLOURISH_LIBRARY, MARGIN_POSITIONS } from '../lib/editingHelpers';
+import { SECTION_LABELS } from '../lib/blurbSpecs';
+import { getSpreadPageIdsForPage } from '../lib/pageMirroring';
 import { BOOK_THEMES } from '../lib/themesAndTemplates';
 import { ColorSwatchPicker } from './ColorSwatchPicker';
 
@@ -55,6 +57,9 @@ export const MarginElementsModal: React.FC<MarginElementsModalProps> = ({
     if (scope === 'book') return activeBook.pages.length;
     if (scope === 'section') {
       return activeBook.pages.filter((p) => p.section === page.section).length;
+    }
+    if (scope === 'spread') {
+      return getSpreadPageIdsForPage(activeBook.pages, page.id).size;
     }
     return 1;
   }, [activeBook, page, scope]);
@@ -359,11 +364,12 @@ export const MarginElementsModal: React.FC<MarginElementsModalProps> = ({
               <div className="text-[11px] font-semibold text-amber-900 uppercase tracking-wider mb-1.5">
                 Apply Margin Setup To
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                 {(
                   [
                     { id: 'page', label: 'This Page' },
-                    { id: 'section', label: 'This Section' },
+                    { id: 'spread', label: 'This Spread' },
+                    { id: 'section', label: SECTION_LABELS[page.section] },
                     { id: 'book', label: 'Entire Book' },
                   ] as const
                 ).map((opt) => (
@@ -371,7 +377,7 @@ export const MarginElementsModal: React.FC<MarginElementsModalProps> = ({
                     key={opt.id}
                     type="button"
                     onClick={() => setScope(opt.id)}
-                    className={`px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                    className={`px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors truncate ${
                       scope === opt.id
                         ? 'bg-amber-800 text-white border-amber-800'
                         : 'bg-white text-stone-700 border-stone-200 hover:border-amber-400'
@@ -404,7 +410,14 @@ export const MarginElementsModal: React.FC<MarginElementsModalProps> = ({
             className="px-4 py-1.5 text-xs font-semibold text-white bg-amber-800 hover:bg-amber-900 rounded-lg flex items-center gap-1.5 shadow-sm"
           >
             <Check className="w-3.5 h-3.5" />
-            Apply to {scope === 'page' ? 'Page' : scope === 'section' ? 'Section' : 'Book'}
+            Apply to{' '}
+            {scope === 'page'
+              ? 'Page'
+              : scope === 'spread'
+              ? 'Spread'
+              : scope === 'section'
+              ? SECTION_LABELS[page.section]
+              : 'Book'}
           </button>
         </div>
       </div>

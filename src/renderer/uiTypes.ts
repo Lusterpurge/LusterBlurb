@@ -109,7 +109,7 @@ export interface MarginSlotConfig {
 
 export type PageMarginSlots = Partial<Record<MarginPosition, MarginSlotConfig>>;
 
-export type ApplyScope = 'page' | 'section' | 'book';
+export type ApplyScope = 'page' | 'spread' | 'section' | 'book';
 
 export interface BookLockState {
   lockAllFrames: boolean; // Locks box positions & sizes (allows photo swap & text edit)
@@ -176,6 +176,10 @@ export interface SpannedPhotoElement {
   rotation: RotationDegrees;
   borderWidthIn: number;
   borderColor: string;
+  cornerRadiusIn?: number;
+  shadow?: PhotoShadowStyle;
+  locked?: boolean;
+  linkedCaptionId?: string;
 }
 
 export interface PageBackground {
@@ -200,6 +204,19 @@ export interface PageStripSettings {
   siderText: string;
 }
 
+export interface StashedPhotoItem {
+  photoId: string;
+  zoom: number;
+  panX: number;
+  panY: number;
+  rotation: RotationDegrees;
+  borderWidthIn: number;
+  borderColor: string;
+  cornerRadiusIn?: number;
+  shadow?: PhotoShadowStyle;
+  caption?: string;
+}
+
 export interface BookPage {
   id: string;
   section: Exclude<SectionType, 'cover'>;
@@ -213,6 +230,8 @@ export interface BookPage {
   strips: PageStripSettings;
   marginSlots?: PageMarginSlots;
   elements: PageElement[];
+  /** Overflow placed photos preserved when switching to a template with fewer photo slots. */
+  stashedPhotos?: StashedPhotoItem[];
 }
 
 export interface CoverPanelContent {
@@ -304,6 +323,8 @@ export interface BookProject {
   themeSelection?: BookThemeSelection;
   locks?: BookLockState;
   defaultMarginSlots?: PageMarginSlots;
+  /** When true (default), single-page templates mirror for Left pages and page elements mirror when shifting Left <-> Right */
+  autoMirrorTemplates?: boolean;
   previewQuality?: PreviewQuality;
   latestEditionNumber?: number;
   pendingRecovery?: PendingRecoveryInfo;
@@ -364,10 +385,16 @@ export interface BookTheme {
   borderDefault: string;
 }
 
+export type TemplateScope = 'page' | 'spread';
+export type TemplateStyleId = 'basic' | 'modern' | (string & {});
+export type TemplateSectionId = Exclude<SectionType, 'cover'> | (string & {});
+
 export interface PageTemplate {
   id: string;
   name: string;
-  sections: Array<Exclude<SectionType, 'cover'>>;
+  scope?: TemplateScope;
+  style?: TemplateStyleId;
+  sections: TemplateSectionId[];
   photoCount: number;
   hasCaptions: boolean;
   buildElements: (

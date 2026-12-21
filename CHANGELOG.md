@@ -1,5 +1,40 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.15a] - 2026-12-21
+### Added & Fixed
+- **Overflow Photo Memory (`uiTypes.ts`, `templateRegistry.ts`, `bookStore.ts`):**
+  - Reducing a page or 2-page spread to fewer photo boxes now stashes displaced placed photos (`page.stashedPhotos`) and automatically restores them in order whenever switching back to a higher-count template (regardless of layout).
+- **Spread-Scoped & Named-Section "Apply to All…" (`InspectorPanel.tsx`, `MarginElementsModal.tsx`, `bookStore.ts`, `pageMirroring.ts`):**
+  - Added `'spread'` (`Apply to all … in this spread`) across all **Apply to all…**, scoped **Lock / Unlock**, and **Margin Elements** controls.
+  - Replaced generic *"this section"* menu labels with the active page's actual section name (e.g., **Main Body**, **Subsection Divider**, **Table of Contents**, **Copyright**).
+- **Basic Style Element Design Reset (`templateRegistry.ts`):**
+  - Applying any **Basic** template now clears inherited element styling (frame borders, rounded corners, drop shadows) while preserving placed photos, crop/zoom, and rotation.
+- Expanded `tests/templatesAndMirroring.test.ts` (12 passing unit tests).
+
+## [0.2.14u] - 2026-12-21
+### Changed
+- **Cycle-Toggle Layout Filter Bar (`InspectorPanel.tsx`):**
+  - Replaced the 4-button second row in the Layout tab with two roomy cycle-through toggle buttons: **Single Page ↔ Spread** on the left and **Any Captions → With Captions → No Captions** on the right.
+
+## [0.2.13a] - 2026-12-21
+### Added
+- **Unified Cross-Spread Photo Manipulation & Spanned Photo Parity (`SpreadCanvas.tsx`, `InspectorPanel.tsx`, `bookStore.ts`, `pageMirroring.ts`):**
+  - Any photo box on an interior spread (Left, Right, or Spanned) can now be moved and 4-corner resized freely across either or both pages with an unclipped floating drag preview and full-spread magnetic alignment snap lines.
+  - Crossing the center gutter automatically promotes a photo box to a `SpannedPhotoElement`, and moving it back fully onto one page re-attaches it while preserving all framing and styling.
+  - Brought Spanned Photos to full visual and inspector parity with single-page photo boxes (`0.25×–3.0×` zoom, natural 1:1 cursor panning, 90° rotation, concentric borders, corner radius, drop shadows, DPI meter, scoped locks, and `Apply to all…`).
+- **JSON Extension Template Packs & Spread Templates (`templateRegistry.ts`, `basic-pack.json`, `modern-pack.json`):**
+  - Replaced hardcoded page templates with declarative JSON extension packs: a comprehensive **Basic** pack (single-page and 2-page spread templates from Blank/0 to 5+ photos, including asymmetric and mixed spanned/single layouts with selective captions) and a starter **Modern** style pack featuring bold solid borders.
+  - Applying a Spread Template preserves existing placed photos across Left page, Spanned layer, and Right page in left-to-right reading order.
+- **Automatic Left/Right Page Mirroring (`pageMirroring.ts`, `InspectorPanel.tsx`, `bookStore.ts`):**
+  - Single-page templates author in Right-Page (recto) coordinates and automatically mirror horizontally when applied to Left pages or when page insertions, deletions, or reorders shift Left↔Right parity.
+  - Added an inline **Mirror Left Pages** toggle in the Layout tab (`book.autoMirrorTemplates`); page-level chrome (margin flourishes, outer-corner page numbers, side strips) always mirrors automatically.
+  - Added `tests/templatesAndMirroring.test.ts`.
+
+## [0.2.12a] - 2026-12-20
+### Added
+- **Built-In High-Resolution Sample Photo Library (`samplePhotoLibrary.ts`, `PhotoTray.tsx`):**
+  - Added a procedural high-resolution sample photography generator (`Load High-Res Samples (+12)`) directly in the Photo Tray so every layout, spread, DPI meter, zoom, and preflight workflow can be tested immediately in browser fallback mode without local disk libraries.
+
 ## [0.2.11a] - 2026-12-20
 ### Added
 - **Phase 5 — Real Blurb 300 DPI sRGB PDF Exporter (`src/main/pdfExporter.ts`):**

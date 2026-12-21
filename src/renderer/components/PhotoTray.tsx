@@ -14,10 +14,13 @@ import {
   X,
   Tag,
   Copy,
+  Sparkles,
 } from 'lucide-react';
 import type { PhotoAsset } from '../uiTypes';
 import { useBookStore } from '../store/bookStore';
 import { computePhotoUsageStats } from '../lib/blurbSpecs';
+import { SAMPLE_PHOTO_CATALOG } from '../lib/samplePhotoLibrary';
+import { lusterClient } from '../client/lusterClient';
 import { PhotoLibraryModal } from './PhotoLibraryModal';
 
 type PhotoFilter = 'all' | 'unused' | 'used' | 'duplicates';
@@ -29,6 +32,7 @@ const ROW_OVERSCAN = 8;
 export const PhotoTray: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
   const importProgress = useBookStore((s) => s.importProgress);
+  const addPhotos = useBookStore((s) => s.addPhotos);
   const setLightboxPhoto = useBookStore((s) => s.setLightboxPhoto);
   const cancelImport = useBookStore((s) => s.cancelImport);
 
@@ -121,6 +125,17 @@ export const PhotoTray: React.FC = () => {
   const dupCount = activeBook.photos.filter(
     (p) => stats.duplicatePhotoIds.has(p.id) || (stats.countByPhotoId[p.id] ?? 0) > 1
   ).length;
+  const existingHashes = new Set(activeBook.photos.map((p) => p.fileHash));
+  const remainingStudioSamples = SAMPLE_PHOTO_CATALOG.filter(
+    (s) => !existingHashes.has(s.fileHash)
+  ).length;
+
+  const handleLoadStudioSamples = () => {
+    const { added } = lusterClient.loadSamplePhotos('all-12', activeBook.photos);
+    if (added.length > 0) {
+      addPhotos(added);
+    }
+  };
 
   // Overscanned virtual window (2 columns per row, used in flat grid view)
   const totalRows = Math.ceil(filteredPhotos.length / 2);
@@ -332,6 +347,18 @@ export const PhotoTray: React.FC = () => {
           )}
         </button>
 
+        {/* Quick 1-click built-in high-res studio samples loader in browser preview */}
+        {!lusterClient.isDesktop() && remainingStudioSamples > 0 && (
+          <button
+            type="button"
+            onClick={handleLoadStudioSamples}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-stone-200 bg-stone-50 hover:bg-amber-50 hover:border-amber-300 text-[11px] font-semibold text-stone-700 hover:text-amber-950 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            Load High-Res Samples (+{remainingStudioSamples})
+          </button>
+        )}
+
         {/* Live Worker-Thread Progress Bar (Import or Optimize Library) */}
         {importProgress && (
           <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 space-y-1.5">
@@ -431,8 +458,22 @@ export const PhotoTray: React.FC = () => {
         className="flex-1 overflow-y-auto studio-scroll p-3"
       >
         {filteredPhotos.length === 0 ? (
-          <div className="py-12 px-4 text-center text-xs text-stone-500">
-            No photos match this filter.
+          <div className="py-10 px-4 text-center space-y-2.5">
+            <p className="text-xs text-stone-500">
+              {activeBook.photos.length === 0
+                ? 'No photos in this book yet.'
+                : 'No photos match this filter.'}
+            </p>
+            {activeBook.photos.length === 0 && (
+              <button
+                type="button"
+                onClick={handleLoadStudioSamples}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Load 12 High-Res Samples
+              </button>
+            )}
           </div>
         ) : viewMode === 'folders' ? (
           <div className="space-y-3">

@@ -18,6 +18,7 @@ import type {
   MarginPosition,
   PageElement,
   PhotoAsset,
+  PhotoBoxElement,
   RectInches,
   SpreadSlot,
 } from '../uiTypes';
@@ -42,14 +43,18 @@ import {
   isTextContentLocked,
 } from '../lib/editingHelpers';
 import { BOOK_THEMES } from '../lib/themesAndTemplates';
+import { classifySpreadPhotoRect } from '../lib/pageMirroring';
 import { useBookStore } from '../store/bookStore';
 
 type CornerHandle = 'nw' | 'ne' | 'sw' | 'se';
 
 interface DragInteraction {
-  kind: 'move' | 'resize' | 'pan' | 'pan-spanned';
+  kind: 'move' | 'resize' | 'pan' | 'pan-spanned' | 'spread-move' | 'spread-resize';
+  sourceKind?: 'page' | 'spanned';
   pageId: string;
   elementId: string;
+  leftPageId?: string;
+  rightPageId?: string;
   corner?: CornerHandle;
   startClientX: number;
   startClientY: number;
@@ -82,6 +87,7 @@ export const SpreadCanvas: React.FC = () => {
   const assignPhotoToSpanned = useBookStore((s) => s.assignPhotoToSpanned);
   const updateElement = useBookStore((s) => s.updateElement);
   const updateElementRect = useBookStore((s) => s.updateElementRect);
+  const commitPhotoBoxSpreadRect = useBookStore((s) => s.commitPhotoBoxSpreadRect);
   const updateSpanned = useBookStore((s) => s.updateSpanned);
   const updateCover = useBookStore((s) => s.updateCover);
 
@@ -97,9 +103,20 @@ export const SpreadCanvas: React.FC = () => {
     xIsSibling?: boolean;
     yIsSibling?: boolean;
   } | null>(null);
+  const [spreadSnapGuide, setSpreadSnapGuide] = useState<{
+    xIn?: number | null;
+    yIn?: number | null;
+    xIsSibling?: boolean;
+    yIsSibling?: boolean;
+  } | null>(null);
   const [livePan, setLivePan] = useState<{
     pageId: string;
     elementId: string;
+    panX: number;
+    panY: number;
+  } | null>(null);
+  const [liveSpannedPan, setLiveSpannedPan] = useState<{
+    spannedId: string;
     panX: number;
     panY: number;
   } | null>(null);
@@ -108,8 +125,18 @@ export const SpreadCanvas: React.FC = () => {
     elementId: string;
     rect: RectInches;
   } | null>(null);
+  const [liveSpreadRect, setLiveSpreadRect] = useState<{
+    sourceKind: 'page' | 'spanned';
+    pageId: string;
+    elementId: string;
+    leftPageId: string;
+    rightPageId: string;
+    rect: RectInches;
+  } | null>(null);
   const livePanRef = useRef(livePan);
+  const liveSpannedPanRef = useRef(liveSpannedPan);
   const liveRectRef = useRef(liveRect);
+  const liveSpreadRectRef = useRef(liveSpreadRect);
   const interactionRef = useRef<DragInteraction | null>(null);
 
   useEffect(() => {
@@ -194,14 +221,17 @@ export const SpreadCanvas: React.FC = () => {
       }
 
       if (drag.kind === 'pan-spanned') {
-        // object-position moves image opposite to % increase, so invert delta for natural drag
-        const nextPanX = Math.max(-50, Math.min(50, drag.startPanX - dxPx * 0.25));
-        const nextPanY = Math.max(-50, Math.min(50, drag.startPanY - dyPx * 0.25));
-        updateSpanned(
-          drag.elementId,
-          { panX: Math.round(nextPanX), panY: Math.round(nextPanY) },
-          true
-        );
+        const boxWPx = Math.max(20, drag.startRect.width * effectivePpi);
+        const boxHPx = Math.max(20, drag.startRect.height * effectivePpi);
+        const nextPanX = Math.max(-100, Math.min(100, drag.startPanX + (dxPx / boxWPx) * 100));
+        const nextPanY = Math.max(-100, Math.min(100, drag.startPanY + (dyPx / boxHPx) * 100));
+        const nextLive = {
+          spannedId: drag.elementId,
+          panX: Math.round(nextPanX),
+          panY: Math.round(nextPanY),
+        };
+        liveSpannedPanRef.current = nextLive;
+        setLiveSpannedPan(nextLive);
         return;
       }
 
@@ -209,6 +239,182 @@ export const SpreadCanvas: React.FC = () => {
       const dyIn = dyPx / effectivePpi;
       const wIn = format.trimWidthIn;
       const hIn = format.trimHeightIn;
+
+      // Full 2-Page Spread Move / Resize for any photo box (Left, Right, or Spanned)
+      if (
+        (drag.kind === 'spread-move' || drag.kind === 'spread-resize') &&
+        drag.leftPageId &&
+        drag.rightPageId &&
+        drag.sourceKind
+      ) {
+        const spreadW = wIn * 2;
+        const pageSnapX = [
+          0,
+          format.safeMarginIn,
+          wIn / 2,
+          wIn - format.gutterSafeIn,
+          wIn, // Center spine fold
+          wIn + format.gutterSafeIn,
+          wIn * 1.5,
+          spreadW - format.safeMarginIn,
+          spreadW,
+        ];
+        const pageSnapY = [0, format.safeMarginIn, hIn / 2, hIn - format.safeMarginIn, hIn];
+
+        const leftPg = activeBook.pages.find((p) => p.id === drag.leftPageId);
+        const rightPg = activeBook.pages.find((p) => p.id === drag.rightPageId);
+        const siblingSnapX: number[] = [];
+        const siblingSnapY: number[] = [];
+
+        if (leftPg) {
+          for (const other of leftPg.elements) {
+            if (drag.sourceKind === 'page' && drag.pageId === leftPg.id && other.id === drag.elementId) {
+              continue;
+            }
+            siblingSnapX.push(other.rect.x, other.rect.x + other.rect.width / 2, other.rect.x + other.rect.width);
+            siblingSnapY.push(other.rect.y, other.rect.y + other.rect.height / 2, other.rect.y + other.rect.height);
+          }
+        }
+        if (rightPg) {
+          for (const other of rightPg.elements) {
+            if (drag.sourceKind === 'page' && drag.pageId === rightPg.id && other.id === drag.elementId) {
+              continue;
+            }
+            const sx = other.rect.x + wIn;
+            siblingSnapX.push(sx, sx + other.rect.width / 2, sx + other.rect.width);
+            siblingSnapY.push(other.rect.y, other.rect.y + other.rect.height / 2, other.rect.y + other.rect.height);
+          }
+        }
+        for (const sp of activeBook.spannedPhotos) {
+          if (sp.leftPageId !== drag.leftPageId || sp.rightPageId !== drag.rightPageId) continue;
+          if (drag.sourceKind === 'spanned' && sp.id === drag.elementId) continue;
+          siblingSnapX.push(sp.rect.x, sp.rect.x + sp.rect.width / 2, sp.rect.x + sp.rect.width);
+          siblingSnapY.push(sp.rect.y, sp.rect.y + sp.rect.height / 2, sp.rect.y + sp.rect.height);
+        }
+
+        const snapTargetsX = [...siblingSnapX, ...pageSnapX];
+        const snapTargetsY = [...siblingSnapY, ...pageSnapY];
+
+        if (drag.kind === 'spread-move') {
+          const rawX = Math.max(
+            -format.bleedIn,
+            Math.min(spreadW - drag.startRect.width + format.bleedIn, drag.startRect.x + dxIn)
+          );
+          const rawY = Math.max(
+            -format.bleedIn,
+            Math.min(hIn - drag.startRect.height + format.bleedIn, drag.startRect.y + dyIn)
+          );
+
+          const snappedLeft = snapValueIn(rawX, snapTargetsX);
+          const snappedCenterX = snapValueIn(rawX + drag.startRect.width / 2, snapTargetsX);
+          const snappedRight = snapValueIn(rawX + drag.startRect.width, snapTargetsX);
+          let finalX = rawX;
+          let guideX: number | null = null;
+          if (snappedLeft.snappedTo !== null) {
+            finalX = snappedLeft.value;
+            guideX = snappedLeft.snappedTo;
+          } else if (snappedCenterX.snappedTo !== null) {
+            finalX = snappedCenterX.value - drag.startRect.width / 2;
+            guideX = snappedCenterX.snappedTo;
+          } else if (snappedRight.snappedTo !== null) {
+            finalX = snappedRight.value - drag.startRect.width;
+            guideX = snappedRight.snappedTo;
+          }
+
+          const snappedTop = snapValueIn(rawY, snapTargetsY);
+          const snappedCenterY = snapValueIn(rawY + drag.startRect.height / 2, snapTargetsY);
+          const snappedBottom = snapValueIn(rawY + drag.startRect.height, snapTargetsY);
+          let finalY = rawY;
+          let guideY: number | null = null;
+          if (snappedTop.snappedTo !== null) {
+            finalY = snappedTop.value;
+            guideY = snappedTop.snappedTo;
+          } else if (snappedCenterY.snappedTo !== null) {
+            finalY = snappedCenterY.value - drag.startRect.height / 2;
+            guideY = snappedCenterY.snappedTo;
+          } else if (snappedBottom.snappedTo !== null) {
+            finalY = snappedBottom.value - drag.startRect.height;
+            guideY = snappedBottom.snappedTo;
+          }
+
+          const xIsSibling = guideX !== null && siblingSnapX.some((v) => Math.abs(v - guideX!) < 0.002);
+          const yIsSibling = guideY !== null && siblingSnapY.some((v) => Math.abs(v - guideY!) < 0.002);
+          setSpreadSnapGuide({ xIn: guideX, yIn: guideY, xIsSibling, yIsSibling });
+
+          const nextSpread = {
+            sourceKind: drag.sourceKind,
+            pageId: drag.pageId,
+            elementId: drag.elementId,
+            leftPageId: drag.leftPageId,
+            rightPageId: drag.rightPageId,
+            rect: {
+              ...drag.startRect,
+              x: Number(finalX.toFixed(3)),
+              y: Number(finalY.toFixed(3)),
+            },
+          };
+          liveSpreadRectRef.current = nextSpread;
+          setLiveSpreadRect(nextSpread);
+          return;
+        }
+
+        // spread-resize
+        if (drag.corner) {
+          const minSize = 0.6;
+          let { x, y, width, height } = drag.startRect;
+          let guideX: number | null = null;
+          let guideY: number | null = null;
+
+          if (drag.corner.includes('e')) {
+            const clampedRight = Math.min(spreadW + format.bleedIn, x + Math.max(minSize, width + dxIn));
+            const rightSnap = snapValueIn(clampedRight, snapTargetsX);
+            width = Math.max(minSize, rightSnap.value - x);
+            if (rightSnap.snappedTo !== null) guideX = rightSnap.snappedTo;
+          }
+          if (drag.corner.includes('w')) {
+            const newX = Math.max(-format.bleedIn, Math.min(x + width - minSize, x + dxIn));
+            const leftSnap = snapValueIn(newX, snapTargetsX);
+            width = width + (x - leftSnap.value);
+            x = leftSnap.value;
+            if (leftSnap.snappedTo !== null) guideX = leftSnap.snappedTo;
+          }
+          if (drag.corner.includes('s')) {
+            const clampedBottom = Math.min(hIn + format.bleedIn, y + Math.max(minSize, height + dyIn));
+            const bottomSnap = snapValueIn(clampedBottom, snapTargetsY);
+            height = Math.max(minSize, bottomSnap.value - y);
+            if (bottomSnap.snappedTo !== null) guideY = bottomSnap.snappedTo;
+          }
+          if (drag.corner.includes('n')) {
+            const newY = Math.max(-format.bleedIn, Math.min(y + height - minSize, y + dyIn));
+            const topSnap = snapValueIn(newY, snapTargetsY);
+            height = height + (y - topSnap.value);
+            y = topSnap.value;
+            if (topSnap.snappedTo !== null) guideY = topSnap.snappedTo;
+          }
+
+          const xIsSibling = guideX !== null && siblingSnapX.some((v) => Math.abs(v - guideX!) < 0.002);
+          const yIsSibling = guideY !== null && siblingSnapY.some((v) => Math.abs(v - guideY!) < 0.002);
+          setSpreadSnapGuide({ xIn: guideX, yIn: guideY, xIsSibling, yIsSibling });
+
+          const nextSpread = {
+            sourceKind: drag.sourceKind,
+            pageId: drag.pageId,
+            elementId: drag.elementId,
+            leftPageId: drag.leftPageId,
+            rightPageId: drag.rightPageId,
+            rect: {
+              x: Number(x.toFixed(3)),
+              y: Number(y.toFixed(3)),
+              width: Number(Math.max(minSize, width).toFixed(3)),
+              height: Number(Math.max(minSize, height).toFixed(3)),
+            },
+          };
+          liveSpreadRectRef.current = nextSpread;
+          setLiveSpreadRect(nextSpread);
+          return;
+        }
+      }
+
       const pageSnapX = [0, format.safeMarginIn, format.gutterSafeIn, wIn / 2, wIn - format.safeMarginIn, wIn - format.gutterSafeIn, wIn];
       const pageSnapY = [0, format.safeMarginIn, hIn / 2, hIn - format.safeMarginIn, hIn];
 
@@ -350,6 +556,29 @@ export const SpreadCanvas: React.FC = () => {
           false
         );
       }
+      if (liveSpannedPanRef.current) {
+        const committed = liveSpannedPanRef.current;
+        liveSpannedPanRef.current = null;
+        setLiveSpannedPan(null);
+        updateSpanned(
+          committed.spannedId,
+          { panX: committed.panX, panY: committed.panY },
+          false
+        );
+      }
+      if (liveSpreadRectRef.current) {
+        const committed = liveSpreadRectRef.current;
+        liveSpreadRectRef.current = null;
+        setLiveSpreadRect(null);
+        commitPhotoBoxSpreadRect(
+          committed.sourceKind === 'spanned'
+            ? { kind: 'spanned', spannedId: committed.elementId }
+            : { kind: 'page', pageId: committed.pageId, elementId: committed.elementId },
+          committed.rect,
+          committed.leftPageId,
+          committed.rightPageId
+        );
+      }
       if (liveRectRef.current) {
         const committed = liveRectRef.current;
         liveRectRef.current = null;
@@ -359,6 +588,7 @@ export const SpreadCanvas: React.FC = () => {
       if (interactionRef.current) {
         interactionRef.current = null;
         setSnapGuide(null);
+        setSpreadSnapGuide(null);
       }
     };
 
@@ -368,7 +598,15 @@ export const SpreadCanvas: React.FC = () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
     };
-  }, [activeBook, effectivePpi, format, updateElement, updateElementRect, updateSpanned]);
+  }, [
+    activeBook,
+    commitPhotoBoxSpreadRect,
+    effectivePpi,
+    format,
+    updateElement,
+    updateElementRect,
+    updateSpanned,
+  ]);
 
   if (!activeBook || !currentSpread) return null;
   const theme = BOOK_THEMES[activeBook.themeId];
@@ -495,6 +733,17 @@ export const SpreadCanvas: React.FC = () => {
     const widthPx = activeRect.width * effectivePpi;
     const heightPx = activeRect.height * effectivePpi;
 
+    const canDragAcrossSpread =
+      el.type === 'photo' &&
+      currentSpread.kind === 'spread' &&
+      Boolean(currentSpread.leftPage && currentSpread.rightPage);
+
+    const isBeingSpreadDragged =
+      liveSpreadRect !== null &&
+      liveSpreadRect.sourceKind === 'page' &&
+      liveSpreadRect.pageId === page.id &&
+      liveSpreadRect.elementId === el.id;
+
     const startBoxDrag = (
       e: React.PointerEvent,
       kind: 'move' | 'resize' | 'pan',
@@ -504,6 +753,29 @@ export const SpreadCanvas: React.FC = () => {
       selectElement(page.id, el.id);
       if ((kind === 'move' || kind === 'resize') && frameLocked) return;
       if (kind === 'pan' && photoLocked) return;
+
+      if (canDragAcrossSpread && (kind === 'move' || kind === 'resize')) {
+        const spreadStartRect: RectInches = {
+          ...el.rect,
+          x: side === 'right' ? el.rect.x + format.trimWidthIn : el.rect.x,
+        };
+        interactionRef.current = {
+          kind: kind === 'move' ? 'spread-move' : 'spread-resize',
+          sourceKind: 'page',
+          pageId: page.id,
+          elementId: el.id,
+          leftPageId: currentSpread.leftPage!.id,
+          rightPageId: currentSpread.rightPage!.id,
+          corner,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          startRect: spreadStartRect,
+          startPanX: el.type === 'photo' ? el.panX : 0,
+          startPanY: el.type === 'photo' ? el.panY : 0,
+        };
+        return;
+      }
+
       interactionRef.current = {
         kind,
         pageId: page.id,
@@ -563,6 +835,8 @@ export const SpreadCanvas: React.FC = () => {
             top: topPx,
             width: widthPx,
             height: heightPx,
+            opacity: isBeingSpreadDragged ? 0 : 1,
+            pointerEvents: isBeingSpreadDragged ? 'none' : undefined,
           }}
           onPointerDown={(e) => startBoxDrag(e, photo ? 'pan' : 'move')}
           onDoubleClick={(e) => {
@@ -1516,12 +1790,95 @@ export const SpreadCanvas: React.FC = () => {
               {renderPageSurface(currentSpread.leftPage, 'left', currentSpread.leftPageNumber)}
               {renderPageSurface(currentSpread.rightPage, 'right', currentSpread.rightPageNumber)}
 
-              {/* Spanned 2-Page Photos Overlay */}
+              {/* Spanned 2-Page Photos Overlay (Full Parity with Regular Photo Boxes) */}
               {spreadSpannedPhotos.map((span) => {
                 const photo = span.photoId ? photoMap.get(span.photoId) : null;
                 const isSelected = selectedSpannedId === span.id;
+                const isBeingSpreadDragged =
+                  liveSpreadRect !== null &&
+                  liveSpreadRect.sourceKind === 'spanned' &&
+                  liveSpreadRect.elementId === span.id;
+                const isPanningThis =
+                  liveSpannedPan !== null && liveSpannedPan.spannedId === span.id;
+                const activePanX = isPanningThis ? liveSpannedPan!.panX : span.panX;
+                const activePanY = isPanningThis ? liveSpannedPan!.panY : span.panY;
+
+                const spanLocked = Boolean(
+                  span.locked ||
+                    activeBook.locks?.lockAllPhotos ||
+                    currentSpread.leftPage?.locked ||
+                    currentSpread.rightPage?.locked
+                );
+                const spanFrameLocked = Boolean(
+                  spanLocked ||
+                    activeBook.locks?.lockAllFrames ||
+                    currentSpread.leftPage?.framesLocked ||
+                    currentSpread.rightPage?.framesLocked
+                );
+
+                const widthPx = span.rect.width * effectivePpi;
+                const heightPx = span.rect.height * effectivePpi;
                 const dpi = computeEffectiveDpi(photo, span.rect, span.zoom, span.rotation);
+                const photoUsageCount =
+                  photo && usageStats ? usageStats.countByPhotoId[photo.id] ?? 0 : 0;
+                const isDuplicateOnCanvas = photoUsageCount > 1;
                 const isHover = dragHoverTarget === `span:${span.id}`;
+
+                const borderPxNum =
+                  span.borderWidthIn > 0 ? Math.max(1, span.borderWidthIn * effectivePpi) : 0;
+                const radiusPxNum = span.cornerRadiusIn ? span.cornerRadiusIn * effectivePpi : 0;
+                const outerRadiusPx = radiusPxNum > 0 ? `${radiusPxNum}px` : undefined;
+                const innerRadiusPx =
+                  radiusPxNum > 0 ? `${Math.max(0, radiusPxNum - borderPxNum)}px` : undefined;
+                const shadowCss = isPanningThis
+                  ? undefined
+                  : span.shadow === 'lifted'
+                  ? '0 10px 22px -4px rgba(28, 25, 23, 0.35)'
+                  : span.shadow === 'soft'
+                  ? '0 4px 12px -2px rgba(28, 25, 23, 0.22)'
+                  : undefined;
+
+                const geom = photo
+                  ? computeVisiblePhotoGeometry(
+                      widthPx,
+                      heightPx,
+                      photo.widthPx,
+                      photo.heightPx,
+                      span.zoom,
+                      activePanX,
+                      activePanY,
+                      span.rotation
+                    )
+                  : null;
+
+                const foldOffsetPx = (format.trimWidthIn - span.rect.x) * effectivePpi;
+                const crossesFold = foldOffsetPx > 0 && foldOffsetPx < widthPx;
+
+                const startSpannedDrag = (
+                  e: React.PointerEvent,
+                  kind: 'pan-spanned' | 'spread-move' | 'spread-resize',
+                  corner?: CornerHandle
+                ) => {
+                  e.stopPropagation();
+                  selectSpanned(span.id);
+                  if (kind === 'pan-spanned' && spanLocked) return;
+                  if ((kind === 'spread-move' || kind === 'spread-resize') && spanFrameLocked) return;
+                  interactionRef.current = {
+                    kind,
+                    sourceKind: 'spanned',
+                    pageId: span.leftPageId,
+                    elementId: span.id,
+                    leftPageId: span.leftPageId,
+                    rightPageId: span.rightPageId,
+                    corner,
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    startRect: { ...span.rect },
+                    startPanX: span.panX,
+                    startPanY: span.panY,
+                  };
+                };
+
                 return (
                   <div
                     key={span.id}
@@ -1529,30 +1886,25 @@ export const SpreadCanvas: React.FC = () => {
                     style={{
                       left: span.rect.x * effectivePpi,
                       top: span.rect.y * effectivePpi,
-                      width: span.rect.width * effectivePpi,
-                      height: span.rect.height * effectivePpi,
+                      width: widthPx,
+                      height: heightPx,
+                      opacity: isBeingSpreadDragged ? 0 : 1,
+                      pointerEvents: isBeingSpreadDragged ? 'none' : undefined,
                     }}
                     onClick={(e) => {
                       e.stopPropagation();
                       selectSpanned(span.id);
                     }}
-                    onPointerDown={(e) => {
+                    onDoubleClick={(e) => {
                       e.stopPropagation();
-                      selectSpanned(span.id);
-                      if (photo) {
-                        interactionRef.current = {
-                          kind: 'pan-spanned',
-                          pageId: span.leftPageId,
-                          elementId: span.id,
-                          startClientX: e.clientX,
-                          startClientY: e.clientY,
-                          startRect: span.rect,
-                          startPanX: span.panX,
-                          startPanY: span.panY,
-                        };
-                      }
+                      if (!photo || spanLocked) return;
+                      updateSpanned(span.id, { panX: 0, panY: 0 }, false);
                     }}
+                    onPointerDown={(e) =>
+                      startSpannedDrag(e, photo ? 'pan-spanned' : 'spread-move')
+                    }
                     onDragOver={(e) => {
+                      if (spanLocked) return;
                       e.preventDefault();
                       setDragHoverTarget(`span:${span.id}`);
                     }}
@@ -1560,6 +1912,7 @@ export const SpreadCanvas: React.FC = () => {
                     onDrop={(e) => {
                       e.preventDefault();
                       setDragHoverTarget(null);
+                      if (spanLocked) return;
                       const pid =
                         e.dataTransfer.getData('application/x-luster-photo-id') ||
                         e.dataTransfer.getData('text/plain');
@@ -1568,51 +1921,315 @@ export const SpreadCanvas: React.FC = () => {
                         selectSpanned(span.id);
                       }
                     }}
-                    className={`absolute z-12 overflow-hidden cursor-grab active:cursor-grabbing ${
+                    className={`absolute group transition-shadow ${
+                      spanFrameLocked && spanLocked
+                        ? 'cursor-default'
+                        : photo
+                        ? 'cursor-grab active:cursor-grabbing'
+                        : 'cursor-move'
+                    } ${
                       isHover
-                        ? 'ring-3 ring-amber-500'
+                        ? 'ring-3 ring-amber-500 ring-offset-1 z-25'
                         : isSelected
-                        ? 'ring-2 ring-amber-600'
-                        : 'hover:ring-1 hover:ring-amber-500/70'
+                        ? 'ring-2 ring-amber-600 z-25'
+                        : 'hover:ring-1 hover:ring-amber-500/70 z-15'
                     }`}
                   >
-                    {photo ? (
-                      <img
-                        src={photo.previewSrc || photo.src}
-                        alt={photo.filename}
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        draggable={false}
-                        className="w-full h-full object-cover pointer-events-none"
+                    {photo && geom && geom.hasVisibleArea ? (
+                      <div
                         style={{
-                          objectPosition: `${50 + span.panX}% ${50 + span.panY}%`,
-                          transform: `scale(${span.zoom}) rotate(${span.rotation}deg)`,
+                          left: geom.visibleLeft,
+                          top: geom.visibleTop,
+                          width: geom.visibleWidth,
+                          height: geom.visibleHeight,
+                          borderRadius: outerRadiusPx,
+                          borderWidth: borderPxNum > 0 ? `${borderPxNum}px` : undefined,
+                          borderColor: borderPxNum > 0 ? span.borderColor : undefined,
+                          borderStyle: borderPxNum > 0 ? 'solid' : undefined,
+                          backgroundColor: borderPxNum > 0 ? span.borderColor : undefined,
+                          boxShadow: shadowCss,
                         }}
-                      />
+                        className="absolute box-border"
+                      >
+                        <div
+                          className="w-full h-full overflow-hidden relative"
+                          style={{ borderRadius: innerRadiusPx }}
+                        >
+                          <img
+                            src={photo.previewSrc || photo.src}
+                            alt={photo.filename}
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            draggable={false}
+                            className="absolute select-none pointer-events-none max-w-none"
+                            style={{
+                              left: geom.imgLeft - borderPxNum,
+                              top: geom.imgTop - borderPxNum,
+                              width:
+                                Math.abs(span.rotation % 180) === 90 ? geom.imgHeight : geom.imgWidth,
+                              height:
+                                Math.abs(span.rotation % 180) === 90 ? geom.imgWidth : geom.imgHeight,
+                              transform:
+                                span.rotation !== 0
+                                  ? `translate(${
+                                      Math.abs(span.rotation % 180) === 90
+                                        ? (geom.imgWidth - geom.imgHeight) / 2
+                                        : 0
+                                    }px, ${
+                                      Math.abs(span.rotation % 180) === 90
+                                        ? (geom.imgHeight - geom.imgWidth) / 2
+                                        : 0
+                                    }px) rotate(${span.rotation}deg)`
+                                  : undefined,
+                              transformOrigin: 'center center',
+                            }}
+                          />
+                        </div>
+                      </div>
                     ) : (
-                      <div className="w-full h-full bg-stone-200/85 border-2 border-dashed border-stone-400 flex flex-col items-center justify-center text-stone-600">
+                      <div
+                        style={{
+                          borderRadius: outerRadiusPx,
+                          borderWidth: borderPxNum > 0 ? `${borderPxNum}px` : undefined,
+                          borderColor: borderPxNum > 0 ? span.borderColor : undefined,
+                          borderStyle: borderPxNum > 0 ? 'solid' : undefined,
+                        }}
+                        className="w-full h-full bg-stone-200/85 border-2 border-dashed border-stone-400 flex flex-col items-center justify-center p-2 text-center text-stone-600 overflow-hidden"
+                      >
                         <Columns2 className="w-6 h-6 mb-1.5 text-stone-400" />
                         <span className="text-xs font-medium">
-                          Drop panoramic photo across 2-page spread
+                          {photo ? 'Photo panned outside box' : 'Drop panoramic photo across 2-page spread'}
                         </span>
                       </div>
                     )}
 
-                    {/* Center fold shadow preserved over spanned photograph */}
-                    <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-12 pointer-events-none flex">
-                      <div className="w-1/2 h-full book-gutter-left" />
-                      <div className="w-1/2 h-full book-gutter-right" />
+                    {/* Center fold shadow aligned precisely to spine gutter */}
+                    {crossesFold && (
+                      <div
+                        style={{ left: foldOffsetPx }}
+                        className="absolute inset-y-0 -translate-x-1/2 w-12 pointer-events-none flex z-15"
+                      >
+                        <div className="w-1/2 h-full book-gutter-left" />
+                        <div className="w-1/2 h-full book-gutter-right" />
+                      </div>
+                    )}
+
+                    {/* Alert Badges (Duplicate & Low DPI) */}
+                    <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 pointer-events-none z-20">
+                      {isDuplicateOnCanvas && (
+                        <div
+                          title={`Duplicate photo: placed ${photoUsageCount} times in this book`}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/95 text-stone-950 text-[10px] font-bold font-mono-tabular shadow-xs"
+                        >
+                          <AlertTriangle className="w-2.5 h-2.5" />
+                          {photoUsageCount}×
+                        </div>
+                      )}
+                      {photo && dpi.rating === 'low' && (
+                        <div
+                          title={`Low Print Quality: ${dpi.dpi} DPI`}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-600/90 text-white text-[10px] font-semibold font-mono-tabular shadow-xs"
+                        >
+                          <AlertTriangle className="w-2.5 h-2.5" />
+                          {dpi.dpi} DPI
+                        </div>
+                      )}
                     </div>
 
-                    {photo && dpi.rating === 'low' && (
-                      <div className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-600/90 text-white text-[10px] font-semibold font-mono-tabular">
-                        <AlertTriangle className="w-3 h-3" />
-                        {dpi.dpi} DPI
+                    {/* Lock Badge */}
+                    {(span.locked || (isSelected && spanFrameLocked)) && (
+                      <div
+                        title="Locked"
+                        className="absolute top-1.5 right-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full bg-amber-900/80 text-white pointer-events-none shadow-xs z-20"
+                      >
+                        <Lock className="w-2.5 h-2.5" />
                       </div>
+                    )}
+
+                    {/* Move & 4 Corner Resize Handles */}
+                    {isSelected && !spanFrameLocked && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label="Drag to move spanned photo"
+                          onPointerDown={(e) => startSpannedDrag(e, 'spread-move')}
+                          className="absolute -top-6 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-700 text-white text-[10px] font-medium shadow-sm cursor-move whitespace-nowrap z-30"
+                        >
+                          <Move className="w-2.5 h-2.5" />
+                          Move · {span.rect.width.toFixed(1)}"×{span.rect.height.toFixed(1)}"
+                        </button>
+                        {(['nw', 'ne', 'sw', 'se'] as CornerHandle[]).map((corner) => (
+                          <button
+                            key={corner}
+                            type="button"
+                            aria-label={`Resize spanned photo ${corner}`}
+                            onPointerDown={(e) => startSpannedDrag(e, 'spread-resize', corner)}
+                            className={`absolute w-3 h-3 rounded-full bg-white border-2 border-amber-700 shadow-xs z-30 ${
+                              corner === 'nw'
+                                ? '-top-1.5 -left-1.5 cursor-nwse-resize'
+                                : corner === 'ne'
+                                ? '-top-1.5 -right-1.5 cursor-nesw-resize'
+                                : corner === 'sw'
+                                ? '-bottom-1.5 -left-1.5 cursor-nesw-resize'
+                                : '-bottom-1.5 -right-1.5 cursor-nwse-resize'
+                            }`}
+                          />
+                        ))}
+                      </>
                     )}
                   </div>
                 );
               })}
+
+              {/* Unclipped Floating Cross-Spread Drag / Resize Preview */}
+              {liveSpreadRect && (() => {
+                const draggedItem =
+                  liveSpreadRect.sourceKind === 'spanned'
+                    ? activeBook.spannedPhotos.find((sp) => sp.id === liveSpreadRect.elementId)
+                    : activeBook.pages
+                        .find((p) => p.id === liveSpreadRect.pageId)
+                        ?.elements.find(
+                          (e): e is PhotoBoxElement =>
+                            e.id === liveSpreadRect.elementId && e.type === 'photo'
+                        );
+                if (!draggedItem) return null;
+                const photo = draggedItem.photoId ? photoMap.get(draggedItem.photoId) : null;
+                const wPx = liveSpreadRect.rect.width * effectivePpi;
+                const hPx = liveSpreadRect.rect.height * effectivePpi;
+                const borderPxNum =
+                  draggedItem.borderWidthIn > 0
+                    ? Math.max(1, draggedItem.borderWidthIn * effectivePpi)
+                    : 0;
+                const radiusPxNum = draggedItem.cornerRadiusIn
+                  ? draggedItem.cornerRadiusIn * effectivePpi
+                  : 0;
+                const targetOwner = classifySpreadPhotoRect(
+                  liveSpreadRect.rect,
+                  format.trimWidthIn
+                );
+                const geom = photo
+                  ? computeVisiblePhotoGeometry(
+                      wPx,
+                      hPx,
+                      photo.widthPx,
+                      photo.heightPx,
+                      draggedItem.zoom,
+                      draggedItem.panX,
+                      draggedItem.panY,
+                      draggedItem.rotation
+                    )
+                  : null;
+
+                return (
+                  <div
+                    data-testid="live-spread-drag-preview"
+                    style={{
+                      left: liveSpreadRect.rect.x * effectivePpi,
+                      top: liveSpreadRect.rect.y * effectivePpi,
+                      width: wPx,
+                      height: hPx,
+                    }}
+                    className={`absolute pointer-events-none z-40 ring-2 ${
+                      targetOwner === 'spanned'
+                        ? 'ring-amber-500 shadow-lg'
+                        : 'ring-amber-600 shadow-md'
+                    }`}
+                  >
+                    {photo && geom && geom.hasVisibleArea ? (
+                      <div
+                        style={{
+                          left: geom.visibleLeft,
+                          top: geom.visibleTop,
+                          width: geom.visibleWidth,
+                          height: geom.visibleHeight,
+                          borderRadius: radiusPxNum > 0 ? `${radiusPxNum}px` : undefined,
+                          borderWidth: borderPxNum > 0 ? `${borderPxNum}px` : undefined,
+                          borderColor: borderPxNum > 0 ? draggedItem.borderColor : undefined,
+                          borderStyle: borderPxNum > 0 ? 'solid' : undefined,
+                          backgroundColor: borderPxNum > 0 ? draggedItem.borderColor : undefined,
+                        }}
+                        className="absolute box-border opacity-90"
+                      >
+                        <div
+                          className="w-full h-full overflow-hidden relative"
+                          style={{
+                            borderRadius:
+                              radiusPxNum > 0
+                                ? `${Math.max(0, radiusPxNum - borderPxNum)}px`
+                                : undefined,
+                          }}
+                        >
+                          <img
+                            src={photo.previewSrc || photo.src}
+                            alt={photo.filename}
+                            draggable={false}
+                            className="absolute select-none max-w-none"
+                            style={{
+                              left: geom.imgLeft - borderPxNum,
+                              top: geom.imgTop - borderPxNum,
+                              width:
+                                Math.abs(draggedItem.rotation % 180) === 90
+                                  ? geom.imgHeight
+                                  : geom.imgWidth,
+                              height:
+                                Math.abs(draggedItem.rotation % 180) === 90
+                                  ? geom.imgWidth
+                                  : geom.imgHeight,
+                              transform:
+                                draggedItem.rotation !== 0
+                                  ? `translate(${
+                                      Math.abs(draggedItem.rotation % 180) === 90
+                                        ? (geom.imgWidth - geom.imgHeight) / 2
+                                        : 0
+                                    }px, ${
+                                      Math.abs(draggedItem.rotation % 180) === 90
+                                        ? (geom.imgHeight - geom.imgWidth) / 2
+                                        : 0
+                                    }px) rotate(${draggedItem.rotation}deg)`
+                                  : undefined,
+                              transformOrigin: 'center center',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="w-full h-full border-2 border-dashed border-amber-600/80 bg-amber-50/60" />
+                    )}
+
+                    <div className="absolute -top-6 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-stone-900 text-white text-[10px] font-medium font-mono-tabular whitespace-nowrap shadow-sm">
+                      {targetOwner === 'spanned'
+                        ? 'Spans 2 Pages'
+                        : targetOwner === 'left'
+                        ? 'Left Page'
+                        : 'Right Page'}{' '}
+                      · {liveSpreadRect.rect.width.toFixed(1)}"×
+                      {liveSpreadRect.rect.height.toFixed(1)}"
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Full-Spread Magnetic Snap Guide Lines */}
+              {spreadSnapGuide && (
+                <div className="absolute inset-0 pointer-events-none z-45">
+                  {spreadSnapGuide.xIn !== null && spreadSnapGuide.xIn !== undefined && (
+                    <div
+                      className={`absolute top-0 bottom-0 w-px ${
+                        spreadSnapGuide.xIsSibling ? 'bg-rose-500' : 'bg-amber-500'
+                      }`}
+                      style={{ left: spreadSnapGuide.xIn * effectivePpi }}
+                    />
+                  )}
+                  {spreadSnapGuide.yIn !== null && spreadSnapGuide.yIn !== undefined && (
+                    <div
+                      className={`absolute left-0 right-0 h-px ${
+                        spreadSnapGuide.yIsSibling ? 'bg-rose-500' : 'bg-amber-500'
+                      }`}
+                      style={{ top: spreadSnapGuide.yIn * effectivePpi }}
+                    />
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Bottom Canvas Page Navigation Arrows & Active Page Indicators */}

@@ -19,10 +19,12 @@ import {
   Copy,
   CheckSquare,
   ChevronDown,
+  Sparkles,
 } from 'lucide-react';
 import type { PhotoAsset, PreviewQuality } from '../uiTypes';
 import { useBookStore } from '../store/bookStore';
 import { computePhotoUsageStats } from '../lib/blurbSpecs';
+import { SAMPLE_PHOTO_PACKS, type SamplePackId } from '../lib/samplePhotoLibrary';
 import { lusterClient } from '../client/lusterClient';
 import { BrokenImagesWizardModal } from './BrokenImagesWizardModal';
 
@@ -64,12 +66,15 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
   const [editingTagPhotoId, setEditingTagPhotoId] = useState<string | null>(null);
   const [dragPhotoId, setDragPhotoId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sampleMenuOpen, setSampleMenuOpen] = useState(false);
+  const [sampleNotice, setSampleNotice] = useState<string | null>(null);
 
   const selectBtnRef = useRef<HTMLButtonElement>(null);
   const lastSelectedIdRef = useRef<string | null>(null);
   const restoreTargetIdRef = useRef<string | null>(null);
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const filesInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
 
   const stats = useMemo(
     () => (activeBook ? computePhotoUsageStats(activeBook) : null),
@@ -218,7 +223,8 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
 
   const handleImport = async (mode: 'folder' | 'files') => {
     if (!lusterClient.isDesktop()) {
-      filesInputRef.current?.click();
+      if (mode === 'folder') folderInputRef.current?.click();
+      else filesInputRef.current?.click();
       return;
     }
     setBusy(true);
@@ -232,6 +238,24 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
       if (imported.length > 0) addPhotos(imported);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleLoadSamplePack = (packId: SamplePackId) => {
+    setSampleMenuOpen(false);
+    const { added, skippedCount } = lusterClient.loadSamplePhotos(packId, activeBook.photos);
+    if (added.length > 0) {
+      addPhotos(added);
+      setView('all');
+      setSelectedFolder(null);
+      setSelectedTag(null);
+      setSampleNotice(
+        skippedCount > 0
+          ? `Added ${added.length} high-res sample photo${added.length === 1 ? '' : 's'} (${skippedCount} already in library).`
+          : `Added ${added.length} high-res sample photo${added.length === 1 ? '' : 's'} to this book's library.`
+      );
+    } else {
+      setSampleNotice('All photos from this sample pack are already in your library.');
     }
   };
 
@@ -388,22 +412,99 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
           e.target.value = '';
         }}
       />
+      <input
+        ref={folderInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        webkitdirectory=""
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void lusterClient.importLocalPhotos(e.target.files).then((list) => {
+              if (list.length > 0) addPhotos(list);
+            });
+          }
+          e.target.value = '';
+        }}
+      />
 
       <div className="bg-white rounded-2xl border border-stone-200 shadow-2xl w-full max-w-6xl h-[86vh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-stone-200 bg-stone-50 flex items-center justify-between gap-4 shrink-0">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-base font-semibold text-stone-900">Photo Library Manager</h2>
-            <p className="text-xs text-stone-500">
-              Organize into virtual folders, tag, rearrange order, restore broken links, or optimize previews.
+            <p className="text-xs text-stone-500 truncate">
+              Organize into virtual folders, tag, rearrange order, restore broken links, or load built-in studio samples.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setSampleMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-950 whitespace-nowrap cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-700" />
+                Sample Photos
+                <ChevronDown className="w-3 h-3 text-amber-700" />
+              </button>
+              {sampleMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-20"
+                    onClick={() => setSampleMenuOpen(false)}
+                  />
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-1.5 w-80 rounded-xl border border-stone-200 bg-white shadow-xl p-1.5 z-30 space-y-1"
+                  >
+                    <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                      Built-In High-Res Studio Library
+                    </div>
+                    {SAMPLE_PHOTO_PACKS.map((pack) => (
+                      <button
+                        key={pack.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleLoadSamplePack(pack.id)}
+                        className="w-full text-left p-2 rounded-lg hover:bg-amber-50 transition-colors cursor-pointer flex items-start gap-2.5"
+                      >
+                        <div className="flex -space-x-2 shrink-0 pt-0.5">
+                          {pack.previewSrcs.slice(0, 2).map((src, idx) => (
+                            <img
+                              key={idx}
+                              src={src}
+                              alt={`${pack.label} sample ${idx + 1}`}
+                              referrerPolicy="no-referrer"
+                              className="w-8 h-8 rounded-md object-cover border border-white shadow-xs"
+                            />
+                          ))}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-stone-900 truncate">
+                              {pack.label}
+                            </span>
+                            <span className="text-[10px] font-mono-tabular text-amber-800 shrink-0">
+                              {pack.countLabel}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-stone-500 mt-0.5 leading-snug">
+                            {pack.description}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
             <button
               type="button"
               disabled={busy}
               onClick={() => void handleImport('folder')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 text-xs font-medium text-stone-800 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 text-xs font-medium text-stone-800 whitespace-nowrap cursor-pointer"
             >
               <FolderPlus className="w-3.5 h-3.5 text-amber-700" />
               Import Folder
@@ -412,7 +513,7 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
               type="button"
               disabled={busy}
               onClick={() => void handleImport('files')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-xs font-medium text-white cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-xs font-medium text-white whitespace-nowrap cursor-pointer"
             >
               <ImagePlus className="w-3.5 h-3.5" />
               Add Photos
@@ -879,20 +980,47 @@ export const PhotoLibraryModal: React.FC<PhotoLibraryModalProps> = ({ onClose })
             </div>
 
             {/* Grid or Grouped Duplicates View */}
-            <div className="flex-1 overflow-y-auto studio-scroll p-4">
+            <div className="flex-1 overflow-y-auto studio-scroll p-4 space-y-3">
+              {sampleNotice && (
+                <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex items-center justify-between gap-3">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                    {sampleNotice}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSampleNotice(null)}
+                    aria-label="Dismiss notice"
+                    className="p-0.5 rounded text-amber-700 hover:bg-amber-200/60 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {filteredPhotos.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-stone-400 text-center space-y-2 py-12">
+                <div className="h-full flex flex-col items-center justify-center text-stone-400 text-center space-y-2.5 py-12">
                   <FolderInput className="w-10 h-10 opacity-40" />
                   <p className="text-sm font-medium text-stone-600">
                     {view === 'broken'
                       ? 'No broken links flagged yet'
                       : 'No photos match this view'}
                   </p>
-                  <p className="text-xs">
+                  <p className="text-xs max-w-sm">
                     {view === 'broken'
                       ? 'Run the Broken Images Wizard in the sidebar to scan your library for missing files.'
-                      : 'Try clearing filters or importing more photos.'}
+                      : 'Try clearing filters, importing photos, or loading the built-in high-resolution studio sample pack.'}
                   </p>
+                  {view !== 'broken' && (
+                    <button
+                      type="button"
+                      onClick={() => handleLoadSamplePack('all-12')}
+                      className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Load 12 High-Res Sample Photos
+                    </button>
+                  )}
                 </div>
               ) : view === 'library-dups' ? (
                 <div className="space-y-4">
