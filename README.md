@@ -1,4 +1,4 @@
-# BookSmith *(codename: LusterBlurb)*
+# BookSmith *(codename: LusterBlurb)* — `v0.2.15a`
 
 **A warm, modern, BookSmart-inspired desktop and browser photo book studio for Blurb PDF-to-Book printing — by LusterSoft.**
 
@@ -128,30 +128,30 @@ BookSmith cleanly separates the **Renderer UI**, **Shared Domain Engine**, and *
 
 ---
 
-## 5 Most Recent Changes
+## 5 Most Recent Version Updates
 
-1. **Overflow Photo Memory, Spread-Scoped "Apply to All…" & Basic Style Design Reset**
-   - Reducing a page or spread to fewer photo boxes now stashes displaced placed photos on the page/spread and automatically restores them when returning to a higher-count template.
-   - Updated every **Apply to all…** menu (and scoped lock/margin controls) to include an **in this spread** option and show the active section's real name (e.g., *Main Body*, *Subsection Divider*) instead of generic *"this section"* text.
-   - Applying any **Basic** template now clears inherited element designs (borders, rounded corners, shadows) while keeping placed photos and crops intact.
+1. **`v0.2.15a` *(2026-12-21)* — Overflow Photo Memory, Spread-Scoped "Apply to All…" & Basic Style Reset**
+   - Reducing a page or 2-page spread to fewer photo boxes now stashes displaced placed photos (`stashedPhotos`) and automatically restores them when returning to a higher-count template.
+   - Updated every **Apply to all…**, scoped **Lock / Unlock**, and **Margin Elements** menu to include **in this spread** and display the active section's real name (e.g., *Main Body*, *Subsection Divider*).
+   - Applying any **Basic** template now clears inherited element designs (borders, rounded corners, drop shadows) while preserving placed photos and crops.
 
-2. **Compact Cycle-Toggle Layout Filter Bar**
-   - Refined the Layout tab filter bar into a crisp 2-row layout: `[All | 1 | 2 | 3 | 4 | 5+ | Blank]` on the top row, and two full-width cycle-through toggles on the bottom row switching between **Single Page ↔ Spread** and cycling **Any Captions → With Captions → No Captions**.
+2. **`v0.2.14u` *(2026-12-21)* — Cycle-Toggle Layout Filter Bar**
+   - Refined the second row of the Layout tab filter bar into two roomy cycle-through toggle buttons: **Single Page ↔ Spread** and **Any Captions → With Captions → No Captions**.
 
-3. **Unified Cross-Spread Photo Manipulation, JSON Template Packs & Auto-Mirroring**
-   - Enabled any photo box on an interior spread to drag and 4-corner resize freely across the center gutter with auto-promotion to a spanned 2-page photo and automatic re-attachment when moved back onto a single page, backed by full inspector parity for spanned photos.
-   - Introduced declarative JSON extension template packs (`basic-pack.json` and starter `modern-pack.json` with bold borders), covering single-page and asymmetric/mixed 2-page spread layouts from Blank to 5+ photos.
-   - Added automatic Left/Right horizontal mirroring for single-page templates and parity-shifted pages, with an inline **Mirror Left Pages** toggle in the Layout tab (while page-level flourishes and page numbers always mirror automatically).
+3. **`v0.2.13a` *(2026-12-21)* — Cross-Spread Photo Manipulation, JSON Template Packs & Auto-Mirroring**
+   - Enabled any photo box on an interior spread to drag and 4-corner resize freely across the center gutter with automatic promotion to a spanned photo, automatic single-page re-attachment, and full inspector parity for spanned photos.
+   - Added declarative JSON extension template packs (`basic-pack.json` and starter `modern-pack.json` with bold borders) covering Single Page and 2-Page Spread templates from Blank to 5+ photos.
+   - Added automatic Left/Right horizontal mirroring for single-page templates and parity-shifted pages with an inline **Mirror Left Pages** toggle in the Layout tab.
 
-4. **Built-In High-Resolution Sample Photo Library for Browser Testing**
-   - Added a procedural high-resolution sample generator (`Load High-Res Samples (+12)`) directly inside the Photo Tray so every layout, zoom/DPI, spread, and preflight workflow can be tested immediately in browser fallback mode without needing local disk folders.
+4. **`v0.2.12a` *(2026-12-20)* — Built-In High-Resolution Sample Photo Library**
+   - Added a procedural high-resolution sample generator (`Load High-Res Samples (+12)`) directly in the Photo Tray for zero-setup testing in browser fallback mode.
 
-5. **Real 300 DPI sRGB Blurb PDF Exporter & Finalizing Studio (`0.2.10a` – `0.2.11a`)**
-   - Built the full-screen **Finalizing & Export** workspace (full-res chrome-free preview, Specs Review, Page-by-Page inspector, Textbox-by-Textbox spellcheck proofreader, and unified preflight alerts with Edition tagging).
+5. **`v0.2.11a` *(2026-12-20)* — Real Blurb 300 DPI sRGB PDF Exporter**
    - Implemented the Blurb PDF exporter (`src/main/pdfExporter.ts`) generating separate 300 DPI sRGB **Interior** and **Wraparound Cover** PDFs with exact bleed dimensions, rounded corners, custom font embedding, and spanned-photo gutter slicing.
 
 ---
 
-## License
+## Changelog & License
 
-Built for LusterSoft's **BookSmith** (*LusterBlurb*) photo book studio workflow.
+- **Full Version History:** See [CHANGELOG.md](./CHANGELOG.md) for all releases since `v0.1.1a`.
+- **License:** Built for LusterSoft's **BookSmith** (*LusterBlurb*) photo book studio workflow.
