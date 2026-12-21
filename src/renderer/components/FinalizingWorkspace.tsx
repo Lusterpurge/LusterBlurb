@@ -1497,19 +1497,35 @@ export const FinalizingWorkspace: React.FC = () => {
                 </button>
 
                 {exportResult && (
-                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 space-y-1.5">
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 space-y-2">
                     <div className="flex items-center gap-1.5 font-semibold text-emerald-900">
                       <CheckCircle2 className="w-4 h-4 text-emerald-700" />
                       {publishedEditionNum
-                        ? `Edition ${publishedEditionNum} Published & Export Ready!`
-                        : 'Blurb Print Package Ready!'}
+                        ? `Edition ${publishedEditionNum} Published & Exported!`
+                        : 'Blurb PDFs Exported!'}
                     </div>
                     <p className="text-[11px] font-mono text-emerald-800 break-all">
                       Interior: {exportResult.interiorFilename}
+                      {exportResult.interiorBytes
+                        ? ` (${(exportResult.interiorBytes / (1024 * 1024)).toFixed(1)} MB)`
+                        : ''}
                     </p>
                     <p className="text-[11px] font-mono text-emerald-800 break-all">
                       Cover: {exportResult.coverFilename}
+                      {exportResult.coverBytes
+                        ? ` (${(exportResult.coverBytes / (1024 * 1024)).toFixed(1)} MB)`
+                        : ''}
                     </p>
+                    {exportResult.interiorPdfPath && (
+                      <button
+                        type="button"
+                        onClick={() => lusterClient.revealInFolder(exportResult.interiorPdfPath!)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Show PDFs in Folder
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

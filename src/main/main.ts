@@ -23,6 +23,7 @@ import { BookIndex, ensureBookDirectories } from './bookIndex';
 import { SaveQueue } from './saveQueue';
 import { CrashLogger } from './crashLogger';
 import { checkGitHubReleaseUpdate, GITHUB_RELEASES_URL } from './updater';
+import { exportBlurbPdfs, type PdfExportProject } from './pdfExporter';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -433,6 +434,27 @@ function registerIpcHandlers(): void {
     });
     if (result.canceled || result.filePaths.length === 0) return null;
     return importCustomFontFile(bookFolderPath, result.filePaths[0]);
+  });
+
+  ipcMain.handle(
+    'luster:exportBlurbPdfs',
+    async (_event, bookIdOrFolder: string, project: PdfExportProject) => {
+      const folderPath = path.isAbsolute(bookIdOrFolder)
+        ? bookIdOrFolder
+        : await bookIndex.getFolderForBook(project.id);
+      if (!folderPath) {
+        throw new Error(`Could not locate book folder on disk for "${project.title}". Please save the book first.`);
+      }
+      return exportBlurbPdfs(folderPath, project);
+    }
+  );
+
+  ipcMain.handle('luster:revealInFolder', (_event, targetPath: string) => {
+    if (targetPath && path.isAbsolute(targetPath)) {
+      shell.showItemInFolder(targetPath);
+      return true;
+    }
+    return false;
   });
 
   ipcMain.handle('luster:checkForUpdates', () => checkGitHubReleaseUpdate(APP_VERSION));

@@ -89,6 +89,7 @@ export interface DesktopBridgeAPI extends LusterAPI {
   ): Promise<{ newBookId: string; folderPath: string; project: Record<string, unknown> }>;
   checkForUpdates(): Promise<UpdateCheckResult>;
   openExternalUrl(url: string): Promise<boolean>;
+  revealInFolder(targetPath: string): Promise<boolean>;
   onOpenAboutModal(callback: () => void): () => void;
   onMenuSaveBook(callback: () => void): () => void;
   setWindowDirtyState(dirty: boolean, bookId: string | null, title?: string): void;
@@ -184,6 +185,8 @@ const lusterAPI: DesktopBridgeAPI = {
     ipcRenderer.invoke('luster:importCustomFont', folderPath),
   exportBlurbPdfs: (folderPath: string, project: BookProject) =>
     ipcRenderer.invoke('luster:exportBlurbPdfs', folderPath, project),
+  revealInFolder: (targetPath: string) =>
+    ipcRenderer.invoke('luster:revealInFolder', targetPath),
   checkForUpdates: () => ipcRenderer.invoke('luster:checkForUpdates'),
   openExternalUrl: (url: string) => ipcRenderer.invoke('luster:openExternalUrl', url),
   onOpenAboutModal: (callback: () => void) => {

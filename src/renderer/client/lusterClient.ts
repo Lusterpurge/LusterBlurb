@@ -1353,6 +1353,10 @@ export interface ExportResult {
   interiorSpec: string;
   coverSpec: string;
   exportedAt: string;
+  interiorPdfPath?: string;
+  coverPdfPath?: string;
+  interiorBytes?: number;
+  coverBytes?: number;
 }
 
 export interface LoadBookWithMeta {
@@ -2099,6 +2103,17 @@ export const lusterClient = {
   },
 
   async exportBlurbPackage(book: BookProject): Promise<ExportResult> {
+    const bridge = getDesktopBridge() as unknown as {
+      exportBlurbPdfs?: (
+        bookIdOrFolder: string,
+        project: BookProject
+      ) => Promise<ExportResult>;
+    } | null;
+
+    if (bridge?.exportBlurbPdfs) {
+      return bridge.exportBlurbPdfs(book.id, book);
+    }
+
     const format = BLURB_FORMATS[book.formatId];
     const coverDims = computeCoverDimensions(book);
     const slug = book.title
@@ -2154,5 +2169,14 @@ export const lusterClient = {
       coverSpec: `${coverDims.totalWidthIn.toFixed(3)}" × ${coverDims.heightIn.toFixed(3)}" · ${coverDims.spineWidthIn.toFixed(3)}" spine`,
       exportedAt: manifest.exportedAt,
     };
+  },
+
+  revealInFolder(targetPath: string): void {
+    const bridge = getDesktopBridge() as unknown as {
+      revealInFolder?: (p: string) => Promise<boolean>;
+    } | null;
+    if (bridge?.revealInFolder) {
+      void bridge.revealInFolder(targetPath);
+    }
   },
 };

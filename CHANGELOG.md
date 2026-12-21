@@ -1,5 +1,15 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.11a] - 2026-12-20
+### Added
+- **Phase 5 — Real Blurb 300 DPI sRGB PDF Exporter (`src/main/pdfExporter.ts`):**
+  - Generates print-ready **Interior PDF** (`<slug>_interior_<format>_<N>pp.pdf`) as single pages at exact Blurb `(trim + 0.125" bleed)` dimensions with zero crop marks.
+  - Resamples quarantined full-resolution photos via `sharp` to **300 DPI sRGB**, matching canvas `zoom` (including sub-100% shrinking inside frames), `panX`/`panY`, `rotation`, rounded-corner SVG alpha masks, borders, and **2-page spanned photo slicing**.
+  - Renders wrapped text boxes (WinAnsi-sanitized standard font fallback + custom `.ttf`/`.otf` font loading via `@pdf-lib/fontkit`), optional fills/borders/padding, automatic page numbers, and 7-position margin slots.
+  - Generates separate single-page **Wraparound Cover PDF** (`<slug>_cover_<type>.pdf`) matching calculated spine/flap dimensions or manual **Blurb Cover Calculator Override** values.
+  - Wired `luster:exportBlurbPdfs` and `luster:revealInFolder` IPC handlers (`main.ts`, `preload.ts`, `lusterClient.ts`) with a **"Show PDFs in Folder"** button in `FinalizingWorkspace.tsx`.
+  - Added `tests/pdfExporter.test.ts`.
+
 ## [0.2.10a] - 2026-12-20
 ### Added
 - **3-Phase UI/UX Overhaul — Milestone D (Finalizing & Checkout Studio):**

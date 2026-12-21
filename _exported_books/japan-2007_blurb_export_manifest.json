@@ -1,0 +1,32 @@
+{
+  "generator": "BookSmith Studio (Blurb PDF-to-Book Ready)",
+  "exportedAt": "2026-12-20T10:52:17.952Z",
+  "bookTitle": "Japan 2007",
+  "author": "Jonathan Bromley",
+  "interiorPdf": {
+    "filename": "japan-2007_interior_13x11_160pp.pdf",
+    "format": "13×11 Large Landscape",
+    "trimInches": {
+      "width": 13,
+      "height": 11
+    },
+    "bleedInches": 0.125,
+    "totalPages": 160,
+    "paperType": "proline-uncoated"
+  },
+  "coverPdf": {
+    "filename": "japan-2007_cover_hardcover-dust-jacket.pdf",
+    "coverType": "hardcover-dust-jacket",
+    "dimensionsInches": {
+      "frontWidthIn": 13,
+      "backWidthIn": 13,
+      "spineWidthIn": 0.708,
+      "flapWidthIn": 3.25,
+      "heightIn": 11.25,
+      "totalWidthIn": 33.208,
+      "bleedIn": 0.125,
+      "hasFlaps": true
+    },
+    "overrideApplied": false
+  }
+}
