@@ -1,0 +1,188 @@
+# BookSmith (codename: LusterBlurb) Changelog
+
+## [0.2.11a] - 2026-12-20
+### Added
+- **Phase 5 — Real Blurb 300 DPI sRGB PDF Exporter (`src/main/pdfExporter.ts`):**
+  - Generates print-ready **Interior PDF** (`<slug>_interior_<format>_<N>pp.pdf`) as single pages at exact Blurb `(trim + 0.125" bleed)` dimensions with zero crop marks.
+  - Resamples quarantined full-resolution photos via `sharp` to **300 DPI sRGB**, matching canvas `zoom` (including sub-100% shrinking inside frames), `panX`/`panY`, `rotation`, rounded-corner SVG alpha masks, borders, and **2-page spanned photo slicing**.
+  - Renders wrapped text boxes (WinAnsi-sanitized standard font fallback + custom `.ttf`/`.otf` font loading via `@pdf-lib/fontkit`), optional fills/borders/padding, automatic page numbers, and 7-position margin slots.
+  - Generates separate single-page **Wraparound Cover PDF** (`<slug>_cover_<type>.pdf`) matching calculated spine/flap dimensions or manual **Blurb Cover Calculator Override** values.
+  - Wired `luster:exportBlurbPdfs` and `luster:revealInFolder` IPC handlers (`main.ts`, `preload.ts`, `lusterClient.ts`) with a **"Show PDFs in Folder"** button in `FinalizingWorkspace.tsx`.
+  - Added `tests/pdfExporter.test.ts`.
+
+## [0.2.10a] - 2026-12-20
+### Added
+- **3-Phase UI/UX Overhaul — Milestone D (Finalizing & Checkout Studio):**
+  - Built full-screen `FinalizingWorkspace.tsx` wired directly into the Top 3-Phase Studio Stepper (`3. Finalizing & Export`) and toolbar (`Finalize & Export`) in `EditorWorkspace.tsx`.
+  - **1. Full-Res Chrome-Free Preview:** Renders Cover and Interior spreads using full-resolution original `photo.src` with all editing guides, dashed placeholders, selection rings, and badges hidden, plus Fit / Close-Up zoom and spread navigation.
+  - **2. Specs Review Screen:** Dedicated pre-publish specification review covering Title/Author/Edition, Trim/Bleed/Margins, Cover Type & Spine/Wrap dimensions (with Blurb Cover Calculator override toggle), Paper Stock, and Content Readiness summary.
+  - **3. Page-by-Page Step-Through Inspector:** Guided inspection across every page with per-page DPI/photo/alert summary, *"Mark Reviewed & Next Page"* progress tracking, and 1-click *"Edit Page in Studio"* jump.
+  - **4. Textbox-by-Textbox Spellcheck Proofreader:** Steps through every Cover and Interior text box in reading order inside a live-synced `<textarea spellCheck={true}>` powered by macOS/Windows/Chromium native spellcheck & grammar, flagging placeholder text and tracking proofread progress.
+  - **5. Unified Alerts & Export Settings:** Aggregates preflight errors/warnings (Low DPI, Broken Photos, Duplicate Placements, Safe Margins, Empty Frames, Placeholder Text) with 1-click *"Fix →"* jumps, plus **"Mark this export as Edition N"** (checked by default) and Edition Notes.
+  - Added `src/renderer/lib/finalizingHelpers.ts` and `tests/finalizingStudio.test.ts`.
+
+## [0.2.9f] - 2026-12-20
+### Fixed
+- **Critical Photo Restore Persistence Bug (`bookIndex.ts`, `bookStore.ts`, `uiTypes.ts`):**
+  - Fixed `stripMediaUrlsToRelative` so it prefers the active `src`/`previewSrc`/`thumbnailSrc` relative paths **before** stale `quarantinedFile`/`previewFile`/`thumbnailFile` metadata — previously, restoring/replacing a photo updated the live URLs while open, but saving and reopening reverted `previewSrc` and `thumbnailSrc` back to the old missing filenames.
+  - Updated `replacePhotoAsset` and `batchReplacePhotoAssets` to update `previewFile` and `thumbnailFile` alongside `quarantinedFile`.
+
+## [0.2.8u] - 2026-12-20
+### Changed & Improved
+- **Broken Images Wizard Progress & Safety (`BrokenImagesWizardModal.tsx`, `lusterClient.ts`):**
+  - Added a live restore progress bar (showing `processed / total`, percentage, and current filename) for both browser and Electron desktop restores.
+  - Disabled the **Done** button, close (`×`) button, and backdrop dismissal while scanning or restoring so users know to wait until the operation completes.
+- **Photo Library Manager Polish (`PhotoLibraryModal.tsx`):**
+  - Added a **`Select…`** quick-selection dropdown next to the search bar (`All Shown`, `Placed (Used)`, `Unplaced (Unused)`, `Placed Multiple`, `Low Resolution`, `Unfiled`, `Extra Duplicate Copies (keep 1)`, `Broken Links`, and **By Tag**).
+  - Grouped **Library Duplicates** by file hash inside bordered violet boxes (`Duplicate Pair (2 copies)` / `Triplet` / `Group`) with a clear notice and **Select Extras** button so users don't accidentally delete every copy.
+  - Renamed `Placed 2×+` to **`Placed Multiple`**.
+  - Moved the **`Broken Links`** view directly below the **`Broken Images Wizard…`** button under *Library Health & Optimization*.
+
+## [0.2.7a] - 2026-12-20
+### Added & Fixed
+- **Dedicated Broken Images Wizard (`BrokenImagesWizardModal.tsx`):**
+  - Replaced automatic per-image `onError` scanning (which caused 300+ sequential re-renders when opening large libraries) with an on-demand **Manual Scan** that probes in batches of 20 and persists `photo.broken` directly in the book until restored.
+  - Added **Option A: Restore from Original Photo Folder(s)** — matches broken photos by filename (case-insensitive) and replaces them **in-place** (`batchReplacePhotoAssets`), preserving every canvas placement, folder, and tag with **zero duplicates** (works in both Electron Desktop and localhost browser).
+  - Added **Option B: Relink BookSmith Library Folder** for Desktop Electron books stored in `Documents\PhotoBooks`.
+- **Instant Large-Library Opening (`PhotoLibraryModal.tsx`):** Eliminated `onError` re-render storms and added 100-card pagination (`Load More`) so 400+ photo libraries open instantaneously.
+
+## [0.2.6u] - 2026-12-20
+### Fixed & Improved
+- **Restore All Broken Images:** Added **Restore All Broken / Relink…** in `PhotoLibraryModal.tsx` (`restoreAllBrokenPhotos` in `bookStore.ts`) to re-point the photo library folder and refresh all thumbnails/previews at once while preserving every canvas placement.
+- **Distinct Duplicate Indicators:** Separated **Same Photo Placed Multiple Times** (amber `2×`/`3×` alert badge) from **Duplicate File in Library** (violet `Copy` badge) across `PhotoTray.tsx`, `PhotoLibraryModal.tsx`, and `LightboxModal.tsx`.
+- **Photo Tray Organization:** Clicking the **Folder Tree** icon again now toggles **Expand All / Collapse All** folders, and added a 3rd **Organize by Tags** view (also supporting Expand/Collapse All).
+- **Library Manager Safety & Multi-Select:** Added a Delete confirmation dialog (warning when placed photos are affected) and **Shift+Click** range selection (plus Ctrl/Cmd+Click toggle) in `PhotoLibraryModal.tsx`.
+- **Accurate DPI Below 100% Zoom, Double-Click Recenter & Smooth 60fps Dragging:** Fixed `computeEffectiveDpi` in `blurbSpecs.ts` for `zoom < 1.0`, added double-click on placed photos to recenter, and moved transient pan/move/resize frames to local component state (committing once on `pointerup` and deferring shadow paint during pan) for silky-smooth dragging.
+- **Magnetic Smart Alignment Guides:** Moving or resizing photo/text boxes now magnetically snaps to sibling element edges & centers (rose guide lines) as well as page margins & centers (amber guide lines).
+
+## [0.2.5a] - 2026-12-20
+### Added
+- **3-Phase UI/UX Overhaul — Milestone C (Photo Library Manager, Free Photo Positioning & Canvas Navigation):**
+  - **Dedicated Photo Library Manager (`PhotoLibraryModal.tsx`):** Opened from a dedicated card in `PhotoTray.tsx`; supports virtual folders, tags, drag-to-rearrange manual order, adding photos/folders, preview quality optimization, relinking photo folders, restoring individual broken image links, and batch deleting.
+  - **Icon-Only Photo Tray Badges & Folder-Tree View (`PhotoTray.tsx`):** Replaced verbose text pills with compact status/warning icons (green check circle for Used, amber `2×`/`3×` alert for Duplicates, red alert for Low Res, red broken-image icon for broken links) plus a Grid / Folder Tree toggle preserving virtual and imported subfolders.
+  - **Enhanced Lightbox Preview (`LightboxModal.tsx`):** Added quick **Fit** / **100%** full-resolution zoom toggle, detailed status/folder/tag metadata, **Restore / Replace Image**, and **Delete from Library** with placement warning.
+  - **Natural Free Photo Positioning & Smart Visible-Portion Styling (`SpreadCanvas.tsx`, `InspectorPanel.tsx`, `editingHelpers.ts`):** Fixed reversed photo dragging to natural 1:1 cursor tracking, lowered photo zoom minimum to `0.25×` so photos can sit smaller inside frames, and added smart clipped-intersection rendering so borders, corner radii, and drop shadows (`None` / `Soft` / `Lifted`) hug strictly the visible portion of the image.
+  - **On-Canvas Warnings, Bottom Navigation & Configurable Scroll Wheel (`SpreadCanvas.tsx`, `EditorWorkspace.tsx`):** Added on-canvas Low-DPI, Duplicate (`2×`+), and Safe-Margin violation badges, bottom `◀ Prev` / `Next ▶` spread navigation arrows, and a configurable scroll wheel selector (`Zoom` [default], `Flip Pages`, or `Scroll` + `Ctrl/Cmd+Wheel` alternate).
+
+## [0.2.4u] - 2026-12-19
+### Fixed & Changed
+- **Dropdown Viewport Auto-Flip:** Upgraded `ApplyToAllButton` and `ScopedLockButton` popovers in `InspectorPanel.tsx` to fixed viewport positioning with automatic upward flipping near the bottom of the window so options are never clipped.
+- **Concentric Rounded Photo Corners:** Fixed rounded border rendering in `SpreadCanvas.tsx` so the inner photo radius equals `max(0, outerRadius - borderWidth)` with matching border backdrop, eliminating the hairline gap between rounded photos and their frame border.
+- **Refined Auto-Tab Switch:** Clicking inside a page background switches to **Layout** (unless already on **Page**), while clicking outside the book on the grey canvas stage deselects elements without changing the active right-panel tab.
+- **Compact Split-Button Filmstrip Control:** Replaced the wide `More…` button in `PageFilmstrip.tsx` with a sleek icon-only (`⋮`) split button attached directly to `+ Add Page`.
+- **Curated 48-Color Grid Picker (`ColorSwatchPicker.tsx`):** Replaced raw OS 16M-color pickers in `InspectorPanel.tsx` and `MarginElementsModal.tsx` with a 48-swatch print-friendly palette grid (with an optional `Custom…` eyedropper fallback).
+
+## [0.2.3u] - 2026-12-19
+### Changed
+- **Lock Buttons, Theme Scope & Filmstrip `More…` Popup Polish:**
+  - Simplified Element lock buttons to `Lock…` / `Unlock…` with lock icon, and removed the redundant `Lock Frames` button from the **Page** tab.
+  - Added per-page / per-section / per-book **`Apply to all…`** scoping to the **Theme** tab (`switchTheme(themeId, scope, pageId)`).
+  - Updated the Filmstrip action control to a large dynamic **`Add Page`** button paired with a compact **`More…`** button that opens a popup to switch between `[Add | Duplicate | Delete]` and `[Page | Spread]`.
+
+## [0.2.2u] - 2026-12-19
+### Changed
+- **Editing Panel & Filmstrip UX Polish:**
+  - Rotated outer-edge (`outer-side`) flourishes vertically along the page edge (`-90°` left page, `90°` right page) in `SpreadCanvas.tsx`.
+  - Split right Inspector Panel into 4 dedicated tabs: **Layout** (templates only + greyed-out *Save Layout to Template*), **Page** (section type, frame lock, background, page numbers/margins & flourishes), **Element** (photo/text controls & locks), and **Theme**.
+  - Clicking off an element onto the page background or empty canvas stage now automatically returns the right panel to **Layout**.
+  - Replaced the global top-bar locks & margins buttons with panel-scoped **Lock / Unlock** popovers (Page tab for Frames; Element tab for Photo Boxes / Text Boxes) supporting **This item only**, **This section**, or **Entire book** (with full partial-unlock support).
+  - Replaced the top scope bar with per-subsection **"Apply to all…"** dropdowns across Layout, Page, Photo Box, and Text Box subsections.
+  - Replaced the Filmstrip Add Page menu with a compact vertical `[Add | Dup | Del]` + `[Page | Spread]` toggle and **Go** execute button; **Add Page** / **Add Spread** inserts blank page(s), jumps directly to them, and switches the right panel to **Layout**.
+
+## [0.2.1a] - 2026-12-19
+### Added
+- **3-Phase UI/UX Overhaul — Milestone B (Editing Phase Core Upgrades):**
+  - **Granular Lock System:** Added per-element locks, per-page locks, and book-wide type locks (`Lock Frames`, `Lock Photos`, `Lock Text`) in `EditorWorkspace.tsx`, `InspectorPanel.tsx`, and `SpreadCanvas.tsx` (locking frames still permits swapping photos and editing text).
+  - **7-Position Margin Elements & Flourishes Dialog (`MarginElementsModal.tsx`):** Configure Page Numbers, Running Margin Text, or 6 built-in SVG Flourishes in any of the 7 margin slots (`top-left`, `top-center`, `top-right`, `outer-side`, `bottom-left`, `bottom-center`, `bottom-right`), with *"Hide Under Photo"* vs *"Always Show on Top"* overlap rules and per-page / per-section / per-book application.
+  - **Per-Page / Per-Section / Per-Book Scope Bar:** Added scope selector in `InspectorPanel.tsx` for applying templates, backgrounds, and margin slots across a single page, matching section, or entire book.
+  - **Page & Spread Management:** Added **Add 2-Page Photo Spread** (defaults to photo layout), **Duplicate Page**, **Duplicate Spread**, and **Delete Spread** in `PageFilmstrip.tsx` and `InspectorPanel.tsx`.
+  - **Dual Canvas + Sidebar Text Editing & Enhanced Styling:** Added a live-synced spellchecked `<textarea>` in `InspectorPanel.tsx`, Text Box background fill/opacity/border/padding controls, and Photo Box corner radius slider.
+  - Greyed out the simplistic Auto-Populate checkbox in `CreationWizard.tsx` (`Coming Soon`) until a smarter layout engine is built.
+  - Added `tests/editingFeatures.test.ts`.
+
+## [0.2.0a] - 2026-12-19
+### Added
+- **3-Phase UI/UX Overhaul — Milestone A (Extensible Theme Packs & Creation Phase):**
+  - Added declarative JSON Theme Pack architecture (`assets/theme-packs/default-pack.json` + `src/shared/themePacks.ts`) separating 3 mix-and-match theme axes: 6 Font Packs, 10 Color Palettes, and 5 Template Families (`modern`, `rounded`, `cute`, `text-heavy`, `no-text`), plus user custom overrides and dynamic `registerThemePack()` extensibility for future updates.
+  - Built 4-step `CreationWizard.tsx` (Specs, 3-Axis Theme Studio with live preview, Drag-and-Drop / Folder + Subfolder Photo Import, and Blurb Page Cutoffs + Sections including Index + prerequisite-gated Auto-Populate).
+  - Enforced Book Size lock post-creation (with *"Change Size via Save as New Project…"*), while keeping Cover Type and Paper Stock freely editable in the Editing phase.
+  - Added Top **3-Phase Studio Stepper** (`1. Creation Setup… ▸ 2. Editing ▸ 3. Finalizing & Export`) with quick re-openable dialogs in `EditorWorkspace.tsx`.
+  - Upgraded `photoManager.ts`, `photoWorker.ts`, `main.ts`, and `preload.ts` for recursive subfolder import, `relativeFolder` path preservation, drag-and-drop mixed path import (`importPhotoPaths`), and Electron's built-in OS/Chromium spellchecker (`spellcheck: true` + native right-click suggestions).
+  - Added `tests/themePacks.test.ts`.
+
+## [0.1.9a] - 2026-12-19
+### Added
+- **Portable `.booksmith` Save Format & Relative Photo Paths:**
+  - Official saves now write human-recognizable `<BookTitle>.booksmith` files (compact UTF-8 JSON inside) while keeping full backward compatibility for legacy `project.json` files.
+  - Media URLs are stripped to strictly relative paths (`photos/`, `previews/`, `thumbnails/`) on save and hydrated dynamically on load so book folders move cleanly across drives and between macOS and Windows.
+  - Added `relinkPhotoLibrary` / `relinkPhotoLibraryDialog` IPC for re-linking a `.booksmith` file if moved separately from its photo library.
+- **Manual Save vs. Temporary Autosave Recovery Split:**
+  - Temporary autosaves (`backups/autosave.json.gz` + `autosave-meta.json`) are strictly for unexpected-quit crash recovery and **never** overwrite the official `.booksmith` file.
+  - Explicit manual saves update `.booksmith`, clear the temp autosave, and retain the **3 most recent manual saves per version scope**.
+  - Added **Unsaved Changes** warning (`Save` / `Don't Save` / `Cancel`) on both window close and returning to **My Books** (`Don't Save` clears the temp autosave cleanly).
+  - Added **File → Save Book** (`CmdOrCtrl+S`), a dedicated toolbar **Save button** displaying exact timestamp + `Manual`/`Auto` state and `"Saved!"` confirmation flash, and a **Save Book Now** button inside `VersionsModal.tsx`.
+  - Editions are now hidden until **Edition 1** is published; once published, both **Edition 1** and **Edition 2 (Current Draft)** are shown.
+
+## [0.1.8a] - 2026-12-19
+### Added
+- **About & Preliminary GitHub Update Checker:**
+  - Added `src/main/updater.ts` comparing the installed version against `https://api.github.com/repos/Lusterpurge/LusterBlurb/releases/latest` (handles `404` gracefully when no release is published yet, timeouts, and offline errors).
+  - Added native Electron application menu (`Help → About BookSmith & Version Info…`, `Check for Updates…`, `GitHub Releases`) and macOS app menu entries in `src/main/main.ts`.
+  - Added `src/renderer/components/AboutModal.tsx` with version info, codename, **Check for Updates** button, release notes preview, safe external link opener, and macOS Gatekeeper tip.
+  - Added **About & Updates** link to the `LibraryHome.tsx` header nav and wired `onOpenAboutModal` in `App.tsx`.
+
+## [0.1.7a] - 2026-12-19
+### Added
+- **3-Tier Book Versioning, Editions & Recovery System (Single Shelf Card):**
+  - Added `src/shared/versionDiff.ts`: fast structural diff engine (`diffBookVersions`) computing book-level deltas and per-page change tags (`Text edited`, `Photo swapped`, `Background changed`, `Border updated`, `Template changed`, `Added`, `Removed`, `Moved`).
+  - Upgraded `src/main/saveQueue.ts`: permanent linear **Editions** (`Ed. 1` → `Ed. 2`…), permanent user-described **Alternate Versions**, rolling 5-minute auto-backups (cap 10, never pruning Editions/Alternates), automatic `pre-restore` safety snapshots, tagged crash **Recovery** with `promoteRecoveryToMain`, disk-size estimator, and APFS Copy-on-Write (`COPYFILE_FICLONE`) separate-book forking with full fallback and `luster-media://` URL rewriting.
+  - Upgraded `src/main/bookIndex.ts`: surfaces `latestEditionNumber` in `summary.json` for shelf card title badges and automatically resolves external duplicate-folder `bookId` collisions (e.g., Finder/Explorer copies or Time Machine restores).
+  - Added `src/renderer/components/VersionsModal.tsx` wired into both `LibraryHome.tsx` (shelf card Edition badge + `Versions` button) and `EditorWorkspace.tsx` (toolbar button + recovery banner with `Compare Versions` and `Roll Into Main Version`), showing only the newest backup by default with expandable `Show All Backups` and side-by-side mini page previews.
+  - Added `tests/versionHistory.test.ts` verifying linear Editions, Alternates, Recovery roll-in, pre-restore safety, 220-page diffs, CoW-safe forking, and duplicate-ID collision protection.
+
+## [0.1.6a] - 2026-12-18
+### Added
+- **Backend Hardening & 200+ Page Scalability Architecture:**
+  - Added `src/main/bookIndex.ts` (`BookIndex`) with in-memory `bookId → folderPath` caching and tiny ~500B `summary.json` sidecars for instant Library Home loading without parsing 200-page books.
+  - Added `src/main/saveQueue.ts` (`SaveQueue`) with single-flight per-book write serialization, compact atomic JSON + `fsync` + Windows `EPERM`/`EBUSY` retry backoff, rolling 5-minute gzipped backups (`backups/backup-*.json.gz`, last 10 retained), and automatic corruption recovery on load.
+  - Added `src/main/photoWorker.ts` and upgraded `src/main/photoManager.ts` with a reusable bounded `worker_threads` pool (`min(4, cpus - 1)`), streaming SHA-256 hashing, configurable 3-tier image proxies (`400px` thumbnail / `1024px`–`2400px` WebP preview / untouched original), live progress + ETA streaming, `AbortSignal` cancellation, and on-demand **Optimize Library** (`rebuildBookPreviews`).
+  - Added `src/main/crashLogger.ts` (`CrashLogger`) and wired `uncaughtException`, `unhandledRejection`, `render-process-gone`, `unresponsive`, and graceful `before-quit` / window-close save flushing into `src/main/main.ts`, plus `Cache-Control: immutable` on `luster-media://`.
+  - Added React `ErrorBoundary.tsx`, `3s`-idle / `15s`-max-wait debounced save scheduler (`lusterClient.ts`) with `Ctrl/Cmd+S` immediate flush, save-status indicator, and backup recovery banner (`EditorWorkspace.tsx`).
+  - Added action-coalesced 30-step undo history (`1200ms` grouping window) and reference-preserving `syncAutoTocPages` short-circuiting.
+  - Upgraded `SpreadCanvas.tsx` to use preview proxies + `>125%` zoom sharpness note; upgraded `PhotoTray.tsx`, `PageFilmstrip.tsx`, and `OrganizePagesModal.tsx` with live import progress, Preview Quality / Optimize Library controls, and generously overscanned virtualization.
+  - Added `tests/stressBackend.test.ts` validating 220-page / 350-photo save storms, gzip backup recovery, 12 MP 3-tier proxy generation & Optimize Library downscaling, cancellation, and coalesced undo history.
+
+## [0.1.5u] - 2026-12-18
+### Changed
+- Updated user-facing display name, window title, dialogs, and branding to **BookSmith** (keeping `LusterBlurb` as the internal codename, folder name, and repository name).
+
+## [0.1.4a] - 2026-12-18
+### Added
+- Wired React UI (`lusterClient.ts`, `PhotoTray.tsx`) directly to the Electron desktop backend (`window.lusterAPI` + `luster-media://`).
+- Added desktop IPC handlers (`listRawBooks`, `loadRawBook`, `saveRawBook`, `deleteRawBook`, `resolveBookFolder`, `getBooksRootDir`) in `src/main/main.ts` and `src/main/preload.ts` so every book created or edited persists atomically to `Documents/PhotoBooks/<Book>/project.json`.
+- First desktop launch automatically seeds the 2 starter demo books into `Documents/PhotoBooks/`.
+- **Import Folder** and **Add Photos** now trigger native OS dialogs in Electron, quarantining originals via `sharp` + `heic-convert` + `exifr` + SHA-256 and displaying 400px WebP thumbnails via `luster-media://`.
+- Installed local Electron binary (`node_modules/electron/dist/electron.exe`) for immediate local testing.
+
+## [0.1.3a] - 2026-12-18
+### Added
+- Integrated full BookSmart-inspired React UI generated in Google AI Studio into `src/renderer/` (`LibraryHome`, `NewBookWizard`, `EditorWorkspace`, `PhotoTray`, `SpreadCanvas`, `InspectorPanel`, `PageFilmstrip`, `OrganizePagesModal`, `AutoFillModal`, `PreflightModal`, `LightboxModal`, `bookStore.ts`).
+- Imported 6 demo studio photography assets with Vite ES imports for Electron `file://` compatibility.
+- Added `src/renderer/vite-env.d.ts` for image asset module typings.
+- Connected local `S:\AI-Studio-Apps\LusterBlurb` repository to GitHub (`https://github.com/Lusterpurge/LusterBlurb.git`).
+
+## [0.1.2a] - 2026-12-17
+### Added
+- Self-contained book project storage (`src/main/projectStore.ts`) managing `Documents/PhotoBooks/<Book>/` with atomic `project.json` saves, starter section pages, book listing, and custom `.ttf`/`.otf` font quarantining.
+- Photo quarantine and media engine (`src/main/photoManager.ts`) using `sharp`, `exifr`, and `heic-convert`: imports folders or individual images (JPEG, PNG, WebP, TIFF, Apple HEIC), generates 400px WebP thumbnails, extracts EXIF dates for chronological sorting, and computes SHA-256 hashes for duplicate detection.
+- Electron IPC handlers and path-traversal-guarded `luster-media://` protocol in `src/main/main.ts` + `getBookMediaUrl` helper in `src/renderer/api/lusterClient.ts`.
+- Phase 2 integration test suite (`tests/photoManager.test.ts`).
+
+## [0.1.1a] - 2026-12-17
+### Added
+- Initial Electron + React + TypeScript + Vite + Tailwind CSS project scaffold.
+- Core data model (`src/shared/types.ts`) for self-contained photo book projects, quarantined photo assets, linked captions, spanned two-page photos, sections, themes, and custom layouts.
+- Blurb Photo Book specification engine (`src/shared/blurbSpecs.ts`) supporting all 6 standard photo book sizes (`5×5`, `7×7`, `8×10`, `10×8`, `12×12`, `13×11`), 4 cover types (Dust Jacket, ImageWrap, Softcover, Layflat), spine/cover dimension calculator with manual override, bleed/safe margin geometry, and dynamic 300 DPI calculations.
+- Curated modern themes (`src/shared/themes.ts`), responsive section/page templates (`src/shared/templates.ts`), auto-updating Table of Contents resolver, and orientation-aware Smart Auto-Fill engine (`src/shared/autoFill.ts`).
+- Typed Electron preload bridge (`window.lusterAPI`) with browser mock fallback for Google AI Studio UI prototyping.
+- Vitest unit test suite covering Blurb specs, spine math, DPI checks, Smart Auto-Fill, linked captions, and auto-updating TOC.

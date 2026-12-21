@@ -1,5 +1,7 @@
 export type BlurbFormatId = '5x5' | '7x7' | '8x10' | '10x8' | '12x12' | '13x11';
 
+export type AspectCategory = 'square' | 'portrait' | 'landscape';
+
 export type CoverType =
   | 'hardcover-dust-jacket'
   | 'hardcover-imagewrap'
@@ -7,10 +9,11 @@ export type CoverType =
   | 'layflat-imagewrap';
 
 export type PaperType =
-  | 'standard-matte'
-  | 'proline-uncoated'
-  | 'proline-pearl'
-  | 'layflat-matte';
+  | 'standard'
+  | 'premium-lustre'
+  | 'premium-matte'
+  | 'mohawk-eggshell'
+  | 'mohawk-pearl';
 
 export type SectionType =
   | 'cover'
@@ -21,18 +24,6 @@ export type SectionType =
   | 'body'
   | 'misc';
 
-export type ThemeId =
-  | 'modern-gallery'
-  | 'warm-heirloom'
-  | 'nordic-minimal'
-  | 'travel-journal'
-  | 'midnight-studio';
-
-export type BackgroundMode = 'theme-default' | 'solid' | 'texture' | 'photo';
-export type TextureStyle = 'linen' | 'cotton';
-export type TextAlign = 'left' | 'center' | 'right';
-export type RotationDegrees = 0 | 90 | 180 | 270;
-
 export interface RectInches {
   x: number;
   y: number;
@@ -40,17 +31,57 @@ export interface RectInches {
   height: number;
 }
 
+export interface CoverDimensionOverride {
+  enabled: boolean;
+  totalWidthIn: number;
+  totalHeightIn: number;
+  spineWidthIn: number;
+  flapWidthIn?: number;
+  bleedIn?: number;
+}
+
+export interface BookSettings {
+  title: string;
+  subtitle: string;
+  author: string;
+  formatId: BlurbFormatId;
+  coverType: CoverType;
+  paperType: PaperType;
+  themeId: string;
+  showPageNumbersByDefault: boolean;
+  pageNumberPosition: 'bottom-outer' | 'bottom-center' | 'top-outer';
+  defaultHeaderText: string;
+  defaultFooterText: string;
+  defaultSiderText: string;
+  coverOverride?: CoverDimensionOverride;
+}
+
+export type PreviewQuality = 'performance' | 'balanced' | 'high';
+
 export interface PhotoAsset {
   id: string;
-  filename: string;
-  src: string;
-  thumbnailSrc: string;
+  originalName: string;
+  quarantinedFile: string;     // Relative path inside photos/
+  previewFile?: string;        // Relative path inside previews/ (1024/1600/2400px WebP)
+  thumbnailFile: string;       // Relative path inside thumbnails/ (400px WebP)
+  contentHash: string;         // SHA-256 hash for exact duplicate detection
   widthPx: number;
   heightPx: number;
-  takenAt: string; // ISO date string from EXIF
-  fileHash: string;
-  cameraModel?: string;
-  sizeBytes?: number;
+  dateTakenIso: string | null; // EXIF DateTimeOriginal (fallback: file mtime)
+  importedAtIso: string;
+  relativeFolder?: string;     // Preserved subfolder path (e.g. "Day 1 - Venice")
+}
+
+export interface PhotoCrop {
+  zoom: number;                // >= 1.0 (1.0 = cover fit)
+  panX: number;                // -1..1 normalized pan offset
+  panY: number;                // -1..1 normalized pan offset
+  rotationDeg: 0 | 90 | 180 | 270;
+}
+
+export interface ElementBorder {
+  widthPt: number;
+  color: string;
 }
 
 export interface PhotoBoxElement {
@@ -58,237 +89,220 @@ export interface PhotoBoxElement {
   type: 'photo';
   rect: RectInches;
   photoId: string | null;
-  zoom: number; // 1.0 to 3.0
-  panX: number; // -50 to 50 (% offset)
-  panY: number; // -50 to 50 (% offset)
-  rotation: RotationDegrees;
-  borderWidthIn: number;
-  borderColor: string;
-  linkedCaptionId?: string;
+  crop: PhotoCrop;
+  border?: ElementBorder;
+  linkedCaptionId?: string | null;
+  zIndex: number;
+  locked?: boolean;
 }
+
+export interface TextRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  color?: string;
+}
+
+export type TextRole =
+  | 'caption'
+  | 'heading'
+  | 'body'
+  | 'header'
+  | 'footer'
+  | 'sider'
+  | 'toc-entry';
 
 export interface TextBoxElement {
   id: string;
   type: 'text';
+  role: TextRole;
   rect: RectInches;
-  content: string;
+  runs: TextRun[];
   fontFamily: string;
   fontSizePt: number;
-  bold: boolean;
-  italic: boolean;
-  underline: boolean;
-  align: TextAlign;
+  lineHeight: number;
   color: string;
-  linkedPhotoBoxId?: string;
-  role?: 'title' | 'subtitle' | 'body' | 'caption' | 'toc-entry' | 'copyright' | 'spine';
+  align: 'left' | 'center' | 'right' | 'justify';
+  backgroundColor?: string;
+  border?: ElementBorder;
+  linkedPhotoBoxId?: string | null;
+  zIndex: number;
+  locked?: boolean;
 }
 
 export type PageElement = PhotoBoxElement | TextBoxElement;
 
-export interface SpannedPhotoElement {
-  id: string;
-  type: 'spanned-photo';
-  /** Spread index pair identifier: references the left page ID of the interior 2-page spread */
-  leftPageId: string;
-  rightPageId: string;
-  /** Coordinates in inches relative to the full 2-page spread (0 .. trimWidth*2, 0 .. trimHeight) */
-  rect: RectInches;
-  photoId: string | null;
-  zoom: number;
-  panX: number;
-  panY: number;
-  rotation: RotationDegrees;
-  borderWidthIn: number;
-  borderColor: string;
-}
-
 export interface PageBackground {
-  mode: BackgroundMode;
+  kind: 'theme' | 'solid' | 'texture' | 'photo';
   color?: string;
-  texture?: TextureStyle;
-  photoId?: string | null;
-  photoOpacity?: number; // 0.05 to 1.0
+  textureId?: string;
+  photoId?: string;
+  photoOpacity?: number; // 0.1..1.0
 }
 
-export interface PageNumberSettings {
+export interface PageNumberConfig {
   visible: boolean;
-  pinOnTop: boolean;
-}
-
-export interface PageStripSettings {
-  headerEnabled: boolean;
-  headerText: string;
-  footerEnabled: boolean;
-  footerText: string;
-  siderEnabled: boolean;
-  siderText: string;
+  pinOnTop: boolean; // When true, renders above photos/elements
 }
 
 export interface BookPage {
   id: string;
-  section: Exclude<SectionType, 'cover'>;
-  templateId: string;
-  subsectionTitle?: string;
-  tocAutoUpdate?: boolean;
+  sectionType: SectionType;
+  templateId: string | null;
+  subsectionTitle?: string;      // Used when sectionType === 'subsection' for auto-TOC
+  tocAutoUpdate?: boolean;       // Used when sectionType === 'toc'
   background: PageBackground;
-  pageNumber: PageNumberSettings;
-  strips: PageStripSettings;
+  pageNumber: PageNumberConfig;
+  showHeader?: boolean;
+  showFooter?: boolean;
+  showSider?: boolean;
+  headerTextOverride?: string;
+  footerTextOverride?: string;
+  siderTextOverride?: string;
   elements: PageElement[];
 }
 
-export interface CoverPanelContent {
-  frontPhotoId: string | null;
-  frontZoom: number;
-  frontPanX: number;
-  frontPanY: number;
-  backPhotoId: string | null;
-  backBlurb: string;
-  frontFlapText: string;
-  backFlapText: string;
+export interface SpannedPhotoElement {
+  id: string;
+  type: 'spanned-photo';
+  leftPageId: string;
+  rightPageId: string;
+  spreadRect: RectInches; // Relative to combined 2-page spread width (left + right)
+  photoId: string | null;
+  crop: PhotoCrop;
+  border?: ElementBorder;
+  zIndex: number;
+  locked?: boolean;
+}
+
+export interface CoverDesign {
+  templateId: string | null;
+  background: PageBackground;
+  elements: PageElement[];
   spineText: string;
-  backgroundColor?: string;
-  textColor?: string;
+  spineFontFamily: string;
+  spineFontSizePt: number;
+  spineColor: string;
 }
 
-export interface CoverCalculatorOverride {
-  enabled: boolean;
-  spineWidthIn?: number;
-  totalCoverWidthIn?: number;
-  totalCoverHeightIn?: number;
-  flapWidthIn?: number;
-}
-
-export interface CustomLayoutPreset {
+export interface CustomLayout {
   id: string;
   name: string;
-  section: Exclude<SectionType, 'cover'>;
+  sectionType: SectionType;
   photoCount: number;
-  hasCaptions: boolean;
+  createdAtIso: string;
   elements: Array<
-    | {
-        type: 'photo';
-        rect: RectInches;
-        hasLinkedCaption?: boolean;
-      }
-    | {
-        type: 'text';
-        rect: RectInches;
-        role?: TextBoxElement['role'];
-        fontSizePt: number;
-        align: TextAlign;
-        placeholder: string;
-      }
+    | Omit<PhotoBoxElement, 'id' | 'photoId'>
+    | Omit<TextBoxElement, 'id'>
   >;
 }
 
 export interface BookProject {
+  schemaVersion: number;
   id: string;
-  title: string;
-  subtitle: string;
-  author: string;
-  formatId: BlurbFormatId;
-  coverType: CoverType;
-  paperType: PaperType;
-  themeId: ThemeId;
-  createdAt: string;
-  updatedAt: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+  settings: BookSettings;
   photos: PhotoAsset[];
-  cover: CoverPanelContent;
-  coverOverride: CoverCalculatorOverride;
-  pages: BookPage[];
+  cover: CoverDesign;
+  pages: BookPage[]; // Interior pages only; index 0 is Page 1 (right-hand)
   spannedPhotos: SpannedPhotoElement[];
-  customLayouts: CustomLayoutPreset[];
-  customFonts: string[];
+  customFonts: string[]; // Filenames inside fonts/
+  myLayouts: CustomLayout[];
 }
 
 export interface BookSummary {
   id: string;
+  folderPath: string;
   title: string;
-  subtitle: string;
-  author: string;
   formatId: BlurbFormatId;
   coverType: CoverType;
-  paperType: PaperType;
-  themeId: ThemeId;
   pageCount: number;
   photoCount: number;
-  updatedAt: string;
-  coverThumbnailSrc: string | null;
-}
-
-export interface BlurbFormatSpec {
-  id: BlurbFormatId;
-  label: string;
-  shortLabel: string;
-  orientation: 'Square' | 'Portrait' | 'Landscape';
-  trimWidthIn: number;
-  trimHeightIn: number;
-  bleedIn: number;
-  safeMarginIn: number;
-  gutterSafeIn: number;
+  updatedAtIso: string;
+  coverThumbnailPath?: string | null;
 }
 
 export interface BookTheme {
-  id: ThemeId;
+  id: string;
   name: string;
   description: string;
-  pageBg: string;
-  coverBg: string;
-  coverText: string;
-  textPrimary: string;
-  textMuted: string;
-  accent: string;
+  backgroundColor: string;
+  surfaceColor: string;
+  accentColor: string;
+  textColor: string;
+  mutedTextColor: string;
   headingFont: string;
   bodyFont: string;
   captionFont: string;
-  borderDefault: string;
+  headingSizePt: number;
+  bodySizePt: number;
+  captionSizePt: number;
+  pageNumberSizePt: number;
+}
+
+export interface TemplateSlot {
+  id: string;
+  type: 'photo' | 'text';
+  role?: TextRole;
+  // Normalized 0..1 coordinates inside the safe margin area (or full bleed if fullBleed=true)
+  nx: number;
+  ny: number;
+  nw: number;
+  nh: number;
+  fullBleed?: boolean;
+  preferredOrientation?: 'landscape' | 'portrait' | 'square' | 'any';
+  linkedToSlotId?: string;
+  defaultText?: string;
+  align?: 'left' | 'center' | 'right' | 'justify';
 }
 
 export interface PageTemplate {
   id: string;
   name: string;
-  sections: Array<Exclude<SectionType, 'cover'>>;
+  sectionType: SectionType;
   photoCount: number;
   hasCaptions: boolean;
-  buildElements: (
-    trimWidthIn: number,
-    trimHeightIn: number,
-    theme: BookTheme
-  ) => PageElement[];
-}
-
-export interface SpreadSlot {
-  /** -1 represents Cover; 0..N represent interior spreads */
-  index: number;
-  kind: 'cover' | 'single-right' | 'spread' | 'single-left';
-  leftPage: BookPage | null;
-  rightPage: BookPage | null;
-  leftPageNumber: number | null;
-  rightPageNumber: number | null;
-}
-
-export interface TocEntry {
-  pageId: string;
-  title: string;
-  pageNumber: number;
+  description: string;
+  slots: TemplateSlot[];
 }
 
 export interface PreflightIssue {
   id: string;
-  severity: 'error' | 'warning' | 'info';
-  category: 'page-count' | 'low-dpi' | 'empty-box' | 'safe-margin';
-  title: string;
-  detail: string;
+  severity: 'error' | 'warning';
+  code:
+    | 'ODD_PAGE_COUNT'
+    | 'PAGE_COUNT_OUT_OF_RANGE'
+    | 'LOW_DPI_ERROR'
+    | 'LOW_DPI_WARNING'
+    | 'EMPTY_PHOTO_BOX'
+    | 'TEXT_OVERFLOW'
+    | 'UNSAFE_MARGIN';
+  message: string;
   pageId?: string;
   pageNumber?: number;
-  spreadIndex?: number;
   elementId?: string;
 }
 
-export type DpiRating = 'great' | 'fair' | 'low' | 'empty';
-
-export interface DpiMeasurement {
-  dpi: number;
-  rating: DpiRating;
-  label: string;
+export interface LusterAPI {
+  getAppVersion(): Promise<string>;
+  listBooks(): Promise<BookSummary[]>;
+  createBook(settings: BookSettings): Promise<{ project: BookProject; folderPath: string }>;
+  openBook(folderPath: string): Promise<BookProject>;
+  openBookDialog(): Promise<{ project: BookProject; folderPath: string } | null>;
+  saveBook(folderPath: string, project: BookProject): Promise<void>;
+  importPhotosFromFolder(folderPath: string): Promise<PhotoAsset[]>;
+  importPhotosFromFiles(folderPath: string): Promise<PhotoAsset[]>;
+  importCustomFont(folderPath: string): Promise<string | null>;
+  exportBlurbPdfs(
+    folderPath: string,
+    project: BookProject
+  ): Promise<{ interiorPdfPath: string; coverPdfPath: string }>;
+  checkForUpdates(): Promise<{
+    hasUpdate: boolean;
+    latestVersion: string;
+    releaseUrl: string;
+    notes?: string;
+  }>;
 }

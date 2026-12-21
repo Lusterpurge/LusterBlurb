@@ -1,0 +1,128 @@
+{
+  "packId": "booksmith-modern-v1",
+  "packName": "Modern Bold Frame Pack",
+  "packVersion": "1.0.0",
+  "styles": [
+    {
+      "id": "modern",
+      "name": "Modern",
+      "description": "Architectural editorial framing with crisp thicker solid borders."
+    }
+  ],
+  "templates": [
+    {
+      "id": "modern-1-bold-frame",
+      "name": "Modern · Bold Framed Hero",
+      "scope": "page",
+      "style": "modern",
+      "sections": ["body", "misc"],
+      "photoCount": 1,
+      "hasCaptions": true,
+      "design": {
+        "photoStyle": {
+          "borderWidthIn": 0.1,
+          "borderColorToken": "textPrimary",
+          "cornerRadiusIn": 0,
+          "shadow": "none"
+        }
+      },
+      "photoSlots": [
+        {
+          "x": 0.12,
+          "y": 0.1,
+          "width": 0.78,
+          "height": 0.71,
+          "caption": {
+            "x": 0.12,
+            "y": 0.84,
+            "width": 0.78,
+            "height": 0.07,
+            "align": "left",
+            "placeholder": "Modern gallery plate caption…"
+          }
+        }
+      ],
+      "textSlots": []
+    },
+    {
+      "id": "modern-2-bold-asymmetric",
+      "name": "Modern · Bold Asymmetric Pair",
+      "scope": "page",
+      "style": "modern",
+      "sections": ["body", "misc"],
+      "photoCount": 2,
+      "hasCaptions": false,
+      "design": {
+        "photoStyle": {
+          "borderWidthIn": 0.1,
+          "borderColorToken": "textPrimary",
+          "cornerRadiusIn": 0,
+          "shadow": "none"
+        }
+      },
+      "photoSlots": [
+        { "x": 0.1, "y": 0.14, "width": 0.31, "height": 0.48 },
+        { "x": 0.45, "y": 0.1, "width": 0.46, "height": 0.8 }
+      ],
+      "textSlots": []
+    },
+    {
+      "id": "modern-spread-1-framed-panorama",
+      "name": "Modern · Bold Framed Panorama",
+      "scope": "spread",
+      "style": "modern",
+      "sections": ["body", "misc"],
+      "photoCount": 1,
+      "hasCaptions": true,
+      "design": {
+        "photoStyle": {
+          "borderWidthIn": 0.12,
+          "borderColorToken": "textPrimary",
+          "cornerRadiusIn": 0,
+          "shadow": "none"
+        }
+      },
+      "photoSlots": [
+        { "x": 0.09, "y": 0.11, "width": 1.82, "height": 0.7 }
+      ],
+      "textSlots": [
+        {
+          "page": "right",
+          "x": 0.12,
+          "y": 0.84,
+          "width": 0.79,
+          "height": 0.08,
+          "role": "caption",
+          "fontSizePt": 10,
+          "italic": true,
+          "muted": true,
+          "align": "right",
+          "placeholder": "Bold framed panoramic study…"
+        }
+      ]
+    },
+    {
+      "id": "modern-spread-3-bold-asymmetric",
+      "name": "Modern · Bold Trio Across Fold",
+      "scope": "spread",
+      "style": "modern",
+      "sections": ["body", "misc"],
+      "photoCount": 3,
+      "hasCaptions": false,
+      "design": {
+        "photoStyle": {
+          "borderWidthIn": 0.1,
+          "borderColorToken": "textPrimary",
+          "cornerRadiusIn": 0,
+          "shadow": "none"
+        }
+      },
+      "photoSlots": [
+        { "x": 0.08, "y": 0.1, "width": 0.56, "height": 0.38 },
+        { "x": 0.08, "y": 0.52, "width": 0.56, "height": 0.38 },
+        { "x": 0.7, "y": 0.1, "width": 1.22, "height": 0.8 }
+      ],
+      "textSlots": []
+    }
+  ]
+}

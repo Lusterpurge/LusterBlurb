@@ -1,0 +1,240 @@
+{
+  "packId": "booksmith-core-v1",
+  "packName": "BookSmith Core Studio Pack",
+  "packVersion": "1.0.0",
+  "fontPacks": [
+    {
+      "id": "editorial-serif",
+      "name": "Editorial Serif",
+      "description": "Fraunces display titles paired with crisp Plus Jakarta Sans body and Lora captions.",
+      "headingFont": "Fraunces",
+      "bodyFont": "Plus Jakarta Sans",
+      "captionFont": "Lora"
+    },
+    {
+      "id": "classic-heirloom",
+      "name": "Classic Heirloom",
+      "description": "Timeless Playfair Display & Lora serifs for family histories and albums.",
+      "headingFont": "Playfair Display",
+      "bodyFont": "Lora",
+      "captionFont": "Cormorant Garamond"
+    },
+    {
+      "id": "nordic-sans",
+      "name": "Nordic Modern Sans",
+      "description": "Clean geometric DM Sans and Plus Jakarta Sans with calm minimalism.",
+      "headingFont": "DM Sans",
+      "bodyFont": "DM Sans",
+      "captionFont": "Plus Jakarta Sans"
+    },
+    {
+      "id": "handcrafted-journal",
+      "name": "Handcrafted Journal",
+      "description": "Warm Fraunces headings with expressive Caveat handwritten photo captions.",
+      "headingFont": "Fraunces",
+      "bodyFont": "DM Sans",
+      "captionFont": "Caveat"
+    },
+    {
+      "id": "monograph-gallery",
+      "name": "Fine Art Monograph",
+      "description": "Refined Cormorant Garamond titles with understated Plus Jakarta Sans captions.",
+      "headingFont": "Cormorant Garamond",
+      "bodyFont": "Plus Jakarta Sans",
+      "captionFont": "Plus Jakarta Sans"
+    },
+    {
+      "id": "storybook-warm",
+      "name": "Storybook Narrative",
+      "description": "Readable Lora body copy paired with Playfair Display chapter headings.",
+      "headingFont": "Playfair Display",
+      "bodyFont": "Lora",
+      "captionFont": "DM Sans"
+    }
+  ],
+  "colorPalettes": [
+    {
+      "id": "gallery-white",
+      "name": "Gallery White",
+      "pageBg": "#FDFCFA",
+      "coverBg": "#292524",
+      "coverText": "#FAFAF9",
+      "textPrimary": "#1C1917",
+      "textMuted": "#57534E",
+      "accent": "#B45309",
+      "borderDefault": "#D6D3D1"
+    },
+    {
+      "id": "warm-ivory",
+      "name": "Warm Heirloom Ivory",
+      "pageBg": "#F9F5EE",
+      "coverBg": "#4A3728",
+      "coverText": "#FDF8F0",
+      "textPrimary": "#2E231B",
+      "textMuted": "#6E5A4B",
+      "accent": "#9A3412",
+      "borderDefault": "#DDD2C2"
+    },
+    {
+      "id": "sage-botanical",
+      "name": "Sage Botanical",
+      "pageBg": "#F6F8F5",
+      "coverBg": "#2F4538",
+      "coverText": "#F4F7F3",
+      "textPrimary": "#1E2B23",
+      "textMuted": "#56685C",
+      "accent": "#3F6A4F",
+      "borderDefault": "#CBD5CC"
+    },
+    {
+      "id": "coastal-navy",
+      "name": "Coastal Navy",
+      "pageBg": "#F8FAFC",
+      "coverBg": "#1B2E46",
+      "coverText": "#F1F5F9",
+      "textPrimary": "#0F172A",
+      "textMuted": "#475569",
+      "accent": "#1D4ED8",
+      "borderDefault": "#CBD5E1"
+    },
+    {
+      "id": "terracotta-sun",
+      "name": "Terracotta Sun",
+      "pageBg": "#FCF8F3",
+      "coverBg": "#7C3522",
+      "coverText": "#FFF7ED",
+      "textPrimary": "#311B14",
+      "textMuted": "#7A584C",
+      "accent": "#C2410C",
+      "borderDefault": "#E6D2C3"
+    },
+    {
+      "id": "blush-keepsake",
+      "name": "Blush Keepsake",
+      "pageBg": "#FDF8F8",
+      "coverBg": "#6B3D47",
+      "coverText": "#FFF5F6",
+      "textPrimary": "#352126",
+      "textMuted": "#7A5D64",
+      "accent": "#BE4B66",
+      "borderDefault": "#E8D2D7"
+    },
+    {
+      "id": "nordic-slate",
+      "name": "Nordic Slate",
+      "pageBg": "#FFFFFF",
+      "coverBg": "#E7E5E4",
+      "coverText": "#1C1917",
+      "textPrimary": "#18181B",
+      "textMuted": "#71717A",
+      "accent": "#475569",
+      "borderDefault": "#E4E4E7"
+    },
+    {
+      "id": "autumn-gold",
+      "name": "Autumn Gold",
+      "pageBg": "#FBF9F2",
+      "coverBg": "#4D3B1D",
+      "coverText": "#FEF9E7",
+      "textPrimary": "#2B2214",
+      "textMuted": "#6E5E43",
+      "accent": "#B7791F",
+      "borderDefault": "#E2D6BA"
+    },
+    {
+      "id": "forest-cabin",
+      "name": "Forest Cabin",
+      "pageBg": "#F4F5F0",
+      "coverBg": "#243127",
+      "coverText": "#EEF1EA",
+      "textPrimary": "#1B241D",
+      "textMuted": "#526055",
+      "accent": "#4D6B4A",
+      "borderDefault": "#C9D0C7"
+    },
+    {
+      "id": "midnight-charcoal",
+      "name": "Midnight Charcoal",
+      "pageBg": "#1C1917",
+      "coverBg": "#11100F",
+      "coverText": "#F5F5F4",
+      "textPrimary": "#F5F5F4",
+      "textMuted": "#A8A29E",
+      "accent": "#D97706",
+      "borderDefault": "#44403C"
+    }
+  ],
+  "templateFamilies": [
+    {
+      "id": "modern",
+      "name": "Modern Gallery",
+      "description": "Crisp straight corners, balanced museum margins, and optional understated captions.",
+      "defaultCornerRadiusIn": 0,
+      "defaultBorderWidthIn": 0,
+      "defaultIncludeCaptions": true,
+      "recommendedTemplateIds": [
+        "body-1-framed-caption",
+        "body-2-side-by-side-caption",
+        "body-2-stacked-caption",
+        "body-3-feature-left",
+        "body-4-grid-caption"
+      ]
+    },
+    {
+      "id": "rounded",
+      "name": "Soft Rounded",
+      "description": "Gentle rounded photo corners with airy spacing and soft matte borders.",
+      "defaultCornerRadiusIn": 0.14,
+      "defaultBorderWidthIn": 0.02,
+      "defaultIncludeCaptions": true,
+      "recommendedTemplateIds": [
+        "body-1-framed-caption",
+        "body-2-side-by-side-caption",
+        "body-3-feature-left",
+        "body-4-grid-caption"
+      ]
+    },
+    {
+      "id": "cute",
+      "name": "Playful & Cute",
+      "description": "Warm scrapbook feel with softer rounded frames, framed borders, and cheerful layouts.",
+      "defaultCornerRadiusIn": 0.2,
+      "defaultBorderWidthIn": 0.04,
+      "defaultIncludeCaptions": true,
+      "recommendedTemplateIds": [
+        "body-2-side-by-side-caption",
+        "body-3-feature-left",
+        "body-4-grid-caption",
+        "body-1-framed-caption"
+      ]
+    },
+    {
+      "id": "text-heavy",
+      "name": "Story & Journal (Text-Heavy)",
+      "description": "Editorial spreads prioritizing rich stories, journal entries, and detailed captions.",
+      "defaultCornerRadiusIn": 0.04,
+      "defaultBorderWidthIn": 0,
+      "defaultIncludeCaptions": true,
+      "recommendedTemplateIds": [
+        "body-1-framed-caption",
+        "body-2-stacked-caption",
+        "misc-story-page",
+        "body-3-feature-left"
+      ]
+    },
+    {
+      "id": "no-text",
+      "name": "Pure Photography (No-Text)",
+      "description": "Clean edge-to-edge heroes and gallery grids with zero caption clutter.",
+      "defaultCornerRadiusIn": 0,
+      "defaultBorderWidthIn": 0,
+      "defaultIncludeCaptions": false,
+      "recommendedTemplateIds": [
+        "body-1-fullbleed",
+        "body-2-clean",
+        "body-3-clean",
+        "body-4-grid-clean"
+      ]
+    }
+  ]
+}

@@ -37,6 +37,8 @@ export default defineConfig(() => {
       dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(__dirname, '.'),
+        '@shared': path.resolve(__dirname, 'src/shared'),
+        '@renderer': path.resolve(__dirname, 'src/renderer'),
       },
     },
     server: {

@@ -1,0 +1,769 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from 'electron';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { APP_NAME, APP_VERSION } from '../shared/version';
+import type { BookProject, BookSettings, PreviewQuality } from '../shared/types';
+import {
+  PROJECT_FILENAME,
+  createBookProject,
+  importCustomFontFile,
+  listBookProjects,
+  openBookProject,
+  saveBookProject,
+} from './projectStore';
+import {
+  PhotoBatchProgress,
+  importMixedPhotoPaths,
+  importPhotoFiles,
+  importPhotosFromDirectory,
+  rebuildBookPreviews,
+} from './photoManager';
+import { BookIndex, ensureBookDirectories } from './bookIndex';
+import { SaveQueue } from './saveQueue';
+import { CrashLogger } from './crashLogger';
+import { checkGitHubReleaseUpdate, GITHUB_RELEASES_URL } from './updater';
+import { exportBlurbPdfs, type PdfExportProject } from './pdfExporter';
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'luster-media',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+]);
+
+let mainWindow: BrowserWindow | null = null;
+let bookIndex: BookIndex;
+let saveQueue: SaveQueue;
+let crashLogger: CrashLogger;
+let activeImportAbort: AbortController | null = null;
+let isFlushingBeforeClose = false;
+let windowDirtyState: { dirty: boolean; bookId: string | null; title?: string } = {
+  dirty: false,
+  bookId: null,
+};
+
+function getDefaultBooksDir(): string {
+  return path.join(app.getPath('documents'), 'PhotoBooks');
+}
+
+function getContentTypeForExt(filePath: string): string {
+  switch (path.extname(filePath).toLowerCase()) {
+    case '.webp':
+      return 'image/webp';
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.png':
+      return 'image/png';
+    case '.tif':
+    case '.tiff':
+      return 'image/tiff';
+    case '.ttf':
+      return 'font/ttf';
+    case '.otf':
+      return 'font/otf';
+    default:
+      return 'application/octet-stream';
+  }
+}
+
+function registerMediaProtocol(): void {
+  protocol.handle('luster-media', async (request) => {
+    try {
+      const url = new URL(request.url);
+      const bookPath = url.searchParams.get('book');
+      const relFile = url.searchParams.get('file');
+      if (!bookPath || !relFile) {
+        return new Response('Missing book or file parameter', { status: 400 });
+      }
+
+      const resolvedBook = path.resolve(bookPath);
+      const resolvedFile = path.resolve(resolvedBook, relFile);
+
+      // Strict path-traversal guard: file must reside inside the book folder
+      if (!resolvedFile.startsWith(resolvedBook + path.sep)) {
+        return new Response('Forbidden path', { status: 403 });
+      }
+
+      const upstream = await net.fetch(pathToFileURL(resolvedFile).toString());
+      const headers = new Headers(upstream.headers);
+      headers.set('Content-Type', getContentTypeForExt(resolvedFile));
+      // Quarantined files use unique IDs; immutable caching avoids redundant disk I/O across 200+ pages
+      headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+
+      return new Response(upstream.body, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers,
+      });
+    } catch {
+      return new Response('Invalid media request', { status: 400 });
+    }
+  });
+}
+
+function emitBatchProgress(progress: PhotoBatchProgress): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('luster:photoBatchProgress', progress);
+  }
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle('luster:getAppVersion', () => APP_VERSION);
+  ipcMain.handle('luster:getBooksRootDir', () => getDefaultBooksDir());
+  ipcMain.handle('luster:resolveBookFolder', (_event, bookId: string, titleHint?: string) =>
+    bookIndex.resolveOrCreateFolder(bookId, titleHint)
+  );
+
+  // Fast O(1)-per-book summary listing reading only tiny ~500B summary.json files
+  ipcMain.handle('luster:listBookSummaries', () => bookIndex.listSummaries());
+
+  ipcMain.handle('luster:listRawBooks', async () => {
+    const summaries = await bookIndex.listSummaries();
+    const results: Array<{ folderPath: string; project: Record<string, unknown> }> = [];
+    for (const summary of summaries) {
+      try {
+        const raw = await fs.readFile(path.join(summary.folderPath, PROJECT_FILENAME), 'utf-8');
+        results.push({
+          folderPath: summary.folderPath,
+          project: JSON.parse(raw) as Record<string, unknown>,
+        });
+      } catch {
+        // Skip broken directory; loadBookSafe recovers on explicit open
+      }
+    }
+    return results;
+  });
+
+  ipcMain.handle('luster:loadRawBook', (_event, bookId: string) =>
+    saveQueue.loadBookSafe(bookId)
+  );
+
+  ipcMain.handle(
+    'luster:saveRawBook',
+    (
+      _event,
+      bookId: string,
+      titleHint: string,
+      project: Record<string, unknown>,
+      forceBackup = true
+    ) => saveQueue.enqueueSave(bookId, titleHint, project, forceBackup)
+  );
+
+  ipcMain.handle(
+    'luster:manualSaveBook',
+    (_event, bookId: string, titleHint: string, project: Record<string, unknown>) =>
+      saveQueue.manualSave(bookId, titleHint, project)
+  );
+
+  ipcMain.handle(
+    'luster:writeTempAutosave',
+    (_event, bookId: string, titleHint: string, project: Record<string, unknown>) =>
+      saveQueue.writeTempAutosave(bookId, titleHint, project)
+  );
+
+  ipcMain.handle('luster:clearTempAutosave', (_event, bookId: string) =>
+    saveQueue.clearTempAutosave(bookId)
+  );
+
+  ipcMain.handle('luster:recoverAutosave', (_event, bookId: string) =>
+    saveQueue.recoverAutosave(bookId)
+  );
+
+  ipcMain.handle('luster:relinkPhotoLibraryDialog', async (_event, bookId: string) => {
+    if (!mainWindow) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Locate Photo Library Folder for This Book',
+      defaultPath: getDefaultBooksDir(),
+      properties: ['openDirectory'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return saveQueue.relinkPhotoLibrary(bookId, result.filePaths[0]);
+  });
+
+  ipcMain.on(
+    'luster:setWindowDirtyState',
+    (_event, payload: { dirty: boolean; bookId: string | null; title?: string }) => {
+      windowDirtyState = payload;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const titleSuffix = payload.title ? ` — ${payload.title}` : '';
+        mainWindow.setTitle(
+          `${APP_NAME} ${APP_VERSION}${titleSuffix}${payload.dirty ? ' *' : ''}`
+        );
+      }
+    }
+  );
+
+  ipcMain.handle('luster:deleteRawBook', async (_event, bookId: string) => {
+    await saveQueue.flushAll();
+    const folderPath = await bookIndex.getFolderForBook(bookId);
+    if (!folderPath) return;
+    // Safety guard: only delete folders strictly inside getDefaultBooksDir()
+    const rootDir = path.resolve(getDefaultBooksDir());
+    const resolvedTarget = path.resolve(folderPath);
+    if (resolvedTarget.startsWith(rootDir + path.sep)) {
+      await fs.rm(resolvedTarget, { recursive: true, force: true });
+      bookIndex.unregisterBook(bookId);
+    }
+  });
+
+  ipcMain.handle('luster:listBooks', () => listBookProjects(getDefaultBooksDir()));
+
+  ipcMain.handle('luster:createBook', (_event, settings: BookSettings) =>
+    createBookProject(getDefaultBooksDir(), settings)
+  );
+
+  ipcMain.handle('luster:openBook', (_event, folderPath: string) =>
+    openBookProject(folderPath)
+  );
+
+  ipcMain.handle('luster:openBookDialog', async () => {
+    if (!mainWindow) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Open BookSmith Book Folder',
+      defaultPath: getDefaultBooksDir(),
+      properties: ['openDirectory'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const folderPath = result.filePaths[0];
+    const project = await openBookProject(folderPath);
+    return { project, folderPath };
+  });
+
+  ipcMain.handle('luster:saveBook', async (_event, folderPath: string, project: BookProject) => {
+    await saveBookProject(folderPath, project);
+  });
+
+  ipcMain.handle(
+    'luster:importPhotosFromFolder',
+    async (
+      _event,
+      bookFolderPath: string,
+      previewQuality: PreviewQuality = 'balanced',
+      recursive = false
+    ) => {
+      if (!mainWindow) return [];
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: recursive
+          ? 'Select Folder of Photos (Including Subfolders)'
+          : 'Select Folder of Photos to Import',
+        properties: ['openDirectory'],
+      });
+      if (result.canceled || result.filePaths.length === 0) return [];
+      await ensureBookDirectories(bookFolderPath);
+
+      activeImportAbort?.abort();
+      activeImportAbort = new AbortController();
+      try {
+        return await importPhotosFromDirectory(bookFolderPath, result.filePaths[0], recursive, {
+          previewQuality,
+          signal: activeImportAbort.signal,
+          onProgress: emitBatchProgress,
+        });
+      } finally {
+        activeImportAbort = null;
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'luster:importPhotoPaths',
+    async (
+      _event,
+      bookFolderPath: string,
+      droppedPaths: string[],
+      previewQuality: PreviewQuality = 'balanced',
+      recursive = true
+    ) => {
+      await ensureBookDirectories(bookFolderPath);
+      activeImportAbort?.abort();
+      activeImportAbort = new AbortController();
+      try {
+        return await importMixedPhotoPaths(bookFolderPath, droppedPaths, recursive, {
+          previewQuality,
+          signal: activeImportAbort.signal,
+          onProgress: emitBatchProgress,
+        });
+      } finally {
+        activeImportAbort = null;
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'luster:importPhotosFromFiles',
+    async (_event, bookFolderPath: string, previewQuality: PreviewQuality = 'balanced') => {
+      if (!mainWindow) return [];
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Select Photos to Import',
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          {
+            name: 'Images',
+            extensions: ['jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff', 'heic', 'heif'],
+          },
+        ],
+      });
+      if (result.canceled || result.filePaths.length === 0) return [];
+      await ensureBookDirectories(bookFolderPath);
+
+      activeImportAbort?.abort();
+      activeImportAbort = new AbortController();
+      try {
+        return await importPhotoFiles(bookFolderPath, result.filePaths, {
+          previewQuality,
+          signal: activeImportAbort.signal,
+          onProgress: emitBatchProgress,
+        });
+      } finally {
+        activeImportAbort = null;
+      }
+    }
+  );
+
+  ipcMain.handle('luster:cancelPhotoBatch', () => {
+    activeImportAbort?.abort();
+  });
+
+  ipcMain.handle(
+    'luster:rebuildBookPreviews',
+    async (
+      _event,
+      bookId: string,
+      photos: Array<{ id: string; quarantinedFile: string }>,
+      previewQuality: PreviewQuality
+    ) => {
+      const folderPath = await bookIndex.getFolderForBook(bookId);
+      if (!folderPath) {
+        return { folderPath: '', rebuilt: {}, failed: 0, cancelled: false };
+      }
+
+      activeImportAbort?.abort();
+      activeImportAbort = new AbortController();
+      try {
+        const result = await rebuildBookPreviews(folderPath, photos, {
+          previewQuality,
+          signal: activeImportAbort.signal,
+          onProgress: emitBatchProgress,
+        });
+        return {
+          folderPath,
+          rebuilt: Object.fromEntries(result.rebuilt.entries()),
+          failed: result.failed,
+          cancelled: result.cancelled,
+        };
+      } finally {
+        activeImportAbort = null;
+      }
+    }
+  );
+
+  ipcMain.handle('luster:listBackups', (_event, bookId: string) =>
+    saveQueue.listBackups(bookId)
+  );
+
+  ipcMain.handle('luster:restoreBackup', (_event, bookId: string, backupFilename: string) =>
+    saveQueue.restoreBackup(bookId, backupFilename)
+  );
+
+  ipcMain.handle('luster:listVersions', (_event, bookId: string) =>
+    saveQueue.listVersions(bookId)
+  );
+
+  ipcMain.handle(
+    'luster:publishEdition',
+    (_event, bookId: string, notes: string, project: Record<string, unknown>) =>
+      saveQueue.publishEdition(bookId, notes, project)
+  );
+
+  ipcMain.handle(
+    'luster:createAlternateVersion',
+    (
+      _event,
+      bookId: string,
+      label: string,
+      description: string,
+      project: Record<string, unknown>
+    ) => saveQueue.createAlternateVersion(bookId, label, description, project)
+  );
+
+  ipcMain.handle(
+    'luster:renameVersion',
+    (_event, bookId: string, filename: string, label: string, description?: string) =>
+      saveQueue.renameVersion(bookId, filename, label, description)
+  );
+
+  ipcMain.handle('luster:deleteVersion', (_event, bookId: string, filename: string) =>
+    saveQueue.deleteVersion(bookId, filename)
+  );
+
+  ipcMain.handle('luster:inspectVersion', (_event, bookId: string, filename: string) =>
+    saveQueue.inspectVersion(bookId, filename)
+  );
+
+  ipcMain.handle('luster:restoreVersion', (_event, bookId: string, filename: string) =>
+    saveQueue.restoreVersion(bookId, filename, true)
+  );
+
+  ipcMain.handle('luster:promoteRecoveryToMain', (_event, bookId: string) =>
+    saveQueue.promoteRecoveryToMain(bookId)
+  );
+
+  ipcMain.handle('luster:estimateBookDiskSize', (_event, bookId: string) =>
+    saveQueue.estimateBookDiskSize(bookId)
+  );
+
+  ipcMain.handle(
+    'luster:forkVersionToNewBook',
+    (_event, bookId: string, filename: string, newTitle: string) =>
+      saveQueue.forkVersionToNewBook(bookId, filename, newTitle)
+  );
+
+  ipcMain.handle('luster:importCustomFont', async (_event, bookFolderPath: string) => {
+    if (!mainWindow) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Import Custom Font (.ttf or .otf)',
+      properties: ['openFile'],
+      filters: [{ name: 'Fonts', extensions: ['ttf', 'otf'] }],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return importCustomFontFile(bookFolderPath, result.filePaths[0]);
+  });
+
+  ipcMain.handle(
+    'luster:exportBlurbPdfs',
+    async (_event, bookIdOrFolder: string, project: PdfExportProject) => {
+      const folderPath = path.isAbsolute(bookIdOrFolder)
+        ? bookIdOrFolder
+        : await bookIndex.getFolderForBook(project.id);
+      if (!folderPath) {
+        throw new Error(`Could not locate book folder on disk for "${project.title}". Please save the book first.`);
+      }
+      return exportBlurbPdfs(folderPath, project);
+    }
+  );
+
+  ipcMain.handle('luster:revealInFolder', (_event, targetPath: string) => {
+    if (targetPath && path.isAbsolute(targetPath)) {
+      shell.showItemInFolder(targetPath);
+      return true;
+    }
+    return false;
+  });
+
+  ipcMain.handle('luster:checkForUpdates', () => checkGitHubReleaseUpdate(APP_VERSION));
+
+  ipcMain.handle('luster:openExternalUrl', async (_event, rawUrl: string) => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (
+        parsed.protocol === 'https:' &&
+        (parsed.hostname === 'github.com' || parsed.hostname === 'www.blurb.com')
+      ) {
+        await shell.openExternal(parsed.toString());
+        return true;
+      }
+    } catch {
+      // Fall through
+    }
+    return false;
+  });
+
+  ipcMain.handle('luster:logRendererError', (_event, message: string, stack?: string) => {
+    crashLogger.writeLog('renderer-error', new Error(stack ? `${message}\n${stack}` : message));
+  });
+}
+
+function requestRendererFlush(win: BrowserWindow, timeoutMs = 2500): Promise<void> {
+  return new Promise((resolve) => {
+    if (win.isDestroyed()) {
+      resolve();
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      ipcMain.removeListener('luster:flushComplete', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    ipcMain.once('luster:flushComplete', finish);
+    win.webContents.send('luster:requestFlushBeforeClose');
+  });
+}
+
+function buildAppMenu(): void {
+  const sendOpenAbout = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('luster:openAboutModal');
+    }
+  };
+  const sendSaveBook = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('luster:menuSaveBook');
+    }
+  };
+
+  const isMac = process.platform === 'darwin';
+  const template: Electron.MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? [
+          {
+            label: APP_NAME,
+            submenu: [
+              { label: `About ${APP_NAME}…`, click: sendOpenAbout },
+              { label: 'Check for Updates…', click: sendOpenAbout },
+              { type: 'separator' as const },
+              { role: 'hide' as const },
+              { role: 'hideOthers' as const },
+              { role: 'unhide' as const },
+              { type: 'separator' as const },
+              { role: 'quit' as const },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: 'File',
+      submenu: [
+        {
+          label: 'Save Book',
+          accelerator: 'CmdOrCtrl+S',
+          click: sendSaveBook,
+        },
+        { type: 'separator' },
+        isMac ? { role: 'close' } : { role: 'quit' },
+      ],
+    },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { role: 'windowMenu' },
+    {
+      role: 'help',
+      submenu: [
+        { label: `About ${APP_NAME} & Version Info…`, click: sendOpenAbout },
+        { label: 'Check for Updates…', click: sendOpenAbout },
+        { type: 'separator' },
+        {
+          label: 'GitHub Releases',
+          click: () => void shell.openExternal(GITHUB_RELEASES_URL),
+        },
+      ],
+    },
+  ];
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function requestRendererSaveForClose(win: BrowserWindow, timeoutMs = 4000): Promise<void> {
+  return new Promise((resolve) => {
+    if (win.isDestroyed()) {
+      resolve();
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      ipcMain.removeListener('luster:saveForCloseComplete', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    ipcMain.once('luster:saveForCloseComplete', finish);
+    win.webContents.send('luster:requestSaveForClose');
+  });
+}
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 920,
+    minWidth: 1080,
+    minHeight: 700,
+    title: `${APP_NAME} ${APP_VERSION}`,
+    backgroundColor: '#f5f5f4',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: true,
+    },
+  });
+
+  // Native OS / Chromium spellcheck right-click context menu
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    if (!params.misspelledWord && !params.isEditable) return;
+    const items: Electron.MenuItemConstructorOptions[] = [];
+    if (params.misspelledWord) {
+      if (params.dictionarySuggestions.length > 0) {
+        for (const suggestion of params.dictionarySuggestions.slice(0, 6)) {
+          items.push({
+            label: suggestion,
+            click: () => mainWindow?.webContents.replaceMisspelling(suggestion),
+          });
+        }
+      } else {
+        items.push({ label: 'No spelling suggestions', enabled: false });
+      }
+      items.push({ type: 'separator' });
+      items.push({
+        label: `Add "${params.misspelledWord}" to Dictionary`,
+        click: () =>
+          mainWindow?.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord),
+      });
+      items.push({ type: 'separator' });
+    }
+    if (params.isEditable) {
+      items.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' });
+    }
+    if (items.length > 0) {
+      Menu.buildFromTemplate(items).popup();
+    }
+  });
+
+  if (process.env.VITE_DEV_SERVER_URL || !app.isPackaged) {
+    const url = process.env.VITE_DEV_SERVER_URL ?? 'http://localhost:5173';
+    mainWindow.loadURL(url);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '../../dist/index.html'));
+  }
+
+  // Warn on unsaved changes before closing window; Don't Save clears temp autosave cleanly
+  mainWindow.on('close', (e) => {
+    if (isFlushingBeforeClose || !mainWindow) return;
+    if (!windowDirtyState.dirty) {
+      activeImportAbort?.abort();
+      return;
+    }
+
+    e.preventDefault();
+    const win = mainWindow;
+    const bookLabel = windowDirtyState.title ? `"${windowDirtyState.title}"` : 'your book';
+
+    void (async () => {
+      const choice = await dialog.showMessageBox(win, {
+        type: 'warning',
+        title: `Unsaved Changes — ${APP_NAME}`,
+        message: `Do you want to save your changes to ${bookLabel} before closing?`,
+        detail: 'Temporary autosaves are only for crash recovery and will be discarded if you choose Don\u2019t Save.',
+        buttons: ['Save', "Don't Save", 'Cancel'],
+        defaultId: 0,
+        cancelId: 2,
+      });
+
+      if (choice.response === 2) {
+        return; // Cancel close
+      }
+
+      isFlushingBeforeClose = true;
+      try {
+        activeImportAbort?.abort();
+        if (choice.response === 0) {
+          await requestRendererSaveForClose(win);
+          await saveQueue.flushAll();
+        } else if (windowDirtyState.bookId) {
+          // Don't Save -> cleanly remove temp autosave so next launch opens last manual save
+          await saveQueue.clearTempAutosave(windowDirtyState.bookId);
+        }
+      } catch (err) {
+        crashLogger.writeLog('close-flush-error', err);
+      } finally {
+        if (!win.isDestroyed()) {
+          win.destroy();
+        }
+        isFlushingBeforeClose = false;
+      }
+    })();
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    const logPath = crashLogger.writeLog('render-process-gone', details.reason, {
+      exitCode: details.exitCode,
+    });
+    if (details.reason === 'clean-exit') return;
+    void dialog
+      .showMessageBox({
+        type: 'error',
+        title: `${APP_NAME} — Workspace Interrupted`,
+        message: 'The editor process stopped unexpectedly. Your recent edits and rolling backups are safely preserved on disk.',
+        detail: logPath ? `Diagnostic log saved to:\n${logPath}` : undefined,
+        buttons: ['Reload Workspace', 'Quit'],
+        defaultId: 0,
+      })
+      .then(({ response }) => {
+        if (response === 0 && mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.reload();
+        } else {
+          app.quit();
+        }
+      });
+  });
+
+  mainWindow.on('unresponsive', () => {
+    crashLogger.writeLog('window-unresponsive', 'Renderer window became unresponsive');
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+app.whenReady().then(async () => {
+  crashLogger = new CrashLogger(app.getPath('userData'));
+  bookIndex = new BookIndex(getDefaultBooksDir());
+  saveQueue = new SaveQueue(bookIndex, {
+    backupIntervalMs: 5 * 60 * 1000,
+    maxBackups: 10,
+  });
+
+  process.on('uncaughtException', (err) => {
+    crashLogger.writeLog('uncaught-exception', err);
+    console.error('[BookSmith] Uncaught exception:', err);
+  });
+
+  process.on('unhandledRejection', (reason) => {
+    crashLogger.writeLog('unhandled-rejection', reason);
+    console.error('[BookSmith] Unhandled rejection:', reason);
+  });
+
+  await bookIndex.hydrate();
+  registerMediaProtocol();
+  registerIpcHandlers();
+  buildAppMenu();
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    }
+  });
+});
+
+app.on('before-quit', (e) => {
+  if (isFlushingBeforeClose) return;
+  activeImportAbort?.abort();
+  e.preventDefault();
+  isFlushingBeforeClose = true;
+  void saveQueue
+    .flushAll()
+    .catch((err) => crashLogger.writeLog('before-quit-flush', err))
+    .finally(() => {
+      app.exit(0);
+    });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
