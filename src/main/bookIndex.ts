@@ -51,6 +51,34 @@ export async function ensureBookDirectories(folderPath: string): Promise<void> {
   ]);
 }
 
+export function resolveMediaUrlForFolder(
+  relOrUrl: unknown,
+  folderPath: string,
+  cacheBust?: string
+): string | null {
+  if (typeof relOrUrl !== 'string' || relOrUrl.length === 0) return null;
+  if (relOrUrl.startsWith('luster-media://')) {
+    try {
+      const parsed = new URL(relOrUrl);
+      parsed.searchParams.set('book', folderPath);
+      if (cacheBust) parsed.searchParams.set('v', cacheBust);
+      return parsed.toString();
+    } catch {
+      return relOrUrl;
+    }
+  }
+  if (
+    relOrUrl.startsWith('photos/') ||
+    relOrUrl.startsWith('previews/') ||
+    relOrUrl.startsWith('thumbnails/')
+  ) {
+    const params = new URLSearchParams({ book: folderPath, file: relOrUrl });
+    if (cacheBust) params.set('v', cacheBust);
+    return `luster-media://local?${params.toString()}`;
+  }
+  return relOrUrl;
+}
+
 export function extractSummaryFromRawProject(
   project: Record<string, unknown>,
   folderPath: string
@@ -72,9 +100,17 @@ export function extractSummaryFromRawProject(
   const frontPhotoId = typeof cover.frontPhotoId === 'string' ? cover.frontPhotoId : null;
   const coverPhoto =
     (frontPhotoId ? photos.find((p) => p.id === frontPhotoId) : undefined) ?? photos[0];
+  const rawCoverCandidate = coverPhoto
+    ? coverPhoto.thumbnailFile ??
+      coverPhoto.thumbnailSrc ??
+      coverPhoto.previewFile ??
+      coverPhoto.previewSrc ??
+      coverPhoto.quarantinedFile ??
+      coverPhoto.src
+    : null;
   const coverThumbnailSrc =
-    coverPhoto && typeof coverPhoto.thumbnailSrc === 'string'
-      ? coverPhoto.thumbnailSrc
+    typeof rawCoverCandidate === 'string' && rawCoverCandidate.length > 0
+      ? rawCoverCandidate
       : null;
 
   const latestEditionNumber =
@@ -408,6 +444,11 @@ export class BookIndex {
         if (parsed && typeof parsed.id === 'string' && typeof parsed.title === 'string') {
           summaries.push({
             ...parsed,
+            coverThumbnailSrc: resolveMediaUrlForFolder(
+              parsed.coverThumbnailSrc,
+              folderPath,
+              parsed.updatedAt
+            ),
             latestEditionNumber:
               typeof parsed.latestEditionNumber === 'number' ? parsed.latestEditionNumber : 0,
             folderPath,
@@ -428,7 +469,14 @@ export class BookIndex {
         const parsedProj = JSON.parse(rawProj) as Record<string, unknown>;
         const summary = extractSummaryFromRawProject(parsedProj, folderPath);
         if (summary) {
-          summaries.push(summary);
+          summaries.push({
+            ...summary,
+            coverThumbnailSrc: resolveMediaUrlForFolder(
+              summary.coverThumbnailSrc,
+              folderPath,
+              summary.updatedAt
+            ),
+          });
           await fs
             .writeFile(summaryPath, JSON.stringify(summary), 'utf-8')
             .catch(() => {});

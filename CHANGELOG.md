@@ -1,5 +1,15 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.17a] - 2026-12-22
+### Added & Fixed
+- **Full-Res Preview Spanned Photos (`FinalizingWorkspace.tsx`):**
+  - Rendered 2-page spanned photos (including full-bleed spans, zoom, pan, rotation, borders, corner radius, and drop shadows) in both the Full-Res Print Preview (Tab 1) and the single-page Page-by-Page Inspector (Tab 3).
+- **Book Shelf Cover Thumbnail Fix (`bookIndex.ts`):**
+  - Resolved relative `coverThumbnailSrc` paths stored in `summary.json` into cache-busted `luster-media://` URLs in `listSummaries()` and improved fallback candidate lookup in `extractSummaryFromRawProject()`, ensuring cover images always render accurately on the Book Shelf after editing or exporting.
+- **Copyright Page Edition & Spec Mismatch Preflight Alerts (`finalizingHelpers.ts`, `FinalizingWorkspace.tsx`):**
+  - Added automated preflight warnings when copyright page text lists a different edition (e.g., *"First Edition"* while exporting Edition 2), paper stock, cover type, or book trim size than the current book specifications, with one-click **`Fix →`** navigation to the copyright text box.
+  - Expanded `tests/finalizingStudio.test.ts` to verify all copyright mismatch checks.
+
 ## [0.2.16a] - 2026-12-22
 ### Added & Fixed
 - **PDF Export Freeze / OOM Fix for Large Books (`src/main/pdfExporter.ts`):**

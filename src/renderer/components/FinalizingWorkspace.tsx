@@ -90,9 +90,18 @@ export const FinalizingWorkspace: React.FC = () => {
     [activeBook]
   );
 
+  const nextEditionTarget = activeBook
+    ? markAsEdition
+      ? (activeBook.latestEditionNumber ?? 0) + 1
+      : activeBook.latestEditionNumber || 1
+    : 1;
+
   const alerts = useMemo(
-    () => (activeBook ? collectUnifiedAlerts(activeBook) : []),
-    [activeBook]
+    () =>
+      activeBook
+        ? collectUnifiedAlerts(activeBook, { targetEditionNumber: nextEditionTarget })
+        : [],
+    [activeBook, nextEditionTarget]
   );
 
   const proofreadEntries = useMemo(
@@ -130,7 +139,8 @@ export const FinalizingWorkspace: React.FC = () => {
     page: BookPage | null,
     side: 'left' | 'right',
     pageNumber: number | null,
-    ppi: number
+    ppi: number,
+    includeSpannedSlice = false
   ) => {
     const pageW = format.trimWidthIn * ppi;
     const pageH = format.trimHeightIn * ppi;
@@ -370,6 +380,99 @@ export const FinalizingWorkspace: React.FC = () => {
             </div>
           );
         })}
+
+        {/* Optional single-page slice of 2-page spanned photos (used in Page-by-Page inspection) */}
+        {includeSpannedSlice &&
+          (activeBook.spannedPhotos ?? [])
+            .filter((sp) => sp.leftPageId === page.id || sp.rightPageId === page.id)
+            .map((span) => {
+              const photo = span.photoId ? photoMap.get(span.photoId) : null;
+              if (!photo) return null;
+              const isRightHalf = span.rightPageId === page.id;
+              const widthPx = span.rect.width * ppi;
+              const heightPx = span.rect.height * ppi;
+              const leftPx = (span.rect.x - (isRightHalf ? format.trimWidthIn : 0)) * ppi;
+              const topPx = span.rect.y * ppi;
+              const borderPxNum = span.borderWidthIn > 0 ? Math.max(1, span.borderWidthIn * ppi) : 0;
+              const radiusPxNum = span.cornerRadiusIn ? span.cornerRadiusIn * ppi : 0;
+              const outerRadiusPx = radiusPxNum > 0 ? `${radiusPxNum}px` : undefined;
+              const innerRadiusPx =
+                radiusPxNum > 0 ? `${Math.max(0, radiusPxNum - borderPxNum)}px` : undefined;
+              const shadowCss =
+                span.shadow === 'lifted'
+                  ? '0 10px 22px -4px rgba(28, 25, 23, 0.35)'
+                  : span.shadow === 'soft'
+                  ? '0 4px 12px -2px rgba(28, 25, 23, 0.22)'
+                  : undefined;
+
+              const geom = computeVisiblePhotoGeometry(
+                widthPx,
+                heightPx,
+                photo.widthPx,
+                photo.heightPx,
+                span.zoom,
+                span.panX,
+                span.panY,
+                span.rotation
+              );
+              if (!geom.hasVisibleArea) return null;
+
+              return (
+                <div
+                  key={`span-slice-${span.id}`}
+                  style={{ left: leftPx, top: topPx, width: widthPx, height: heightPx }}
+                  className="absolute z-15 pointer-events-none"
+                >
+                  <div
+                    style={{
+                      left: geom.visibleLeft,
+                      top: geom.visibleTop,
+                      width: geom.visibleWidth,
+                      height: geom.visibleHeight,
+                      borderRadius: outerRadiusPx,
+                      borderWidth: borderPxNum > 0 ? `${borderPxNum}px` : undefined,
+                      borderColor: borderPxNum > 0 ? span.borderColor : undefined,
+                      borderStyle: borderPxNum > 0 ? 'solid' : undefined,
+                      backgroundColor: borderPxNum > 0 ? span.borderColor : undefined,
+                      boxShadow: shadowCss,
+                    }}
+                    className="absolute box-border"
+                  >
+                    <div
+                      className="w-full h-full overflow-hidden relative"
+                      style={{ borderRadius: innerRadiusPx }}
+                    >
+                      <img
+                        src={photo.src}
+                        alt={photo.filename}
+                        className="absolute max-w-none"
+                        style={{
+                          left: geom.imgLeft - borderPxNum,
+                          top: geom.imgTop - borderPxNum,
+                          width:
+                            Math.abs(span.rotation % 180) === 90 ? geom.imgHeight : geom.imgWidth,
+                          height:
+                            Math.abs(span.rotation % 180) === 90 ? geom.imgWidth : geom.imgHeight,
+                          transform:
+                            span.rotation !== 0
+                              ? `translate(${
+                                  Math.abs(span.rotation % 180) === 90
+                                    ? (geom.imgWidth - geom.imgHeight) / 2
+                                    : 0
+                                }px, ${
+                                  Math.abs(span.rotation % 180) === 90
+                                    ? (geom.imgHeight - geom.imgWidth) / 2
+                                    : 0
+                                }px) rotate(${span.rotation}deg)`
+                              : undefined,
+                          transformOrigin: 'center center',
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
 
         {/* Page Number */}
         {page.pageNumber.visible && pageNumber !== null && (
@@ -725,8 +828,17 @@ export const FinalizingWorkspace: React.FC = () => {
               if (currentPreviewSpread.kind === 'cover') {
                 return renderCleanCover(ppi);
               }
+              const spreadSpannedPhotos =
+                currentPreviewSpread.leftPage && currentPreviewSpread.rightPage
+                  ? (activeBook.spannedPhotos ?? []).filter(
+                      (sp) =>
+                        sp.leftPageId === currentPreviewSpread.leftPage?.id &&
+                        sp.rightPageId === currentPreviewSpread.rightPage?.id
+                    )
+                  : [];
+
               return (
-                <div className="relative flex book-spread-shadow rounded-[2px] bg-white">
+                <div className="relative flex book-spread-shadow rounded-[2px] bg-white overflow-hidden">
                   {renderCleanFullResPage(
                     currentPreviewSpread.leftPage,
                     'left',
@@ -739,6 +851,100 @@ export const FinalizingWorkspace: React.FC = () => {
                     currentPreviewSpread.rightPageNumber,
                     ppi
                   )}
+
+                  {/* Chrome-Free Full-Res 2-Page Spanned Photos Overlay */}
+                  {spreadSpannedPhotos.map((span) => {
+                    const photo = span.photoId ? photoMap.get(span.photoId) : null;
+                    if (!photo) return null;
+                    const leftPx = span.rect.x * ppi;
+                    const topPx = span.rect.y * ppi;
+                    const widthPx = span.rect.width * ppi;
+                    const heightPx = span.rect.height * ppi;
+                    const borderPxNum =
+                      span.borderWidthIn > 0 ? Math.max(1, span.borderWidthIn * ppi) : 0;
+                    const radiusPxNum = span.cornerRadiusIn ? span.cornerRadiusIn * ppi : 0;
+                    const outerRadiusPx = radiusPxNum > 0 ? `${radiusPxNum}px` : undefined;
+                    const innerRadiusPx =
+                      radiusPxNum > 0 ? `${Math.max(0, radiusPxNum - borderPxNum)}px` : undefined;
+                    const shadowCss =
+                      span.shadow === 'lifted'
+                        ? '0 10px 22px -4px rgba(28, 25, 23, 0.35)'
+                        : span.shadow === 'soft'
+                        ? '0 4px 12px -2px rgba(28, 25, 23, 0.22)'
+                        : undefined;
+
+                    const geom = computeVisiblePhotoGeometry(
+                      widthPx,
+                      heightPx,
+                      photo.widthPx,
+                      photo.heightPx,
+                      span.zoom,
+                      span.panX,
+                      span.panY,
+                      span.rotation
+                    );
+                    if (!geom.hasVisibleArea) return null;
+
+                    return (
+                      <div
+                        key={span.id}
+                        style={{ left: leftPx, top: topPx, width: widthPx, height: heightPx }}
+                        className="absolute z-15 pointer-events-none"
+                      >
+                        <div
+                          style={{
+                            left: geom.visibleLeft,
+                            top: geom.visibleTop,
+                            width: geom.visibleWidth,
+                            height: geom.visibleHeight,
+                            borderRadius: outerRadiusPx,
+                            borderWidth: borderPxNum > 0 ? `${borderPxNum}px` : undefined,
+                            borderColor: borderPxNum > 0 ? span.borderColor : undefined,
+                            borderStyle: borderPxNum > 0 ? 'solid' : undefined,
+                            backgroundColor: borderPxNum > 0 ? span.borderColor : undefined,
+                            boxShadow: shadowCss,
+                          }}
+                          className="absolute box-border"
+                        >
+                          <div
+                            className="w-full h-full overflow-hidden relative"
+                            style={{ borderRadius: innerRadiusPx }}
+                          >
+                            <img
+                              src={photo.src}
+                              alt={photo.filename}
+                              className="absolute max-w-none"
+                              style={{
+                                left: geom.imgLeft - borderPxNum,
+                                top: geom.imgTop - borderPxNum,
+                                width:
+                                  Math.abs(span.rotation % 180) === 90
+                                    ? geom.imgHeight
+                                    : geom.imgWidth,
+                                height:
+                                  Math.abs(span.rotation % 180) === 90
+                                    ? geom.imgWidth
+                                    : geom.imgHeight,
+                                transform:
+                                  span.rotation !== 0
+                                    ? `translate(${
+                                        Math.abs(span.rotation % 180) === 90
+                                          ? (geom.imgWidth - geom.imgHeight) / 2
+                                          : 0
+                                      }px, ${
+                                        Math.abs(span.rotation % 180) === 90
+                                          ? (geom.imgHeight - geom.imgWidth) / 2
+                                          : 0
+                                      }px) rotate(${span.rotation}deg)`
+                                    : undefined,
+                                transformOrigin: 'center center',
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               );
             })()}
@@ -1081,7 +1287,8 @@ export const FinalizingWorkspace: React.FC = () => {
                 inspectedPage,
                 (inspectPageIndex + 1) % 2 === 0 ? 'left' : 'right',
                 inspectPageIndex + 1,
-                56
+                56,
+                true
               )}
             </div>
           </div>

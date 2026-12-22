@@ -187,4 +187,62 @@ describe('Milestone D — Finalizing & Checkout Studio Helpers', () => {
     expect(summary.minDpi).toBeGreaterThanOrEqual(600);
     expect(summary.issueCount).toBeGreaterThanOrEqual(2);
   });
+
+  it('flags copyright page edition, paper stock, cover type, and book size mismatches', () => {
+    const book = makeSampleBook();
+    book.latestEditionNumber = 1; // Next export target is Edition 2
+    book.formatId = '10x8';
+    book.paperType = 'proline-pearl';
+    book.coverType = 'hardcover-imagewrap';
+    book.pages.unshift({
+      id: 'pg-copy',
+      section: 'copyright',
+      templateId: 'copyright-classic',
+      background: { mode: 'theme-default' },
+      pageNumber: { visible: false, pinOnTop: false },
+      strips: {
+        headerEnabled: false,
+        headerText: '',
+        footerEnabled: false,
+        footerText: '',
+        siderEnabled: false,
+        siderText: '',
+      },
+      elements: [
+        {
+          id: 'tx-copy',
+          type: 'text',
+          rect: { x: 1, y: 5, width: 7, height: 1.5 },
+          content:
+            'First Edition · Printed on ProLine Uncoated 148 gsm · 8x10 Softcover via Blurb.',
+          fontFamily: 'Plus Jakarta Sans',
+          fontSizePt: 10,
+          bold: false,
+          italic: false,
+          underline: false,
+          align: 'left',
+          color: '#444444',
+          role: 'copyright',
+        },
+      ],
+    });
+
+    const alerts = collectUnifiedAlerts(book, { targetEditionNumber: 2 });
+    const copyrightAlerts = alerts.filter((a) => a.category === 'copyright-mismatch');
+
+    expect(copyrightAlerts).toHaveLength(4);
+    expect(copyrightAlerts.some((a) => a.title.includes('First Edition'))).toBe(true);
+    expect(copyrightAlerts.some((a) => a.title.includes('paper stock mismatch'))).toBe(true);
+    expect(copyrightAlerts.some((a) => a.title.includes('cover type mismatch'))).toBe(true);
+    expect(copyrightAlerts.some((a) => a.title.includes('book size mismatch'))).toBe(true);
+
+    // Updating the copyright text to match current specs clears all copyright warnings
+    const copyEl = book.pages[0].elements[0];
+    if (copyEl.type === 'text') {
+      copyEl.content =
+        'Second Edition · Printed on ProLine Pearl · 10×8 ImageWrap via Blurb.';
+    }
+    const cleanAlerts = collectUnifiedAlerts(book, { targetEditionNumber: 2 });
+    expect(cleanAlerts.filter((a) => a.category === 'copyright-mismatch')).toHaveLength(0);
+  });
 });
