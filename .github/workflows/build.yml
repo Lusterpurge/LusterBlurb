@@ -1,0 +1,83 @@
+name: Build BookSmith (Windows & macOS)
+
+on:
+  push:
+    branches: [main, desktop-app]
+    tags: ['v*']
+  pull_request:
+    branches: [main, desktop-app]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit test suite
+        run: npm test
+
+      - name: Build Electron main & renderer
+        run: npm run build
+
+      - name: Package Windows installer (.exe)
+        if: runner.os == 'Windows'
+        run: npx electron-builder --win --publish never
+
+      - name: Package macOS installers (.dmg for Apple Silicon & Intel)
+        if: runner.os == 'macOS'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --mac --publish never
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: booksmith-${{ runner.os }}
+          path: |
+            release/*.exe
+            release/*.dmg
+            release/*.blockmap
+          if-no-files-found: warn
+          retention-days: 30
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: test-and-build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create GitHub Release with installers
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/booksmith-Windows/*.exe
+            artifacts/booksmith-macOS/*.dmg

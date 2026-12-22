@@ -1,8 +1,8 @@
 {
   "name": "lusterblurb",
   "productName": "BookSmith",
-  "version": "0.2.23-u",
-  "lusterVersion": "0.2.23u",
+  "version": "0.2.24-a",
+  "lusterVersion": "0.2.24a",
   "description": "Cross-platform desktop photo book studio by LusterSoft for Blurb PDF-to-Book printing.",
   "author": "LusterSoft",
   "license": "MIT",
@@ -14,6 +14,9 @@
     "build:main": "tsc -p tsconfig.main.json",
     "build:renderer": "vite build",
     "build": "npm run build:main && npm run build:renderer",
+    "dist": "npm run build && electron-builder",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:mac": "npm run build && electron-builder --mac",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -59,13 +62,22 @@
       "assets/**/*",
       "manifest.json"
     ],
+    "asarUnpack": [
+      "node_modules/sharp/**/*",
+      "node_modules/@img/**/*",
+      "assets/fonts/**/*",
+      "dist/assets/**/*.jpg",
+      "dist-electron/main/photoWorker.js"
+    ],
     "mac": {
       "category": "public.app-category.photography",
+      "identity": null,
       "target": [
         {
           "target": "dmg",
           "arch": [
-            "universal"
+            "arm64",
+            "x64"
           ]
         }
       ]
@@ -79,6 +91,11 @@
           ]
         }
       ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
     }
   }
 }

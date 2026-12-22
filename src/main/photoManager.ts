@@ -70,6 +70,11 @@ function getDefaultConcurrency(requested?: number): number {
 
 function getCompiledWorkerPath(): string | null {
   const candidate = path.join(__dirname, 'photoWorker.js');
+  // In packaged Electron apps, Node worker_threads must load from app.asar.unpacked
+  if (candidate.includes('app.asar') && !candidate.includes('app.asar.unpacked')) {
+    const unpacked = candidate.replace('app.asar', 'app.asar.unpacked');
+    if (existsSync(unpacked)) return unpacked;
+  }
   return existsSync(candidate) ? candidate : null;
 }
 

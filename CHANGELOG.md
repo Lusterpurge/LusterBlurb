@@ -1,5 +1,12 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.24a] - 2026-12-22
+### Added
+- **Phase 6 — Cross-Platform CI/CD & Packaged App Hardening (`.github/workflows/build.yml`, `package.json`, `photoManager.ts`, `AboutModal.tsx`):**
+  - Added automated GitHub Actions workflow (`.github/workflows/build.yml`) to run typecheck, unit tests, and build **Windows (`.exe` NSIS)** and **macOS (`.dmg` Apple Silicon + Intel)** installers, uploading artifacts on every push to `main` and publishing GitHub Releases automatically on `v*` tags.
+  - Added `asarUnpack` rules in `package.json` for `sharp`, `@img`, `assets/fonts`, bundled demo JPGs, and `photoWorker.js`, and updated `getCompiledWorkerPath()` in `photoManager.ts` to resolve `app.asar.unpacked` cleanly inside packaged builds.
+  - Added `dist`, `dist:win`, and `dist:mac` scripts to `package.json` and a collapsible **macOS First-Launch Gatekeeper Guide** inside `AboutModal.tsx`.
+
 ## [0.2.23u] - 2026-12-22
 ### Changed & Fixed
 - **Eliminated Zoom-Threshold Canvas Shuttering (`SpreadCanvas.tsx`):**
