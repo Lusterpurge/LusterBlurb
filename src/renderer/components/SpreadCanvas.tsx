@@ -33,6 +33,7 @@ import {
   snapValueIn,
 } from '../lib/blurbSpecs';
 import {
+  clampPhotoPan,
   computeVisiblePhotoGeometry,
   FLOURISH_LIBRARY,
   getMarginSlotRect,
@@ -79,23 +80,48 @@ export const SpreadCanvas: React.FC = () => {
   const selectElement = useBookStore((s) => s.selectElement);
   const selectSpanned = useBookStore((s) => s.selectSpanned);
   const clearSelection = useBookStore((s) => s.clearSelection);
+  const setZoomFit = useBookStore((s) => s.setZoomFit);
   const stepZoom = useBookStore((s) => s.stepZoom);
   const addPhotoBoxToPage = useBookStore((s) => s.addPhotoBoxToPage);
   const addTextBoxToPage = useBookStore((s) => s.addTextBoxToPage);
   const addSpannedPhotoToCurrentSpread = useBookStore((s) => s.addSpannedPhotoToCurrentSpread);
   const assignPhotoToBox = useBookStore((s) => s.assignPhotoToBox);
   const assignPhotoToSpanned = useBookStore((s) => s.assignPhotoToSpanned);
+  const swapPhotosBetweenTargets = useBookStore((s) => s.swapPhotosBetweenTargets);
   const updateElement = useBookStore((s) => s.updateElement);
   const updateElementRect = useBookStore((s) => s.updateElementRect);
   const commitPhotoBoxSpreadRect = useBookStore((s) => s.commitPhotoBoxSpreadRect);
   const updateSpanned = useBookStore((s) => s.updateSpanned);
   const updateCover = useBookStore((s) => s.updateCover);
 
+  const stageWrapperRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const lastWheelFlipMsRef = useRef<number>(0);
   const [stageSize, setStageSize] = useState({ width: 880, height: 580 });
+  const [zoomPillVisible, setZoomPillVisible] = useState(false);
+  const zoomPillTimerRef = useRef<number | null>(null);
+  const zoomInitRef = useRef(true);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [dragHoverTarget, setDragHoverTarget] = useState<string | null>(null);
+  const swapDragRef = useRef<{
+    source:
+      | { kind: 'page'; pageId: string; elementId: string }
+      | { kind: 'spanned'; spannedId: string };
+    photo: PhotoAsset;
+    startClientX: number;
+    startClientY: number;
+    active: boolean;
+    hoverTarget:
+      | { kind: 'page'; pageId: string; elementId: string; hasPhoto: boolean }
+      | { kind: 'spanned'; spannedId: string; hasPhoto: boolean }
+      | null;
+  } | null>(null);
+  const [swapGhost, setSwapGhost] = useState<{
+    x: number;
+    y: number;
+    photo: PhotoAsset;
+    targetHasPhoto: boolean | null;
+  } | null>(null);
   const [snapGuide, setSnapGuide] = useState<{
     pageId: string;
     xIn?: number | null;
@@ -139,20 +165,45 @@ export const SpreadCanvas: React.FC = () => {
   const liveSpreadRectRef = useRef(liveSpreadRect);
   const interactionRef = useRef<DragInteraction | null>(null);
 
+  // Measure the outer non-scrolling wrapper so scrollbar appearance never triggers a ResizeObserver shutter loop
   useEffect(() => {
-    const el = stageRef.current;
+    const el = stageWrapperRef.current;
     if (!el) return;
     const measure = () => {
-      setStageSize({
-        width: Math.max(360, el.clientWidth - 64),
-        height: Math.max(320, el.clientHeight - 84),
-      });
+      const nextW = Math.max(360, el.clientWidth - 64);
+      const nextH = Math.max(320, el.clientHeight - 108);
+      setStageSize((prev) =>
+        Math.abs(prev.width - nextW) <= 1 && Math.abs(prev.height - nextH) <= 1
+          ? prev
+          : { width: nextW, height: nextH }
+      );
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // Show the top canvas zoom % pill for 4 seconds whenever zoom changes
+  useEffect(() => {
+    if (zoomInitRef.current) {
+      zoomInitRef.current = false;
+      return;
+    }
+    setZoomPillVisible(true);
+    if (zoomPillTimerRef.current !== null) {
+      window.clearTimeout(zoomPillTimerRef.current);
+    }
+    zoomPillTimerRef.current = window.setTimeout(() => {
+      setZoomPillVisible(false);
+      zoomPillTimerRef.current = null;
+    }, 4000);
+    return () => {
+      if (zoomPillTimerRef.current !== null) {
+        window.clearTimeout(zoomPillTimerRef.current);
+      }
+    };
+  }, [zoomPercent, zoomMode]);
 
   const spreads = useMemo(
     () => (activeBook ? buildSpreads(activeBook.pages) : []),
@@ -196,9 +247,85 @@ export const SpreadCanvas: React.FC = () => {
   const effectivePpi =
     zoomMode === 'fit' ? Math.max(24, fitPpi) : Math.max(24, fitPpi * (zoomPercent / 100));
 
-  // Global pointer tracking for smooth drag-move, corner resize, and crop pan
+  // Global pointer tracking for smooth drag-move, corner resize, crop pan, and unselected photo swap
   useEffect(() => {
+    const isSameSwapTarget = (
+      a:
+        | { kind: 'page'; pageId: string; elementId: string }
+        | { kind: 'spanned'; spannedId: string },
+      b:
+        | { kind: 'page'; pageId: string; elementId: string }
+        | { kind: 'spanned'; spannedId: string }
+    ) =>
+      a.kind === b.kind &&
+      ((a.kind === 'page' && b.kind === 'page' && a.pageId === b.pageId && a.elementId === b.elementId) ||
+        (a.kind === 'spanned' && b.kind === 'spanned' && a.spannedId === b.spannedId));
+
+    const hitTestPhotoDropTarget = (
+      clientX: number,
+      clientY: number,
+      source:
+        | { kind: 'page'; pageId: string; elementId: string }
+        | { kind: 'spanned'; spannedId: string }
+    ):
+      | { kind: 'page'; pageId: string; elementId: string; hasPhoto: boolean }
+      | { kind: 'spanned'; spannedId: string; hasPhoto: boolean }
+      | null => {
+      const els = document.elementsFromPoint(clientX, clientY);
+      for (const node of els) {
+        if (!(node instanceof HTMLElement)) continue;
+        const dropEl = node.closest<HTMLElement>('[data-photo-drop-kind]');
+        if (!dropEl) continue;
+        if (dropEl.dataset.photoDropLocked === 'true') continue;
+        const kind = dropEl.dataset.photoDropKind;
+        const hasPhoto = dropEl.dataset.photoDropHasPhoto === 'true';
+        if (kind === 'page' && dropEl.dataset.photoDropPageId && dropEl.dataset.photoDropElId) {
+          const candidate = {
+            kind: 'page' as const,
+            pageId: dropEl.dataset.photoDropPageId,
+            elementId: dropEl.dataset.photoDropElId,
+            hasPhoto,
+          };
+          if (!isSameSwapTarget(source, candidate)) return candidate;
+        } else if (kind === 'spanned' && dropEl.dataset.photoDropSpannedId) {
+          const candidate = {
+            kind: 'spanned' as const,
+            spannedId: dropEl.dataset.photoDropSpannedId,
+            hasPhoto,
+          };
+          if (!isSameSwapTarget(source, candidate)) return candidate;
+        }
+      }
+      return null;
+    };
+
     const handlePointerMove = (e: PointerEvent) => {
+      const swap = swapDragRef.current;
+      if (swap) {
+        const dist = Math.hypot(e.clientX - swap.startClientX, e.clientY - swap.startClientY);
+        if (!swap.active && dist >= 6) {
+          swap.active = true;
+        }
+        if (swap.active) {
+          const hit = hitTestPhotoDropTarget(e.clientX, e.clientY, swap.source);
+          swap.hoverTarget = hit;
+          setDragHoverTarget(
+            hit
+              ? hit.kind === 'page'
+                ? `${hit.pageId}:${hit.elementId}`
+                : `span:${hit.spannedId}`
+              : null
+          );
+          setSwapGhost({
+            x: e.clientX,
+            y: e.clientY,
+            photo: swap.photo,
+            targetHasPhoto: hit ? hit.hasPhoto : null,
+          });
+        }
+        return;
+      }
+
       const drag = interactionRef.current;
       if (!drag || !activeBook) return;
       const dxPx = e.clientX - drag.startClientX;
@@ -207,13 +334,32 @@ export const SpreadCanvas: React.FC = () => {
       if (drag.kind === 'pan') {
         const boxWPx = Math.max(20, drag.startRect.width * effectivePpi);
         const boxHPx = Math.max(20, drag.startRect.height * effectivePpi);
-        const nextPanX = Math.max(-100, Math.min(100, drag.startPanX + (dxPx / boxWPx) * 100));
-        const nextPanY = Math.max(-100, Math.min(100, drag.startPanY + (dyPx / boxHPx) * 100));
+        const rawPanX = drag.startPanX + (dxPx / boxWPx) * 100;
+        const rawPanY = drag.startPanY + (dyPx / boxHPx) * 100;
+        const pg = activeBook.pages.find((p) => p.id === drag.pageId);
+        const el = pg?.elements.find((x) => x.id === drag.elementId && x.type === 'photo');
+        const asset = el && el.type === 'photo' && el.photoId ? photoMap.get(el.photoId) : null;
+        const clamped =
+          el && el.type === 'photo' && asset
+            ? clampPhotoPan(
+                boxWPx,
+                boxHPx,
+                asset.widthPx,
+                asset.heightPx,
+                el.zoom,
+                rawPanX,
+                rawPanY,
+                el.rotation
+              )
+            : {
+                panX: Math.max(-100, Math.min(100, rawPanX)),
+                panY: Math.max(-100, Math.min(100, rawPanY)),
+              };
         const nextLive = {
           pageId: drag.pageId,
           elementId: drag.elementId,
-          panX: Math.round(nextPanX),
-          panY: Math.round(nextPanY),
+          panX: Math.round(clamped.panX * 10) / 10,
+          panY: Math.round(clamped.panY * 10) / 10,
         };
         livePanRef.current = nextLive;
         setLivePan(nextLive);
@@ -223,12 +369,30 @@ export const SpreadCanvas: React.FC = () => {
       if (drag.kind === 'pan-spanned') {
         const boxWPx = Math.max(20, drag.startRect.width * effectivePpi);
         const boxHPx = Math.max(20, drag.startRect.height * effectivePpi);
-        const nextPanX = Math.max(-100, Math.min(100, drag.startPanX + (dxPx / boxWPx) * 100));
-        const nextPanY = Math.max(-100, Math.min(100, drag.startPanY + (dyPx / boxHPx) * 100));
+        const rawPanX = drag.startPanX + (dxPx / boxWPx) * 100;
+        const rawPanY = drag.startPanY + (dyPx / boxHPx) * 100;
+        const sp = activeBook.spannedPhotos.find((x) => x.id === drag.elementId);
+        const asset = sp?.photoId ? photoMap.get(sp.photoId) : null;
+        const clamped =
+          sp && asset
+            ? clampPhotoPan(
+                boxWPx,
+                boxHPx,
+                asset.widthPx,
+                asset.heightPx,
+                sp.zoom,
+                rawPanX,
+                rawPanY,
+                sp.rotation
+              )
+            : {
+                panX: Math.max(-100, Math.min(100, rawPanX)),
+                panY: Math.max(-100, Math.min(100, rawPanY)),
+              };
         const nextLive = {
           spannedId: drag.elementId,
-          panX: Math.round(nextPanX),
-          panY: Math.round(nextPanY),
+          panX: Math.round(clamped.panX * 10) / 10,
+          panY: Math.round(clamped.panY * 10) / 10,
         };
         liveSpannedPanRef.current = nextLive;
         setLiveSpannedPan(nextLive);
@@ -542,6 +706,17 @@ export const SpreadCanvas: React.FC = () => {
     };
 
     const handlePointerUp = () => {
+      const swap = swapDragRef.current;
+      if (swap) {
+        swapDragRef.current = null;
+        setSwapGhost(null);
+        setDragHoverTarget(null);
+        if (swap.active && swap.hoverTarget) {
+          swapPhotosBetweenTargets(swap.source, swap.hoverTarget);
+        }
+        return;
+      }
+
       if (livePanRef.current) {
         const committed = livePanRef.current;
         livePanRef.current = null;
@@ -603,6 +778,7 @@ export const SpreadCanvas: React.FC = () => {
     commitPhotoBoxSpreadRect,
     effectivePpi,
     format,
+    swapPhotosBetweenTargets,
     updateElement,
     updateElementRect,
     updateSpanned,
@@ -830,6 +1006,11 @@ export const SpreadCanvas: React.FC = () => {
         <div
           key={el.id}
           data-testid={`photo-box-${el.id}`}
+          data-photo-drop-kind="page"
+          data-photo-drop-page-id={page.id}
+          data-photo-drop-el-id={el.id}
+          data-photo-drop-locked={photoLocked ? 'true' : 'false'}
+          data-photo-drop-has-photo={photo ? 'true' : 'false'}
           style={{
             left: leftPx,
             top: topPx,
@@ -838,7 +1019,24 @@ export const SpreadCanvas: React.FC = () => {
             opacity: isBeingSpreadDragged ? 0 : 1,
             pointerEvents: isBeingSpreadDragged ? 'none' : undefined,
           }}
-          onPointerDown={(e) => startBoxDrag(e, photo ? 'pan' : 'move')}
+          onPointerDown={(e) => {
+            if (photo && !isSelected) {
+              // Unselected photo box: click selects it; dragging swaps/moves photo onto another box
+              e.stopPropagation();
+              if (!photoLocked) {
+                swapDragRef.current = {
+                  source: { kind: 'page', pageId: page.id, elementId: el.id },
+                  photo,
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  active: false,
+                  hoverTarget: null,
+                };
+              }
+              return;
+            }
+            startBoxDrag(e, photo ? 'pan' : 'move');
+          }}
           onDoubleClick={(e) => {
             e.stopPropagation();
             if (!photo || photoLocked) return;
@@ -877,7 +1075,9 @@ export const SpreadCanvas: React.FC = () => {
             frameLocked && photoLocked
               ? 'cursor-default'
               : photo
-              ? 'cursor-grab active:cursor-grabbing'
+              ? isSelected
+                ? 'cursor-grab active:cursor-grabbing'
+                : 'cursor-pointer'
               : 'cursor-move'
           } ${
             isDropHover
@@ -1737,56 +1937,81 @@ export const SpreadCanvas: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Scrollable Center Stage (with configurable scroll wheel) */}
+      {/* Main Scrollable Center Stage + Fixed Bottom Navigation Overlay */}
       <div
-        ref={stageRef}
-        onWheel={(e) => {
-          const isCtrl = e.ctrlKey || e.metaKey;
-          const action: 'zoom' | 'flip' | 'scroll' =
-            scrollWheelMode === 'zoom'
-              ? isCtrl
-                ? 'flip'
-                : 'zoom'
-              : scrollWheelMode === 'flip'
-              ? isCtrl
-                ? 'zoom'
-                : 'flip'
-              : isCtrl
-              ? 'zoom'
-              : 'scroll';
-
-          if (action === 'zoom') {
-            e.preventDefault();
-            stepZoom(e.deltaY < 0 ? 10 : -10);
-          } else if (action === 'flip') {
-            e.preventDefault();
-            const now = Date.now();
-            if (now - lastWheelFlipMsRef.current < 180) return;
-            lastWheelFlipMsRef.current = now;
-            const curPos = spreads.findIndex((s) => s.index === activeSpreadIndex);
-            if (curPos >= 0) {
-              const nextPos =
-                e.deltaY > 0
-                  ? Math.min(spreads.length - 1, curPos + 1)
-                  : Math.max(0, curPos - 1);
-              if (nextPos !== curPos) setActiveSpread(spreads[nextPos].index);
-            }
-          }
-        }}
-        onClick={() => {
-          setEditingTextId(null);
-          clearSelection();
-        }}
-        className="flex-1 overflow-auto studio-scroll flex items-center justify-center p-8"
+        ref={stageWrapperRef}
+        className="relative flex-1 min-h-0 flex flex-col overflow-hidden"
       >
-        {isCoverView ? (
-          renderCoverView(activeBook, theme)
-        ) : (
-          <div className="flex flex-col items-center gap-3">
-            <div
-              data-testid="interior-spread-surface"
-              className="relative flex book-spread-shadow rounded-[2px] bg-white"
+        {/* Top-Center Auto-Hiding Zoom % Pill (4s) + Compression Warning */}
+        {zoomPillVisible && (
+          <div className="pointer-events-none absolute inset-x-0 top-3.5 flex flex-col items-center gap-1.5 z-30 px-4">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setZoomFit();
+              }}
+              title="Click to reset zoom to 100%"
+              className="pointer-events-auto inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-stone-900/90 hover:bg-stone-900 text-white text-xs font-mono-tabular font-semibold shadow-md backdrop-blur-xs cursor-pointer transition-colors"
             >
+              <span>{zoomPercent}%</span>
+              {zoomPercent > 125 && (
+                <span className="font-sans font-normal text-[11px] text-amber-200 border-l border-white/20 pl-2">
+                  Preview proxies active — inspect in Full-Res Preview for true print sharpness
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+        <div
+          ref={stageRef}
+          onWheel={(e) => {
+            const isCtrl = e.ctrlKey || e.metaKey;
+            const action: 'zoom' | 'flip' | 'scroll' =
+              scrollWheelMode === 'zoom'
+                ? isCtrl
+                  ? 'flip'
+                  : 'zoom'
+                : scrollWheelMode === 'flip'
+                ? isCtrl
+                  ? 'zoom'
+                  : 'flip'
+                : isCtrl
+                ? 'zoom'
+                : 'scroll';
+
+            if (action === 'zoom') {
+              e.preventDefault();
+              stepZoom(e.deltaY < 0 ? 10 : -10);
+            } else if (action === 'flip') {
+              e.preventDefault();
+              const now = Date.now();
+              if (now - lastWheelFlipMsRef.current < 180) return;
+              lastWheelFlipMsRef.current = now;
+              const curPos = spreads.findIndex((s) => s.index === activeSpreadIndex);
+              if (curPos >= 0) {
+                const nextPos =
+                  e.deltaY > 0
+                    ? Math.min(spreads.length - 1, curPos + 1)
+                    : Math.max(0, curPos - 1);
+                if (nextPos !== curPos) setActiveSpread(spreads[nextPos].index);
+              }
+            }
+          }}
+          onClick={() => {
+            setEditingTextId(null);
+            clearSelection();
+          }}
+          className="flex-1 overflow-auto studio-scroll flex p-8 pb-24"
+        >
+          {isCoverView ? (
+            <div className="m-auto shrink-0">{renderCoverView(activeBook, theme)}</div>
+          ) : (
+            <div className="m-auto flex flex-col items-center gap-3 shrink-0">
+              <div
+                data-testid="interior-spread-surface"
+                className="relative flex book-spread-shadow rounded-[2px] bg-white"
+              >
               {renderPageSurface(currentSpread.leftPage, 'left', currentSpread.leftPageNumber)}
               {renderPageSurface(currentSpread.rightPage, 'right', currentSpread.rightPageNumber)}
 
@@ -1883,6 +2108,10 @@ export const SpreadCanvas: React.FC = () => {
                   <div
                     key={span.id}
                     data-testid={`spanned-photo-${span.id}`}
+                    data-photo-drop-kind="spanned"
+                    data-photo-drop-spanned-id={span.id}
+                    data-photo-drop-locked={spanLocked ? 'true' : 'false'}
+                    data-photo-drop-has-photo={photo ? 'true' : 'false'}
                     style={{
                       left: span.rect.x * effectivePpi,
                       top: span.rect.y * effectivePpi,
@@ -1900,9 +2129,23 @@ export const SpreadCanvas: React.FC = () => {
                       if (!photo || spanLocked) return;
                       updateSpanned(span.id, { panX: 0, panY: 0 }, false);
                     }}
-                    onPointerDown={(e) =>
-                      startSpannedDrag(e, photo ? 'pan-spanned' : 'spread-move')
-                    }
+                    onPointerDown={(e) => {
+                      if (photo && !isSelected) {
+                        e.stopPropagation();
+                        if (!spanLocked) {
+                          swapDragRef.current = {
+                            source: { kind: 'spanned', spannedId: span.id },
+                            photo,
+                            startClientX: e.clientX,
+                            startClientY: e.clientY,
+                            active: false,
+                            hoverTarget: null,
+                          };
+                        }
+                        return;
+                      }
+                      startSpannedDrag(e, photo ? 'pan-spanned' : 'spread-move');
+                    }}
                     onDragOver={(e) => {
                       if (spanLocked) return;
                       e.preventDefault();
@@ -1925,7 +2168,9 @@ export const SpreadCanvas: React.FC = () => {
                       spanFrameLocked && spanLocked
                         ? 'cursor-default'
                         : photo
-                        ? 'cursor-grab active:cursor-grabbing'
+                        ? isSelected
+                          ? 'cursor-grab active:cursor-grabbing'
+                          : 'cursor-pointer'
                         : 'cursor-move'
                     } ${
                       isHover
@@ -2230,94 +2475,124 @@ export const SpreadCanvas: React.FC = () => {
                   )}
                 </div>
               )}
+              </div>
             </div>
+          )}
+        </div>
 
-            {/* Bottom Canvas Page Navigation Arrows & Active Page Indicators */}
-            <div className="flex items-center justify-between gap-3 w-full max-w-2xl text-[11px] text-stone-500">
-              {(() => {
-                const curPos = spreads.findIndex((s) => s.index === activeSpreadIndex);
-                const prevSpread = curPos > 0 ? spreads[curPos - 1] : null;
-                const nextSpread =
-                  curPos >= 0 && curPos < spreads.length - 1 ? spreads[curPos + 1] : null;
-                return (
-                  <>
+        {/* Fixed Bottom-Center Navigation Bar (unaffected by canvas zoom or pan) */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-3.5 flex justify-center z-30 px-4">
+          {(() => {
+            const curPos = spreads.findIndex((s) => s.index === activeSpreadIndex);
+            const prevSpread = curPos > 0 ? spreads[curPos - 1] : null;
+            const nextSpread =
+              curPos >= 0 && curPos < spreads.length - 1 ? spreads[curPos + 1] : null;
+            return (
+              <div className="pointer-events-auto inline-flex items-center gap-2.5">
+                {/* Left Page Indicator (outside left of Prev/Next) */}
+                {!isCoverView && (
+                  currentSpread.leftPage ? (
                     <button
                       type="button"
-                      disabled={!prevSpread}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (prevSpread) setActiveSpread(prevSpread.index);
+                        setActivePage(currentSpread.leftPage!.id);
                       }}
-                      aria-label="Previous spread"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 font-medium disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+                      className={`px-2.5 py-1 rounded-full border text-[11px] backdrop-blur-xs shadow-xs transition-colors cursor-pointer whitespace-nowrap ${
+                        activePageId === currentSpread.leftPage.id
+                          ? 'bg-amber-50/95 border-amber-300 text-amber-900 font-semibold'
+                          : 'bg-white/90 border-stone-200 text-stone-600 hover:text-stone-900 hover:bg-white'
+                      }`}
                     >
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                      Prev
+                      Left · Page {currentSpread.leftPageNumber} ({SECTION_LABELS[currentSpread.leftPage.section]})
                     </button>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-full border border-stone-200/80 bg-white/80 text-[11px] text-stone-400 whitespace-nowrap">
+                      Inside Front Cover
+                    </span>
+                  )
+                )}
 
-                    <div className="flex items-center gap-3">
-                      {currentSpread.leftPage ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActivePage(currentSpread.leftPage!.id);
-                          }}
-                          className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
-                            activePageId === currentSpread.leftPage.id
-                              ? 'text-amber-800 font-semibold bg-amber-100/70'
-                              : 'hover:text-stone-800'
-                          }`}
-                        >
-                          Left · Page {currentSpread.leftPageNumber} ({SECTION_LABELS[currentSpread.leftPage.section]})
-                        </button>
-                      ) : (
-                        <span className="text-stone-400">Inside Front Cover</span>
-                      )}
+                {/* Centered Prev / Next Pill (matching Full-Res Preview style) */}
+                <div className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-full bg-white/95 backdrop-blur-xs border border-stone-300 shadow-md">
+                  <button
+                    type="button"
+                    disabled={!prevSpread}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (prevSpread) setActiveSpread(prevSpread.index);
+                    }}
+                    aria-label="Previous spread"
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full hover:bg-stone-100 disabled:opacity-35 disabled:cursor-not-allowed text-xs font-medium text-stone-800 cursor-pointer transition-colors"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    Prev
+                  </button>
+                  <div className="w-px h-4 bg-stone-200" />
+                  <button
+                    type="button"
+                    disabled={!nextSpread}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (nextSpread) setActiveSpread(nextSpread.index);
+                    }}
+                    aria-label="Next spread"
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full hover:bg-stone-100 disabled:opacity-35 disabled:cursor-not-allowed text-xs font-medium text-stone-800 cursor-pointer transition-colors"
+                  >
+                    Next
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
 
-                      {currentSpread.rightPage ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActivePage(currentSpread.rightPage!.id);
-                          }}
-                          className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
-                            activePageId === currentSpread.rightPage.id
-                              ? 'text-amber-800 font-semibold bg-amber-100/70'
-                              : 'hover:text-stone-800'
-                          }`}
-                        >
-                          Right · Page {currentSpread.rightPageNumber} ({SECTION_LABELS[currentSpread.rightPage.section]})
-                        </button>
-                      ) : (
-                        <span className="text-stone-400">Inside Back Cover</span>
-                      )}
-                    </div>
-
+                {/* Right Page Indicator (outside right of Prev/Next) */}
+                {!isCoverView && (
+                  currentSpread.rightPage ? (
                     <button
                       type="button"
-                      disabled={!nextSpread}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (nextSpread) setActiveSpread(nextSpread.index);
+                        setActivePage(currentSpread.rightPage!.id);
                       }}
-                      aria-label="Next spread"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 font-medium disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+                      className={`px-2.5 py-1 rounded-full border text-[11px] backdrop-blur-xs shadow-xs transition-colors cursor-pointer whitespace-nowrap ${
+                        activePageId === currentSpread.rightPage.id
+                          ? 'bg-amber-50/95 border-amber-300 text-amber-900 font-semibold'
+                          : 'bg-white/90 border-stone-200 text-stone-600 hover:text-stone-900 hover:bg-white'
+                      }`}
                     >
-                      Next
-                      <ChevronRight className="w-3.5 h-3.5" />
+                      Right · Page {currentSpread.rightPageNumber} ({SECTION_LABELS[currentSpread.rightPage.section]})
                     </button>
-                  </>
-                );
-              })()}
-            </div>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-full border border-stone-200/80 bg-white/80 text-[11px] text-stone-400 whitespace-nowrap">
+                      Inside Back Cover
+                    </span>
+                  )
+                )}
+              </div>
+            );
+          })()}
+        </div>
 
-            {zoomPercent > 125 && (
-              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200/80 rounded-full px-3 py-1">
-                Zoomed canvas uses compressed preview proxies for smooth editing — inspect in Lightbox or Export Preview for true print sharpness.
-              </p>
-            )}
+        {/* Floating Thumbnail Ghost while dragging an unselected photo to swap/move */}
+        {swapGhost && (
+          <div
+            style={{
+              left: swapGhost.x + 14,
+              top: swapGhost.y + 14,
+            }}
+            className="fixed z-50 pointer-events-none flex items-center gap-2 p-1.5 pr-2.5 rounded-xl bg-white/95 border border-amber-500 shadow-xl"
+          >
+            <img
+              src={swapGhost.photo.thumbnailSrc || swapGhost.photo.src}
+              alt=""
+              className="w-10 h-10 rounded-lg object-cover border border-stone-200"
+            />
+            <span className="text-[11px] font-semibold text-amber-900 whitespace-nowrap">
+              {swapGhost.targetHasPhoto === true
+                ? 'Drop to swap photos'
+                : swapGhost.targetHasPhoto === false
+                ? 'Drop to move photo'
+                : 'Drag onto a photo box'}
+            </span>
           </div>
         )}
       </div>

@@ -23,6 +23,7 @@ export const PageFilmstrip: React.FC = () => {
   const [pageActionTarget, setPageActionTarget] = useState<'page' | 'spread'>('page');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const stripRef = useRef<HTMLDivElement>(null);
+  const didInitialCenterRef = useRef(false);
   const [scrollLeft, setScrollLeft] = useState(0);
   const [viewportWidth, setViewportWidth] = useState(1100);
 
@@ -48,6 +49,29 @@ export const PageFilmstrip: React.FC = () => {
       ),
     [activeBook]
   );
+
+  const formatForScroll = activeBook ? BLURB_FORMATS[activeBook.formatId] : null;
+  const itemPitchForScroll = formatForScroll
+    ? Math.round((formatForScroll.trimWidthIn / formatForScroll.trimHeightIn) * 54) * 2 + 28
+    : 164;
+
+  // Automatically center the active spread in the bottom filmstrip (including when returning from Finalizing)
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el || spreads.length === 0) return;
+    const pos = spreads.findIndex((s) => s.index === activeSpreadIndex);
+    if (pos < 0) return;
+
+    const currentViewport = el.clientWidth || viewportWidth;
+    const targetLeft = Math.max(
+      0,
+      Math.round(pos * itemPitchForScroll - (currentViewport - itemPitchForScroll) / 2)
+    );
+    const behavior: ScrollBehavior = didInitialCenterRef.current ? 'smooth' : 'auto';
+    didInitialCenterRef.current = true;
+    el.scrollTo({ left: targetLeft, behavior });
+    setScrollLeft(targetLeft);
+  }, [activeSpreadIndex, spreads.length, itemPitchForScroll, viewportWidth]);
 
   if (!activeBook) return null;
 

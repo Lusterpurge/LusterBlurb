@@ -129,6 +129,7 @@ interface BookStudioState {
   studioPhase: StudioPhase;
   creationDialogTab: CreationDialogTab | null;
   activeSpreadIndex: number; // -1 = Cover, 0..N = interior spreads
+  finalizingPreviewSpreadIndex: number | null; // Last previewed spread in Finalizing (resets on book close)
   activePageId: string | null;
   selectedElementId: string | null;
   selectedSpannedId: string | null;
@@ -171,6 +172,7 @@ interface BookStudioState {
 
   // Book-level edits
   setStudioPhase: (phase: StudioPhase) => void;
+  setFinalizingPreviewSpreadIndex: (spreadIndex: number | null) => void;
   openCreationDialog: (tab: CreationDialogTab | null) => void;
   updateBookTitle: (title: string) => void;
   updateBookSpecs: (patch: {
@@ -264,6 +266,14 @@ interface BookStudioState {
   addSpannedPhotoToCurrentSpread: () => void;
   assignPhotoToBox: (pageId: string, elementId: string, photoId: string | null) => void;
   assignPhotoToSpanned: (spannedId: string, photoId: string | null) => void;
+  swapPhotosBetweenTargets: (
+    source:
+      | { kind: 'page'; pageId: string; elementId: string }
+      | { kind: 'spanned'; spannedId: string },
+    target:
+      | { kind: 'page'; pageId: string; elementId: string }
+      | { kind: 'spanned'; spannedId: string }
+  ) => void;
   updateElement: (pageId: string, elementId: string, updater: (el: PageElement) => PageElement, skipHistory?: boolean) => void;
   updateElementRect: (pageId: string, elementId: string, rect: RectInches, commitHistory?: boolean) => void;
   commitPhotoBoxSpreadRect: (
@@ -366,6 +376,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   studioPhase: 'editing',
   creationDialogTab: null,
   activeSpreadIndex: 1,
+  finalizingPreviewSpreadIndex: null,
   activePageId: null,
   selectedElementId: null,
   selectedSpannedId: null,
@@ -425,7 +436,9 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         : null,
       past: [],
       future: [],
+      studioPhase: 'editing',
       activeSpreadIndex: targetSpread.index,
+      finalizingPreviewSpreadIndex: null,
       activePageId: focusPage?.id ?? null,
       selectedElementId: null,
       selectedSpannedId: null,
@@ -455,6 +468,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       selectedElementId: null,
       selectedSpannedId: null,
       lightboxPhotoId: null,
+      studioPhase: 'editing',
+      finalizingPreviewSpreadIndex: null,
     });
   },
 
@@ -479,6 +494,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       selectedElementId: null,
       selectedSpannedId: null,
       lightboxPhotoId: null,
+      studioPhase: 'editing',
+      finalizingPreviewSpreadIndex: null,
     });
   },
 
@@ -491,7 +508,9 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       activeBook: book,
       past: [],
       future: [],
+      studioPhase: 'editing',
       activeSpreadIndex: -1, // Open freshly created book on Cover view
+      finalizingPreviewSpreadIndex: null,
       activePageId: book.pages[0]?.id ?? null,
       selectedElementId: null,
       selectedSpannedId: null,
@@ -710,6 +729,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   },
 
   setStudioPhase: (phase) => set({ studioPhase: phase }),
+  setFinalizingPreviewSpreadIndex: (spreadIndex) =>
+    set({ finalizingPreviewSpreadIndex: spreadIndex }),
 
   openCreationDialog: (tab) => set({ creationDialogTab: tab }),
 
@@ -2334,6 +2355,95 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         ),
       }))
     ),
+
+  swapPhotosBetweenTargets: (source, target) =>
+    set((s) => {
+      const current = s.activeBook;
+      if (!current) return s;
+
+      // Prevent swapping a box with itself
+      if (
+        source.kind === target.kind &&
+        ((source.kind === 'page' &&
+          target.kind === 'page' &&
+          source.pageId === target.pageId &&
+          source.elementId === target.elementId) ||
+          (source.kind === 'spanned' &&
+            target.kind === 'spanned' &&
+            source.spannedId === target.spannedId))
+      ) {
+        return s;
+      }
+
+      const readPhotoId = (
+        t:
+          | { kind: 'page'; pageId: string; elementId: string }
+          | { kind: 'spanned'; spannedId: string }
+      ): string | null => {
+        if (t.kind === 'spanned') {
+          const sp = current.spannedPhotos.find((x) => x.id === t.spannedId);
+          return sp?.photoId ?? null;
+        }
+        const pg = current.pages.find((p) => p.id === t.pageId);
+        const el = pg?.elements.find((e) => e.id === t.elementId && e.type === 'photo');
+        return el && el.type === 'photo' ? el.photoId : null;
+      };
+
+      const sourcePhotoId = readPhotoId(source);
+      const targetPhotoId = readPhotoId(target);
+      if (!sourcePhotoId) return s;
+
+      const nextState = commitBookMutation(s, (book) => {
+        const nextPages = book.pages.map((p) => {
+          const touchesSource = source.kind === 'page' && source.pageId === p.id;
+          const touchesTarget = target.kind === 'page' && target.pageId === p.id;
+          if (!touchesSource && !touchesTarget) return p;
+          return {
+            ...p,
+            elements: p.elements.map((el) => {
+              if (el.type !== 'photo') return el;
+              if (source.kind === 'page' && p.id === source.pageId && el.id === source.elementId) {
+                return { ...el, photoId: targetPhotoId, zoom: 1, panX: 0, panY: 0, rotation: 0 as const };
+              }
+              if (target.kind === 'page' && p.id === target.pageId && el.id === target.elementId) {
+                return { ...el, photoId: sourcePhotoId, zoom: 1, panX: 0, panY: 0, rotation: 0 as const };
+              }
+              return el;
+            }),
+          };
+        });
+
+        const nextSpanned = book.spannedPhotos.map((sp) => {
+          if (source.kind === 'spanned' && sp.id === source.spannedId) {
+            return { ...sp, photoId: targetPhotoId, zoom: 1, panX: 0, panY: 0, rotation: 0 as const };
+          }
+          if (target.kind === 'spanned' && sp.id === target.spannedId) {
+            return { ...sp, photoId: sourcePhotoId, zoom: 1, panX: 0, panY: 0, rotation: 0 as const };
+          }
+          return sp;
+        });
+
+        return {
+          ...book,
+          pages: nextPages,
+          spannedPhotos: nextSpanned,
+        };
+      });
+
+      if (target.kind === 'page') {
+        return {
+          ...nextState,
+          activePageId: target.pageId,
+          selectedElementId: target.elementId,
+          selectedSpannedId: null,
+        };
+      }
+      return {
+        ...nextState,
+        selectedElementId: null,
+        selectedSpannedId: target.spannedId,
+      };
+    }),
 
   updateElement: (pageId, elementId, updater, skipHistory = false) =>
     set((s) =>

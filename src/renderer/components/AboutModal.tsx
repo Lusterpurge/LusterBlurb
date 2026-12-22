@@ -19,6 +19,7 @@ interface AboutModalProps {
 export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
+  const [showMacGuide, setShowMacGuide] = useState(false);
 
   const handleCheckUpdates = async () => {
     setChecking(true);
@@ -85,14 +86,35 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
             BookSmart workflow — built for archival PDF-to-Book printing on macOS and Windows.
           </p>
 
-          {/* Preliminary GitHub Release Update Checker */}
+          {/* GitHub Release Update Checker */}
           <div className="pt-2 border-t border-stone-100 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-stone-800">
                 Updates (GitHub Releases)
               </span>
-              <span className="text-[10px] text-stone-400">Preliminary</span>
+              <button
+                type="button"
+                onClick={() => setShowMacGuide((v) => !v)}
+                className="text-[11px] font-medium text-amber-800 hover:underline cursor-pointer"
+              >
+                {showMacGuide ? 'Hide macOS Install Guide' : 'macOS First-Launch Help'}
+              </button>
             </div>
+
+            {showMacGuide && (
+              <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 text-[11px] text-stone-700 space-y-1.5 leading-relaxed">
+                <p className="font-semibold text-stone-900">Opening BookSmith on macOS</p>
+                <ol className="list-decimal list-inside space-y-1">
+                  <li>Open the downloaded <code>.dmg</code> and drag <strong>BookSmith</strong> into <strong>Applications</strong>.</li>
+                  <li>
+                    The first time you open it, <strong>Right-Click (or Control-Click)</strong> BookSmith in Applications and choose <strong>Open</strong>.
+                  </li>
+                  <li>
+                    If macOS still says the developer cannot be verified, open <strong>System Settings → Privacy &amp; Security</strong>, scroll down, and click <strong>Open Anyway</strong>.
+                  </li>
+                </ol>
+              </div>
+            )}
 
             <button
               type="button"

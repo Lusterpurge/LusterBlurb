@@ -1,5 +1,97 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.24a] - 2026-12-22
+### Added
+- **Phase 6 — Cross-Platform CI/CD & Packaged App Hardening (`.github/workflows/build.yml`, `package.json`, `photoManager.ts`, `AboutModal.tsx`):**
+  - Added automated GitHub Actions workflow (`.github/workflows/build.yml`) to run typecheck, unit tests, and build **Windows (`.exe` NSIS)** and **macOS (`.dmg` Apple Silicon + Intel)** installers, uploading artifacts on every push to `main` and publishing GitHub Releases automatically on `v*` tags.
+  - Added `asarUnpack` rules in `package.json` for `sharp`, `@img`, `assets/fonts`, bundled demo JPGs, and `photoWorker.js`, and updated `getCompiledWorkerPath()` in `photoManager.ts` to resolve `app.asar.unpacked` cleanly inside packaged builds.
+  - Added `dist`, `dist:win`, and `dist:mac` scripts to `package.json` and a collapsible **macOS First-Launch Gatekeeper Guide** inside `AboutModal.tsx`.
+
+## [0.2.23u] - 2026-12-22
+### Changed & Fixed
+- **Eliminated Zoom-Threshold Canvas Shuttering (`SpreadCanvas.tsx`):**
+  - Attached the canvas `ResizeObserver` to the outer non-scrolling stage wrapper instead of the scrollable viewport so scrollbar appearance/disappearance at intermediate zoom steps can never trigger a resize feedback loop.
+- **Top-Center Auto-Hiding Zoom % Pill (`SpreadCanvas.tsx`):**
+  - Added a top-center zoom pill (`95%`, `120%`, etc.) that appears on zoom changes, resets zoom to `100%` when clicked, houses the zoomed-canvas preview-proxy warning, and auto-hides after 4 seconds.
+- **Clamped Photo Panning at ≥100% Zoom (`editingHelpers.ts`, `SpreadCanvas.tsx`, `pdfExporter.ts`):**
+  - Added `clampPhotoPan()` so panning a photo at `zoom >= 100%` always keeps the photo filling its frame edge-to-edge (no accidental gaps), while `zoom < 100%` still allows free positioning anywhere inside the box.
+- **Smooth Continuous 100% → 95% Photo Zoom (`editingHelpers.ts`, `blurbSpecs.ts`, `pdfExporter.ts`):**
+  - Removed the `coverScale` → `containScale` discontinuity at `zoom = 1.0`, making `coverScale * zoom` continuous across all zoom levels so stepping from `100%` to `95%` shrinks smoothly by exactly `5%` on canvas, DPI meter, and exported PDFs.
+
+## [0.2.22a] - 2026-12-22
+### Added & Fixed
+- **Fixed Bottom-Center Canvas Navigation & Zoom Scroll Fix (`SpreadCanvas.tsx`, `FinalizingWorkspace.tsx`):**
+  - Pinned the `< Prev` / `Next >` pill centered just above the bottom `PageFilmstrip` with **Left Page #** and **Right Page #** fixed on the outside — unaffected by canvas zooming or panning.
+  - Positioned zoomed-canvas warning banners cleanly above the fixed navigation pill.
+  - Replaced `items-center justify-center` on scrollable zoom containers with `m-auto` on the inner spread/cover wrappers in both the Editing Canvas and Full-Res Preview, fixing clipped left-edge horizontal scrolling when zoomed in.
+- **Select-Before-Pan & Drag-to-Swap Photos (`SpreadCanvas.tsx`, `bookStore.ts`, `studioTips.ts`):**
+  - Panning a photo inside its frame now requires clicking to select the photo box first.
+  - Dragging an **unselected** photo onto any other unlocked photo box (single-page or 2-page spanned, same page or across the spread) now swaps the two photos (or moves into an empty frame) with a floating thumbnail ghost and drop-target highlight.
+
+## [0.2.21u] - 2026-12-22
+### Changed
+- **Book Shelf Header Simplification (`LibraryHome.tsx`):**
+  - Kept **My Books** in the header, moved **Open Book Folder…** to a compact outline-only button to the right of **+ Create New Book**, and removed **About & Updates** from the nav bar (now accessible directly by clicking the **BookSmith (beta)** logo).
+- **Dismissible Random Studio Tip Box (`studioTips.ts`, `LibraryHome.tsx`):**
+  - Added a subtle, dismissible tip card below the bookshelf that surfaces random non-obvious BookSmith UI/UX shortcuts from an easy-to-audit `src/renderer/lib/studioTips.ts` list, with a quick button to cycle to another tip.
+
+## [0.2.20a] - 2026-12-22
+### Added & Fixed
+- **BookSmith `(beta)` Subscript Logo (`LibraryHome.tsx`):**
+  - Added a subtle `(beta)` subscript next to the **BookSmith** brand title matching the amber book icon color (`text-amber-700`).
+- **Always Open Books in Editing Phase (`bookStore.ts`):**
+  - Opening or creating a book from the Book Shelf (or closing a book back to the library) now always resets `studioPhase` to `'editing'` so switching books never drops into Finalizing from a previous book's state.
+- **Full-Res Preview Animation Styles & Temporary Dev Dropdown (`styles/index.css`, `FinalizingWorkspace.tsx`):**
+  - Added 5 selectable page-turn animations from very low cost to medium cost (`None`, `Crossfade`, `Book Slide`, `Spine Hinge`, and `3D Paper Flip` with a turning paper-leaf shadow) via a temporary **DEV Turn** dropdown in the preview bar.
+- **Simplified Jump-to-Page Popup & Auto-Centered Active Spread (`FinalizingWorkspace.tsx`, `PageFilmstrip.tsx`):**
+  - Clicking the spread label in Full-Res Preview now cleanly toggles the popup open/closed while keeping the explicit **Strip | Grid** toggle inside the popup header.
+  - Both the Editor bottom `PageFilmstrip` and the Full-Res Preview horizontal Strip popup now automatically scroll to center and highlight the active spread (including when returning from Finalizing on deep pages of large books).
+
+## [0.2.19a] - 2026-12-22
+### Added
+- **Full-Res Preview Page-Flip Animation (`styles/index.css`, `FinalizingWorkspace.tsx`):**
+  - Added a lightweight, GPU-accelerated CSS 3D page-turn animation (`preview-flip-next` / `preview-flip-prev`, respecting `prefers-reduced-motion`) when stepping forward or backward through spreads (also supports Left/Right arrow keys).
+- **2-Mode Quick Page/Spread Jump Popup (`FinalizingWorkspace.tsx`):**
+  - Clicking the spread indicator (`Pages n–m (n / x)`) in the bottom bar opens a horizontal scrolling thumbnail strip; clicking it a second time expands to a vertically scrollable thumbnail grid for rapid jumping across large books; clicking a third time (or `Esc` / outside) closes it.
+- **Synced Editing ↔ Finalizing Active Page (`bookStore.ts`, `FinalizingWorkspace.tsx`):**
+  - Clicking **Back to Editing** now lands directly on the active preview spread (or inspected page), and returning to **Finalizing & Export** restores the last previewed spread automatically. Resets cleanly when closing or switching books.
+
+## [0.2.18a] - 2026-12-22
+### Added & Fixed
+- **Full-Bleed Blurb Trim Extension (`src/main/pdfExporter.ts`):**
+  - Photos and 2-page spanned photos touching any trim edge now automatically extend into Blurb's mandatory `0.125"` bleed zone (including gutter bleed on spans), eliminating blank white borders around full-bleed photos in exported PDFs.
+- **Previous Export Archiving (`src/main/pdfExporter.ts`):**
+  - Re-exporting a book now moves existing PDFs into `exports/previous-exports/<filename>_<timestamp>.pdf` instead of overwriting them.
+- **Spanned Photo DPI Inspection & Alerts (`src/renderer/lib/finalizingHelpers.ts`, `FinalizingWorkspace.tsx`):**
+  - Included 2-page spanned photos in Page-by-Page Check DPI & photo counts (`summarizePageInspection`), surfaced spanned low-DPI/broken/duplicate alerts on both the left and right pages of the spread (`secondaryPageId`).
+- **Full-Res Preview Fit-to-Window & Floating Spread Navigation (`FinalizingWorkspace.tsx`):**
+  - Replaced hardcoded preview scale with dynamic `ResizeObserver` viewport fitting so **"Fit Spread"** fills the window width/height cleanly.
+  - Moved **Prev Spread / Next Spread** out of the bottom bar into a centered floating control bar inside the preview canvas just above the bottom status bar, and added a Blurb bleed specification note.
+
+## [0.2.17a] - 2026-12-22
+### Added & Fixed
+- **Full-Res Preview Spanned Photos (`FinalizingWorkspace.tsx`):**
+  - Rendered 2-page spanned photos (including full-bleed spans, zoom, pan, rotation, borders, corner radius, and drop shadows) in both the Full-Res Print Preview (Tab 1) and the single-page Page-by-Page Inspector (Tab 3).
+- **Book Shelf Cover Thumbnail Fix (`bookIndex.ts`):**
+  - Resolved relative `coverThumbnailSrc` paths stored in `summary.json` into cache-busted `luster-media://` URLs in `listSummaries()` and improved fallback candidate lookup in `extractSummaryFromRawProject()`, ensuring cover images always render accurately on the Book Shelf after editing or exporting.
+- **Copyright Page Edition & Spec Mismatch Preflight Alerts (`finalizingHelpers.ts`, `FinalizingWorkspace.tsx`):**
+  - Added automated preflight warnings when copyright page text lists a different edition (e.g., *"First Edition"* while exporting Edition 2), paper stock, cover type, or book trim size than the current book specifications, with one-click **`Fix →`** navigation to the copyright text box.
+  - Expanded `tests/finalizingStudio.test.ts` to verify all copyright mismatch checks.
+
+## [0.2.16a] - 2026-12-22
+### Added & Fixed
+- **PDF Export Freeze / OOM Fix for Large Books (`src/main/pdfExporter.ts`):**
+  - Replaced lossless 300 DPI PNG alpha-masking for rounded photo corners (which caused 2.3+ GB RAM spikes and main-thread freezes on 160-page / 234-photo books) with native **PDF vector cubic-Bezier clipping paths** and **concentric vector rounded borders** over crisp 300 DPI sRGB JPEGs.
+  - Optimized `renderPhotoToJpegBuffer` to a single-pass `sharp` extract→resize pipeline (avoiding 3× image re-decoding and giant zoomed intermediate buffers) and added per-page event-loop yielding (`setImmediate`).
+  - Saved PDFs with `useObjectStreams: false` for broad Blurb print-RIP compatibility.
+- **Bundled OFL TrueType Font Embedding (`assets/fonts/`, `src/main/pdfExporter.ts`):**
+  - Bundled all 19 SIL Open Font License `.ttf` font files for BookSmith's 8 studio typography families (`Fraunces`, `Plus Jakarta Sans`, `Lora`, `Playfair Display`, `Cormorant Garamond`, `DM Sans`, `Caveat`, `JetBrains Mono`) and lazy-embedded them as subsetted TrueType fonts (`/FontFile2`) with OS system-font TTF fallback so every exported PDF meets Blurb's mandatory font-embedding rules.
+- **Self-Contained Built-In Demo & Sample Photos (`src/main/bundledAssets.ts`, `src/main/saveQueue.ts`, `src/main/pdfExporter.ts`):**
+  - Built-in demo books (such as *Pacific Light*) and sample-pack photos are now automatically copied into `Documents/PhotoBooks/<Book>/photos/` on load, save, and export, rewriting their URLs to portable relative `photos/<filename>` paths so photos never go missing in exported PDFs.
+- **Live PDF Export Progress & Error Reporting (`main.ts`, `preload.ts`, `lusterClient.ts`, `FinalizingWorkspace.tsx`):**
+  - Added real-time `luster:pdfExportProgress` streaming with a progress bar (`Exporting Page X/Y…`) and explicit red error alerts in the Finalizing Studio.
+  - Expanded `tests/pdfExporter.test.ts` to verify bundled demo photo copying, `/FontFile2` font embedding, `/DCTDecode` JPEG embedding, and progress events.
+
 ## [0.2.15a] - 2026-12-21
 ### Added & Fixed
 - **Overflow Photo Memory (`uiTypes.ts`, `templateRegistry.ts`, `bookStore.ts`):**

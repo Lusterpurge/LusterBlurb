@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Eye,
   ClipboardCheck,
@@ -17,6 +17,9 @@ import {
   Check,
   Award,
   Sparkles,
+  LayoutGrid,
+  GalleryHorizontal,
+  X,
 } from 'lucide-react';
 import type { BookPage, MarginPosition, PhotoAsset } from '../uiTypes';
 import {
@@ -40,14 +43,17 @@ import {
   collectUnifiedAlerts,
   summarizePageInspection,
 } from '../lib/finalizingHelpers';
-import { ExportResult, lusterClient } from '../client/lusterClient';
+import { ExportResult, lusterClient, type PdfExportProgress } from '../client/lusterClient';
 import { useBookStore } from '../store/bookStore';
 
 type FinalizingTab = 'preview' | 'specs' | 'pages' | 'proofread' | 'export';
+type PreviewFlipAnim = 'none' | 'crossfade' | 'slide' | 'hinge' | 'paper-curl';
 
 export const FinalizingWorkspace: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
   const setStudioPhase = useBookStore((s) => s.setStudioPhase);
+  const finalizingPreviewSpreadIndex = useBookStore((s) => s.finalizingPreviewSpreadIndex);
+  const setFinalizingPreviewSpreadIndex = useBookStore((s) => s.setFinalizingPreviewSpreadIndex);
   const openCreationDialog = useBookStore((s) => s.openCreationDialog);
   const setActiveSpread = useBookStore((s) => s.setActiveSpread);
   const selectElement = useBookStore((s) => s.selectElement);
@@ -57,7 +63,17 @@ export const FinalizingWorkspace: React.FC = () => {
   const publishEdition = useBookStore((s) => s.publishEdition);
 
   const [activeTab, setActiveTab] = useState<FinalizingTab>('preview');
-  const [previewSpreadIdx, setPreviewSpreadIdx] = useState<number>(-1); // Start on Cover
+  const [previewSpreadIdx, setPreviewSpreadIdxState] = useState<number>(
+    finalizingPreviewSpreadIndex ?? -1
+  );
+  const [flipState, setFlipState] = useState<{ dir: 'next' | 'prev' | null; seq: number }>({
+    dir: null,
+    seq: 0,
+  });
+  const [flipAnim, setFlipAnim] = useState<PreviewFlipAnim>('paper-curl');
+  const [spreadPickerOpen, setSpreadPickerOpen] = useState<boolean>(false);
+  const [spreadPickerView, setSpreadPickerView] = useState<'strip' | 'grid'>('strip');
+  const activeStripItemRef = useRef<HTMLButtonElement | null>(null);
   const [previewZoom, setPreviewZoom] = useState<'fit' | 'actual'>('fit');
   const [inspectPageIndex, setInspectPageIndex] = useState<number>(0);
   const [reviewedPageIds, setReviewedPageIds] = useState<Record<string, boolean>>({});
@@ -69,8 +85,37 @@ export const FinalizingWorkspace: React.FC = () => {
     Boolean(activeBook?.coverOverride.enabled)
   );
   const [exporting, setExporting] = useState<boolean>(false);
+  const [exportProgress, setExportProgress] = useState<PdfExportProgress | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [exportResult, setExportResult] = useState<ExportResult | null>(null);
   const [publishedEditionNum, setPublishedEditionNum] = useState<number | null>(null);
+  const previewContainerRef = useRef<HTMLDivElement | null>(null);
+  const [previewViewport, setPreviewViewport] = useState<{ width: number; height: number }>({
+    width: 1100,
+    height: 680,
+  });
+
+  useEffect(() => {
+    return lusterClient.onPdfExportProgress((progress) => {
+      setExportProgress(progress);
+    });
+  }, []);
+
+  useEffect(() => {
+    const el = previewContainerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setPreviewViewport({ width: rect.width, height: rect.height });
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeTab]);
 
   const photoMap = useMemo(
     () => new Map<string, PhotoAsset>((activeBook?.photos ?? []).map((p) => [p.id, p])),
@@ -82,9 +127,18 @@ export const FinalizingWorkspace: React.FC = () => {
     [activeBook]
   );
 
+  const nextEditionTarget = activeBook
+    ? markAsEdition
+      ? (activeBook.latestEditionNumber ?? 0) + 1
+      : activeBook.latestEditionNumber || 1
+    : 1;
+
   const alerts = useMemo(
-    () => (activeBook ? collectUnifiedAlerts(activeBook) : []),
-    [activeBook]
+    () =>
+      activeBook
+        ? collectUnifiedAlerts(activeBook, { targetEditionNumber: nextEditionTarget })
+        : [],
+    [activeBook, nextEditionTarget]
   );
 
   const proofreadEntries = useMemo(
@@ -122,7 +176,8 @@ export const FinalizingWorkspace: React.FC = () => {
     page: BookPage | null,
     side: 'left' | 'right',
     pageNumber: number | null,
-    ppi: number
+    ppi: number,
+    includeSpannedSlice = false
   ) => {
     const pageW = format.trimWidthIn * ppi;
     const pageH = format.trimHeightIn * ppi;
@@ -363,6 +418,99 @@ export const FinalizingWorkspace: React.FC = () => {
           );
         })}
 
+        {/* Optional single-page slice of 2-page spanned photos (used in Page-by-Page inspection) */}
+        {includeSpannedSlice &&
+          (activeBook.spannedPhotos ?? [])
+            .filter((sp) => sp.leftPageId === page.id || sp.rightPageId === page.id)
+            .map((span) => {
+              const photo = span.photoId ? photoMap.get(span.photoId) : null;
+              if (!photo) return null;
+              const isRightHalf = span.rightPageId === page.id;
+              const widthPx = span.rect.width * ppi;
+              const heightPx = span.rect.height * ppi;
+              const leftPx = (span.rect.x - (isRightHalf ? format.trimWidthIn : 0)) * ppi;
+              const topPx = span.rect.y * ppi;
+              const borderPxNum = span.borderWidthIn > 0 ? Math.max(1, span.borderWidthIn * ppi) : 0;
+              const radiusPxNum = span.cornerRadiusIn ? span.cornerRadiusIn * ppi : 0;
+              const outerRadiusPx = radiusPxNum > 0 ? `${radiusPxNum}px` : undefined;
+              const innerRadiusPx =
+                radiusPxNum > 0 ? `${Math.max(0, radiusPxNum - borderPxNum)}px` : undefined;
+              const shadowCss =
+                span.shadow === 'lifted'
+                  ? '0 10px 22px -4px rgba(28, 25, 23, 0.35)'
+                  : span.shadow === 'soft'
+                  ? '0 4px 12px -2px rgba(28, 25, 23, 0.22)'
+                  : undefined;
+
+              const geom = computeVisiblePhotoGeometry(
+                widthPx,
+                heightPx,
+                photo.widthPx,
+                photo.heightPx,
+                span.zoom,
+                span.panX,
+                span.panY,
+                span.rotation
+              );
+              if (!geom.hasVisibleArea) return null;
+
+              return (
+                <div
+                  key={`span-slice-${span.id}`}
+                  style={{ left: leftPx, top: topPx, width: widthPx, height: heightPx }}
+                  className="absolute z-15 pointer-events-none"
+                >
+                  <div
+                    style={{
+                      left: geom.visibleLeft,
+                      top: geom.visibleTop,
+                      width: geom.visibleWidth,
+                      height: geom.visibleHeight,
+                      borderRadius: outerRadiusPx,
+                      borderWidth: borderPxNum > 0 ? `${borderPxNum}px` : undefined,
+                      borderColor: borderPxNum > 0 ? span.borderColor : undefined,
+                      borderStyle: borderPxNum > 0 ? 'solid' : undefined,
+                      backgroundColor: borderPxNum > 0 ? span.borderColor : undefined,
+                      boxShadow: shadowCss,
+                    }}
+                    className="absolute box-border"
+                  >
+                    <div
+                      className="w-full h-full overflow-hidden relative"
+                      style={{ borderRadius: innerRadiusPx }}
+                    >
+                      <img
+                        src={photo.src}
+                        alt={photo.filename}
+                        className="absolute max-w-none"
+                        style={{
+                          left: geom.imgLeft - borderPxNum,
+                          top: geom.imgTop - borderPxNum,
+                          width:
+                            Math.abs(span.rotation % 180) === 90 ? geom.imgHeight : geom.imgWidth,
+                          height:
+                            Math.abs(span.rotation % 180) === 90 ? geom.imgWidth : geom.imgHeight,
+                          transform:
+                            span.rotation !== 0
+                              ? `translate(${
+                                  Math.abs(span.rotation % 180) === 90
+                                    ? (geom.imgWidth - geom.imgHeight) / 2
+                                    : 0
+                                }px, ${
+                                  Math.abs(span.rotation % 180) === 90
+                                    ? (geom.imgHeight - geom.imgWidth) / 2
+                                    : 0
+                                }px) rotate(${span.rotation}deg)`
+                              : undefined,
+                          transformOrigin: 'center center',
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
         {/* Page Number */}
         {page.pageNumber.visible && pageNumber !== null && (
           <div
@@ -583,6 +731,14 @@ export const FinalizingWorkspace: React.FC = () => {
 
   const handleExport = async () => {
     setExporting(true);
+    setExportError(null);
+    setExportResult(null);
+    setExportProgress({
+      stage: 'preparing',
+      current: 0,
+      total: activeBook.pages.length,
+      message: `Preparing "${activeBook.title}"…`,
+    });
     setPublishedEditionNum(null);
     try {
       if (markAsEdition) {
@@ -593,6 +749,10 @@ export const FinalizingWorkspace: React.FC = () => {
       }
       const res = await lusterClient.exportBlurbPackage(activeBook);
       setExportResult(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setExportError(msg || 'An unexpected error occurred while exporting PDFs.');
+      void lusterClient.logError(`PDF Export failed: ${msg}`, err instanceof Error ? err.stack : undefined);
     } finally {
       setExporting(false);
     }
@@ -607,10 +767,202 @@ export const FinalizingWorkspace: React.FC = () => {
     ? summarizePageInspection(activeBook, inspectedPage, alerts)
     : null;
   const inspectedPageAlerts = inspectedPage
-    ? alerts.filter((a) => a.pageId === inspectedPage.id)
+    ? alerts.filter((a) => a.pageId === inspectedPage.id || a.secondaryPageId === inspectedPage.id)
     : [];
 
   const activeProofEntry = proofreadEntries[proofreadIndex] ?? null;
+
+  const navigatePreviewSpread = (targetIndex: number) => {
+    const curPos = spreads.findIndex((s) => s.index === previewSpreadIdx);
+    const nextPos = spreads.findIndex((s) => s.index === targetIndex);
+    const dir: 'next' | 'prev' | null =
+      curPos >= 0 && nextPos >= 0 && nextPos !== curPos
+        ? nextPos > curPos
+          ? 'next'
+          : 'prev'
+        : null;
+    setPreviewSpreadIdxState(targetIndex);
+    setFinalizingPreviewSpreadIndex(targetIndex);
+    if (dir) {
+      setFlipState((prev) => ({ dir, seq: prev.seq + 1 }));
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'preview') {
+      setSpreadPickerOpen(false);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'Escape' && spreadPickerOpen) {
+        setSpreadPickerOpen(false);
+        return;
+      }
+      const pos = spreads.findIndex((s) => s.index === previewSpreadIdx);
+      if (e.key === 'ArrowRight' && pos >= 0 && pos < spreads.length - 1) {
+        e.preventDefault();
+        navigatePreviewSpread(spreads[pos + 1].index);
+      } else if (e.key === 'ArrowLeft' && pos > 0) {
+        e.preventDefault();
+        navigatePreviewSpread(spreads[pos - 1].index);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, previewSpreadIdx, spreads, spreadPickerOpen]);
+
+  // Center the active spread inside the horizontal jump-to-page strip when opened
+  useEffect(() => {
+    if (spreadPickerOpen && spreadPickerView === 'strip' && activeStripItemRef.current) {
+      activeStripItemRef.current.scrollIntoView({
+        inline: 'center',
+        block: 'nearest',
+        behavior: 'auto',
+      });
+    }
+  }, [spreadPickerOpen, spreadPickerView, previewSpreadIdx]);
+
+  const handleBackToEditing = () => {
+    const targetSpreadIndex =
+      activeTab === 'pages' && inspectedPage
+        ? findSpreadIndexForPage(activeBook.pages, inspectedPage.id)
+        : currentPreviewSpread?.index ?? -1;
+    setFinalizingPreviewSpreadIndex(currentPreviewSpread?.index ?? previewSpreadIdx);
+    setActiveSpread(
+      targetSpreadIndex,
+      activeTab === 'pages' && inspectedPage ? inspectedPage.id : undefined
+    );
+    setStudioPhase('editing');
+  };
+
+  const renderSpreadMiniThumb = (sp: (typeof spreads)[number], compact = false) => {
+    const thumbH = compact ? 52 : 68;
+    const aspect = format.trimWidthIn / format.trimHeightIn;
+    const singleW = Math.round(thumbH * aspect);
+    const thumbW = sp.kind === 'cover' ? Math.round(singleW * 2) : singleW * 2;
+    const frontPhoto = activeBook.cover.frontPhotoId
+      ? photoMap.get(activeBook.cover.frontPhotoId)
+      : null;
+
+    if (sp.kind === 'cover') {
+      return (
+        <div
+          style={{
+            width: thumbW,
+            height: thumbH,
+            backgroundColor: activeBook.cover.backgroundColor || theme.coverBg,
+          }}
+          className="relative rounded-[2px] overflow-hidden border border-stone-300/80 flex shrink-0"
+        >
+          <div className="w-1/2 h-full border-r border-white/20 flex items-center justify-center">
+            <span className="text-[7px] uppercase tracking-wider text-white/60">Back</span>
+          </div>
+          <div className="w-1/2 h-full relative overflow-hidden flex items-end justify-center p-1">
+            {frontPhoto && (
+              <img
+                src={frontPhoto.thumbnailSrc || frontPhoto.src}
+                alt=""
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+            )}
+            <span className="relative z-10 text-[7px] font-semibold text-white bg-black/50 px-1 rounded truncate max-w-full">
+              {activeBook.title}
+            </span>
+          </div>
+        </div>
+      );
+    }
+
+    const renderMiniPage = (pg: BookPage | null) => {
+      if (!pg) {
+        return <div style={{ width: singleW, height: thumbH }} className="bg-stone-200/80" />;
+      }
+      const bgColor =
+        pg.background.mode === 'solid' || pg.background.mode === 'texture'
+          ? pg.background.color || theme.pageBg
+          : theme.pageBg;
+      return (
+        <div
+          style={{ width: singleW, height: thumbH, backgroundColor: bgColor }}
+          className="relative overflow-hidden"
+        >
+          {pg.elements.map((el) => {
+            if (el.type === 'photo' && el.photoId) {
+              const ph = photoMap.get(el.photoId);
+              if (!ph) return null;
+              return (
+                <img
+                  key={el.id}
+                  src={ph.thumbnailSrc || ph.src}
+                  alt=""
+                  style={{
+                    left: `${(el.rect.x / format.trimWidthIn) * 100}%`,
+                    top: `${(el.rect.y / format.trimHeightIn) * 100}%`,
+                    width: `${(el.rect.width / format.trimWidthIn) * 100}%`,
+                    height: `${(el.rect.height / format.trimHeightIn) * 100}%`,
+                  }}
+                  className="absolute object-cover"
+                />
+              );
+            }
+            if (el.type === 'text' && el.content.trim()) {
+              return (
+                <div
+                  key={el.id}
+                  style={{
+                    left: `${(el.rect.x / format.trimWidthIn) * 100}%`,
+                    top: `${(el.rect.y / format.trimHeightIn) * 100}%`,
+                    width: `${(el.rect.width / format.trimWidthIn) * 100}%`,
+                    height: `${Math.max(4, (el.rect.height / format.trimHeightIn) * 100)}%`,
+                  }}
+                  className="absolute bg-stone-400/35 rounded-[1px]"
+                />
+              );
+            }
+            return null;
+          })}
+        </div>
+      );
+    };
+
+    const spanOverlays =
+      sp.leftPage && sp.rightPage
+        ? (activeBook.spannedPhotos ?? []).filter(
+            (s) => s.leftPageId === sp.leftPage?.id && s.rightPageId === sp.rightPage?.id
+          )
+        : [];
+
+    return (
+      <div
+        style={{ width: thumbW, height: thumbH }}
+        className="relative flex rounded-[2px] overflow-hidden border border-stone-300/80 bg-white shrink-0"
+      >
+        {renderMiniPage(sp.leftPage)}
+        <div className="w-px h-full bg-stone-300/70 shrink-0" />
+        {renderMiniPage(sp.rightPage)}
+        {spanOverlays.map((span) => {
+          const ph = span.photoId ? photoMap.get(span.photoId) : null;
+          if (!ph) return null;
+          return (
+            <img
+              key={span.id}
+              src={ph.thumbnailSrc || ph.src}
+              alt=""
+              style={{
+                left: `${(span.rect.x / (format.trimWidthIn * 2)) * 100}%`,
+                top: `${(span.rect.y / format.trimHeightIn) * 100}%`,
+                width: `${(span.rect.width / (format.trimWidthIn * 2)) * 100}%`,
+                height: `${(span.rect.height / format.trimHeightIn) * 100}%`,
+              }}
+              className="absolute object-cover"
+            />
+          );
+        })}
+      </div>
+    );
+  };
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-stone-100 overflow-hidden">
@@ -660,7 +1012,7 @@ export const FinalizingWorkspace: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setStudioPhase('editing')}
+          onClick={handleBackToEditing}
           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-700 cursor-pointer shrink-0"
         >
           <ChevronLeft className="w-3.5 h-3.5" />
@@ -676,89 +1028,425 @@ export const FinalizingWorkspace: React.FC = () => {
               <strong>True Full-Resolution Print Preview</strong> — rendering original full-res
               photos with all editing guides and UI chrome hidden.
             </span>
-            <div className="inline-flex items-center gap-1 bg-stone-200/70 p-0.5 rounded-lg">
-              <button
-                type="button"
-                onClick={() => setPreviewZoom('fit')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
-                  previewZoom === 'fit' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
-                }`}
-              >
-                <Minimize2 className="w-3 h-3" /> Fit Spread
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewZoom('actual')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
-                  previewZoom === 'actual' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
-                }`}
-              >
-                <Maximize2 className="w-3 h-3" /> Close-Up (150%)
-              </button>
+            <div className="flex items-center gap-3">
+              {/* Temporary Dev Dropdown for comparing page-turn animation styles */}
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-500">
+                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">
+                  DEV
+                </span>
+                <span>Turn:</span>
+                <select
+                  value={flipAnim}
+                  onChange={(e) => setFlipAnim(e.target.value as PreviewFlipAnim)}
+                  className="px-2 py-1 rounded-md border border-stone-300 bg-white text-[11px] text-stone-800 focus:outline-none focus:border-amber-600 cursor-pointer"
+                >
+                  <option value="none">None (Instant)</option>
+                  <option value="crossfade">Crossfade (Very Low)</option>
+                  <option value="slide">Book Slide (Low)</option>
+                  <option value="hinge">Spine Hinge (Low-Med)</option>
+                  <option value="paper-curl">3D Paper Flip (Medium)</option>
+                </select>
+              </label>
+
+              <div className="inline-flex items-center gap-1 bg-stone-200/70 p-0.5 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setPreviewZoom('fit')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
+                    previewZoom === 'fit' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
+                  }`}
+                >
+                  <Minimize2 className="w-3 h-3" /> Fit Spread
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewZoom('actual')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
+                    previewZoom === 'actual' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
+                  }`}
+                >
+                  <Maximize2 className="w-3 h-3" /> Close-Up (150%)
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className="flex-1 overflow-auto studio-scroll flex items-center justify-center p-8 bg-stone-200/60">
-            {(() => {
-              const basePpi = currentPreviewSpread.kind === 'cover' ? 42 : 52;
-              const ppi = previewZoom === 'actual' ? Math.round(basePpi * 1.55) : basePpi;
-              if (currentPreviewSpread.kind === 'cover') {
-                return renderCleanCover(ppi);
-              }
-              return (
-                <div className="relative flex book-spread-shadow rounded-[2px] bg-white">
-                  {renderCleanFullResPage(
-                    currentPreviewSpread.leftPage,
-                    'left',
-                    currentPreviewSpread.leftPageNumber,
-                    ppi
-                  )}
-                  {renderCleanFullResPage(
-                    currentPreviewSpread.rightPage,
-                    'right',
-                    currentPreviewSpread.rightPageNumber,
-                    ppi
+          <div className="relative flex-1 min-h-0 flex flex-col bg-stone-200/60 overflow-hidden">
+            <div
+              ref={previewContainerRef}
+              className="flex-1 overflow-auto studio-scroll flex p-8 pb-20"
+            >
+              {(() => {
+                const targetWIn =
+                  currentPreviewSpread.kind === 'cover'
+                    ? coverDims.totalWidthIn
+                    : format.trimWidthIn * 2;
+                const targetHIn =
+                  currentPreviewSpread.kind === 'cover'
+                    ? coverDims.heightIn
+                    : format.trimHeightIn;
+                const availW = Math.max(320, previewViewport.width - 72);
+                const availH = Math.max(240, previewViewport.height - 112);
+                const fitPpi = Math.max(
+                  24,
+                  Math.min(180, Math.min(availW / targetWIn, availH / targetHIn))
+                );
+                const ppi = previewZoom === 'actual' ? Math.round(fitPpi * 1.5) : fitPpi;
+
+                const flipClass =
+                  !flipState.dir || flipAnim === 'none' || flipAnim === 'paper-curl'
+                    ? flipState.dir && flipAnim === 'paper-curl'
+                      ? 'preview-anim-crossfade-next'
+                      : ''
+                    : `preview-anim-${flipAnim}-${flipState.dir}`;
+
+                const renderPaperLeafOverlay = () => {
+                  if (flipAnim !== 'paper-curl' || !flipState.dir) return null;
+                  const isNext = flipState.dir === 'next';
+                  return (
+                    <div
+                      key={`leaf-${flipState.seq}`}
+                      className={`pointer-events-none absolute top-0 bottom-0 w-1/2 z-30 ${
+                        isNext
+                          ? 'left-1/2 preview-leaf-overlay-next'
+                          : 'left-0 preview-leaf-overlay-prev'
+                      }`}
+                      style={{
+                        background: isNext
+                          ? 'linear-gradient(to right, rgba(235,230,222,0.95) 0%, rgba(253,252,250,0.98) 18%, rgba(245,241,234,0.94) 100%)'
+                          : 'linear-gradient(to left, rgba(235,230,222,0.95) 0%, rgba(253,252,250,0.98) 18%, rgba(245,241,234,0.94) 100%)',
+                        backfaceVisibility: 'visible',
+                      }}
+                    />
+                  );
+                };
+
+                if (currentPreviewSpread.kind === 'cover') {
+                  return (
+                    <div key={`flip-${flipState.seq}`} className={`relative m-auto shrink-0 ${flipClass}`}>
+                      {renderCleanCover(ppi)}
+                      {renderPaperLeafOverlay()}
+                    </div>
+                  );
+                }
+
+                const spreadSpannedPhotos =
+                  currentPreviewSpread.leftPage && currentPreviewSpread.rightPage
+                    ? (activeBook.spannedPhotos ?? []).filter(
+                        (sp) =>
+                          sp.leftPageId === currentPreviewSpread.leftPage?.id &&
+                          sp.rightPageId === currentPreviewSpread.rightPage?.id
+                      )
+                    : [];
+
+                return (
+                  <div
+                    key={`flip-${flipState.seq}`}
+                    className={`relative flex m-auto book-spread-shadow rounded-[2px] bg-white overflow-hidden shrink-0 ${flipClass}`}
+                  >
+                    {renderPaperLeafOverlay()}
+                    {renderCleanFullResPage(
+                      currentPreviewSpread.leftPage,
+                      'left',
+                      currentPreviewSpread.leftPageNumber,
+                      ppi
+                    )}
+                    {renderCleanFullResPage(
+                      currentPreviewSpread.rightPage,
+                      'right',
+                      currentPreviewSpread.rightPageNumber,
+                      ppi
+                    )}
+
+                    {/* Chrome-Free Full-Res 2-Page Spanned Photos Overlay */}
+                    {spreadSpannedPhotos.map((span) => {
+                      const photo = span.photoId ? photoMap.get(span.photoId) : null;
+                      if (!photo) return null;
+                      const leftPx = span.rect.x * ppi;
+                      const topPx = span.rect.y * ppi;
+                      const widthPx = span.rect.width * ppi;
+                      const heightPx = span.rect.height * ppi;
+                      const borderPxNum =
+                        span.borderWidthIn > 0 ? Math.max(1, span.borderWidthIn * ppi) : 0;
+                      const radiusPxNum = span.cornerRadiusIn ? span.cornerRadiusIn * ppi : 0;
+                      const outerRadiusPx = radiusPxNum > 0 ? `${radiusPxNum}px` : undefined;
+                      const innerRadiusPx =
+                        radiusPxNum > 0 ? `${Math.max(0, radiusPxNum - borderPxNum)}px` : undefined;
+                      const shadowCss =
+                        span.shadow === 'lifted'
+                          ? '0 10px 22px -4px rgba(28, 25, 23, 0.35)'
+                          : span.shadow === 'soft'
+                          ? '0 4px 12px -2px rgba(28, 25, 23, 0.22)'
+                          : undefined;
+
+                      const geom = computeVisiblePhotoGeometry(
+                        widthPx,
+                        heightPx,
+                        photo.widthPx,
+                        photo.heightPx,
+                        span.zoom,
+                        span.panX,
+                        span.panY,
+                        span.rotation
+                      );
+                      if (!geom.hasVisibleArea) return null;
+
+                      return (
+                        <div
+                          key={span.id}
+                          style={{ left: leftPx, top: topPx, width: widthPx, height: heightPx }}
+                          className="absolute z-15 pointer-events-none"
+                        >
+                          <div
+                            style={{
+                              left: geom.visibleLeft,
+                              top: geom.visibleTop,
+                              width: geom.visibleWidth,
+                              height: geom.visibleHeight,
+                              borderRadius: outerRadiusPx,
+                              borderWidth: borderPxNum > 0 ? `${borderPxNum}px` : undefined,
+                              borderColor: borderPxNum > 0 ? span.borderColor : undefined,
+                              borderStyle: borderPxNum > 0 ? 'solid' : undefined,
+                              backgroundColor: borderPxNum > 0 ? span.borderColor : undefined,
+                              boxShadow: shadowCss,
+                            }}
+                            className="absolute box-border"
+                          >
+                            <div
+                              className="w-full h-full overflow-hidden relative"
+                              style={{ borderRadius: innerRadiusPx }}
+                            >
+                              <img
+                                src={photo.src}
+                                alt={photo.filename}
+                                className="absolute max-w-none"
+                                style={{
+                                  left: geom.imgLeft - borderPxNum,
+                                  top: geom.imgTop - borderPxNum,
+                                  width:
+                                    Math.abs(span.rotation % 180) === 90
+                                      ? geom.imgHeight
+                                      : geom.imgWidth,
+                                  height:
+                                    Math.abs(span.rotation % 180) === 90
+                                      ? geom.imgWidth
+                                      : geom.imgHeight,
+                                  transform:
+                                    span.rotation !== 0
+                                      ? `translate(${
+                                          Math.abs(span.rotation % 180) === 90
+                                            ? (geom.imgWidth - geom.imgHeight) / 2
+                                            : 0
+                                        }px, ${
+                                          Math.abs(span.rotation % 180) === 90
+                                            ? (geom.imgHeight - geom.imgWidth) / 2
+                                            : 0
+                                        }px) rotate(${span.rotation}deg)`
+                                      : undefined,
+                                  transformOrigin: 'center center',
+                                }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Centered Prev / Next Spread Navigation inside the Preview Area */}
+            <div className="pointer-events-none absolute inset-x-0 bottom-3.5 flex justify-center z-30">
+              <div className="pointer-events-auto inline-flex items-center gap-1.5 px-2 py-1.5 rounded-full bg-white/95 backdrop-blur-xs border border-stone-300 shadow-md">
+                <button
+                  type="button"
+                  disabled={currentPreviewPos <= 0}
+                  onClick={() => navigatePreviewSpread(spreads[currentPreviewPos - 1].index)}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full hover:bg-stone-100 disabled:opacity-35 text-xs font-medium text-stone-800 cursor-pointer transition-colors"
+                >
+                  <ChevronLeft className="w-4 h-4" /> Prev Spread
+                </button>
+                <div className="w-px h-4 bg-stone-200" />
+                <button
+                  type="button"
+                  disabled={currentPreviewPos >= spreads.length - 1}
+                  onClick={() => navigatePreviewSpread(spreads[currentPreviewPos + 1].index)}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full hover:bg-stone-100 disabled:opacity-35 text-xs font-medium text-stone-800 cursor-pointer transition-colors"
+                >
+                  Next Spread <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Quick Spread Jump Popup with Strip / Grid Toggle */}
+            {spreadPickerOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-35"
+                  onClick={() => setSpreadPickerOpen(false)}
+                />
+                <div
+                  className={`absolute left-1/2 -translate-x-1/2 bottom-16 z-40 bg-white/98 backdrop-blur-sm border border-stone-300 rounded-2xl shadow-2xl flex flex-col overflow-hidden ${
+                    spreadPickerView === 'strip'
+                      ? 'w-[min(92vw,980px)] max-h-44'
+                      : 'w-[min(92vw,980px)] max-h-[65vh]'
+                  }`}
+                >
+                  <div className="px-3.5 py-2 border-b border-stone-200 bg-stone-50 flex items-center justify-between gap-2 shrink-0">
+                    <span className="text-[11px] font-semibold text-stone-700">
+                      Jump to Page / Spread ({spreads.length} views)
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setSpreadPickerView('strip')}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
+                          spreadPickerView === 'strip'
+                            ? 'bg-amber-700 text-white'
+                            : 'text-stone-600 hover:bg-stone-200/70'
+                        }`}
+                      >
+                        <GalleryHorizontal className="w-3 h-3" /> Strip
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSpreadPickerView('grid')}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
+                          spreadPickerView === 'grid'
+                            ? 'bg-amber-700 text-white'
+                            : 'text-stone-600 hover:bg-stone-200/70'
+                        }`}
+                      >
+                        <LayoutGrid className="w-3 h-3" /> Grid
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSpreadPickerOpen(false)}
+                        className="p-1 rounded hover:bg-stone-200/70 text-stone-500 cursor-pointer ml-1"
+                        title="Close"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {spreadPickerView === 'strip' ? (
+                    <div className="flex items-center gap-2.5 p-3 overflow-x-auto studio-scroll">
+                      {spreads.map((sp) => {
+                        const isActive = sp.index === currentPreviewSpread.index;
+                        const label =
+                          sp.kind === 'cover'
+                            ? 'Cover'
+                            : sp.kind === 'single-right'
+                            ? 'Pg 1'
+                            : sp.kind === 'single-left'
+                            ? `Pg ${sp.leftPageNumber}`
+                            : `${sp.leftPageNumber}–${sp.rightPageNumber}`;
+                        return (
+                          <button
+                            key={sp.index}
+                            ref={isActive ? activeStripItemRef : undefined}
+                            type="button"
+                            onClick={() => {
+                              navigatePreviewSpread(sp.index);
+                              setSpreadPickerOpen(false);
+                            }}
+                            className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                              isActive
+                                ? 'border-amber-600 bg-amber-50 ring-1 ring-amber-500/40'
+                                : 'border-stone-200 hover:border-amber-400 hover:bg-stone-50'
+                            }`}
+                          >
+                            {renderSpreadMiniThumb(sp, true)}
+                            <span
+                              className={`text-[10px] font-mono-tabular ${
+                                isActive ? 'font-bold text-amber-900' : 'text-stone-600'
+                              }`}
+                            >
+                              {label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="p-3.5 overflow-y-auto studio-scroll grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                      {spreads.map((sp) => {
+                        const isActive = sp.index === currentPreviewSpread.index;
+                        const label =
+                          sp.kind === 'cover'
+                            ? 'Wraparound Cover'
+                            : sp.kind === 'single-right'
+                            ? 'Page 1'
+                            : sp.kind === 'single-left'
+                            ? `Page ${sp.leftPageNumber}`
+                            : `Pages ${sp.leftPageNumber}–${sp.rightPageNumber}`;
+                        return (
+                          <button
+                            key={sp.index}
+                            type="button"
+                            onClick={() => {
+                              navigatePreviewSpread(sp.index);
+                              setSpreadPickerOpen(false);
+                            }}
+                            className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border transition-colors cursor-pointer ${
+                              isActive
+                                ? 'border-amber-600 bg-amber-50 ring-1 ring-amber-500/40'
+                                : 'border-stone-200 hover:border-amber-400 hover:bg-stone-50'
+                            }`}
+                          >
+                            {renderSpreadMiniThumb(sp, false)}
+                            <span
+                              className={`text-[11px] font-mono-tabular ${
+                                isActive ? 'font-bold text-amber-900' : 'text-stone-700'
+                              }`}
+                            >
+                              {label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
-              );
-            })()}
+              </>
+            )}
           </div>
 
-          {/* Bottom Preview Navigation */}
-          <div className="px-5 py-3 bg-white border-t border-stone-200 flex items-center justify-between gap-4 shrink-0">
-            <button
-              type="button"
-              disabled={currentPreviewPos <= 0}
-              onClick={() => setPreviewSpreadIdx(spreads[currentPreviewPos - 1].index)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-40 text-xs font-medium cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" /> Prev Spread
-            </button>
-
-            <div className="flex items-center gap-2 text-xs text-stone-600 font-mono-tabular">
-              <span>
-                {currentPreviewSpread.kind === 'cover'
-                  ? 'Wraparound Cover'
-                  : currentPreviewSpread.kind === 'single-right'
-                  ? 'Page 1'
-                  : currentPreviewSpread.kind === 'single-left'
-                  ? `Page ${currentPreviewSpread.leftPageNumber}`
-                  : `Pages ${currentPreviewSpread.leftPageNumber}–${currentPreviewSpread.rightPageNumber}`}
-              </span>
-              <span className="text-stone-400">
-                ({currentPreviewPos + 1} / {spreads.length})
-              </span>
+          {/* Bottom Preview Status & Action Bar */}
+          <div className="px-5 py-3 bg-white border-t border-stone-200 grid grid-cols-3 items-center gap-4 shrink-0">
+            <div className="text-[11px] text-stone-400">
+              Includes {format.bleedIn}" Blurb trim bleed on exported full-bleed photos
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center justify-center">
               <button
                 type="button"
-                disabled={currentPreviewPos >= spreads.length - 1}
-                onClick={() => setPreviewSpreadIdx(spreads[currentPreviewPos + 1].index)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-40 text-xs font-medium cursor-pointer"
+                onClick={() => setSpreadPickerOpen((open) => !open)}
+                title="Click to jump to any page or spread"
+                className={`inline-flex items-center gap-2 px-3 py-1 rounded-lg text-xs font-mono-tabular transition-colors cursor-pointer ${
+                  spreadPickerOpen
+                    ? 'bg-amber-100 text-amber-950 ring-1 ring-amber-400'
+                    : 'text-stone-700 hover:bg-stone-100'
+                }`}
               >
-                Next Spread <ChevronRight className="w-4 h-4" />
+                <span className="font-medium">
+                  {currentPreviewSpread.kind === 'cover'
+                    ? 'Wraparound Cover'
+                    : currentPreviewSpread.kind === 'single-right'
+                    ? 'Page 1'
+                    : currentPreviewSpread.kind === 'single-left'
+                    ? `Page ${currentPreviewSpread.leftPageNumber}`
+                    : `Pages ${currentPreviewSpread.leftPageNumber}–${currentPreviewSpread.rightPageNumber}`}
+                </span>
+                <span className="text-stone-400">
+                  ({currentPreviewPos + 1} / {spreads.length})
+                </span>
               </button>
+            </div>
+
+            <div className="flex items-center justify-end">
               <button
                 type="button"
                 onClick={() => setActiveTab('specs')}
@@ -1061,7 +1749,8 @@ export const FinalizingWorkspace: React.FC = () => {
                 inspectedPage,
                 (inspectPageIndex + 1) % 2 === 0 ? 'left' : 'right',
                 inspectPageIndex + 1,
-                56
+                56,
+                true
               )}
             </div>
           </div>
@@ -1448,6 +2137,11 @@ export const FinalizingWorkspace: React.FC = () => {
                     <span className="text-stone-500">Files Generated</span>
                     <span className="text-stone-800">Interior + Wrap Cover</span>
                   </div>
+                  <p className="text-[11px] text-stone-500 pt-1 border-t border-stone-200 leading-snug">
+                    Full-bleed photos &amp; 2-page spans automatically extend into Blurb&apos;s{' '}
+                    {format.bleedIn}&quot; trim bleed. Prior exports are archived in{' '}
+                    <span className="font-mono">exports/previous-exports/</span>.
+                  </p>
                 </div>
 
                 {/* Mark as Nth Edition (Checked by default!) */}
@@ -1490,11 +2184,48 @@ export const FinalizingWorkspace: React.FC = () => {
                 >
                   <FileOutput className="w-4 h-4" />
                   {exporting
-                    ? 'Preparing Export…'
+                    ? exportProgress?.stage === 'interior'
+                      ? `Exporting Page ${exportProgress.current}/${exportProgress.total}…`
+                      : exportProgress?.message || 'Preparing Export…'
                     : markAsEdition
                     ? `Publish Edition ${nextEditionNumber} & Export`
                     : 'Export Blurb Print Package'}
                 </button>
+
+                {exporting && exportProgress && (
+                  <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-amber-950 font-medium">
+                      <span className="truncate">{exportProgress.message}</span>
+                      <span className="font-mono-tabular shrink-0 ml-2">
+                        {exportProgress.total > 0
+                          ? `${Math.min(100, Math.round((exportProgress.current / exportProgress.total) * 100))}%`
+                          : '…'}
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-amber-200/80 overflow-hidden">
+                      <div
+                        className="h-full bg-amber-700 transition-all duration-150"
+                        style={{
+                          width: `${
+                            exportProgress.total > 0
+                              ? Math.max(4, Math.min(100, Math.round((exportProgress.current / exportProgress.total) * 100)))
+                              : 10
+                          }%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {exportError && (
+                  <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900 space-y-1">
+                    <div className="flex items-center gap-1.5 font-semibold text-red-800">
+                      <XCircle className="w-4 h-4 text-red-600 shrink-0" />
+                      Export Failed
+                    </div>
+                    <p className="text-[11px] text-red-800/90 break-words">{exportError}</p>
+                  </div>
+                )}
 
                 {exportResult && (
                   <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 space-y-2">

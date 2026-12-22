@@ -214,11 +214,54 @@ export interface VisiblePhotoGeometry {
 }
 
 /**
+ * Clamps photo pan percentages so that when zoom >= 1.0 the photo always fills the entire
+ * photo box edge-to-edge (no accidental white gaps). When zoom < 1.0, free panning in [-100, 100]
+ * is allowed so the photo can be positioned anywhere inside the box.
+ */
+export function clampPhotoPan(
+  boxW: number,
+  boxH: number,
+  photoW: number,
+  photoH: number,
+  zoom: number,
+  panX: number,
+  panY: number,
+  rotation: number
+): { panX: number; panY: number } {
+  const safeZoom = Math.max(0.05, zoom);
+  if (safeZoom < 1) {
+    return {
+      panX: Math.max(-100, Math.min(100, panX)),
+      panY: Math.max(-100, Math.min(100, panY)),
+    };
+  }
+
+  const safeBoxW = Math.max(1, boxW);
+  const safeBoxH = Math.max(1, boxH);
+  const isRotatedOdd = Math.abs(rotation % 180) === 90;
+  const effPhotoW = Math.max(1, isRotatedOdd ? photoH : photoW);
+  const effPhotoH = Math.max(1, isRotatedOdd ? photoW : photoH);
+
+  const coverScale = Math.max(safeBoxW / effPhotoW, safeBoxH / effPhotoH);
+  const imgW = effPhotoW * coverScale * safeZoom;
+  const imgH = effPhotoH * coverScale * safeZoom;
+
+  const maxPanX = Math.max(0, ((imgW - safeBoxW) / 2 / safeBoxW) * 100);
+  const maxPanY = Math.max(0, ((imgH - safeBoxH) / 2 / safeBoxH) * 100);
+
+  return {
+    panX: Math.max(-maxPanX, Math.min(maxPanX, panX)),
+    panY: Math.max(-maxPanY, Math.min(maxPanY, panY)),
+  };
+}
+
+/**
  * Computes the natural direct-manipulation photo geometry and its exact clipped
  * visible intersection inside the photo frame box.
  *
- * - At zoom = 1.0, panX = 0, panY = 0: photo fills the box (cover fit).
- * - At zoom < 1.0 (down to 0.25): photo shrinks proportionally smaller than the box.
+ * - Scale is continuous (`coverScale * zoom`) for all zoom levels so 100% -> 95% is a smooth 5% step.
+ * - At zoom >= 1.0: photo fills the box edge-to-edge and pan is clamped so no empty gap appears.
+ * - At zoom < 1.0 (down to 0.25): photo shrinks proportionally and can be panned freely inside the box.
  * - Positive panX moves photo RIGHT; positive panY moves photo DOWN.
  * - The visible rectangle is clamped to [0..boxW] x [0..boxH], so borders, radii,
  *   and shadows wrap strictly the visible portion of the photo without being cut off.
@@ -235,21 +278,31 @@ export function computeVisiblePhotoGeometry(
 ): VisiblePhotoGeometry {
   const safeBoxW = Math.max(1, boxW);
   const safeBoxH = Math.max(1, boxH);
+  const safeZoom = Math.max(0.05, zoom);
   const isRotatedOdd = Math.abs(rotation % 180) === 90;
   const effPhotoW = Math.max(1, isRotatedOdd ? photoH : photoW);
   const effPhotoH = Math.max(1, isRotatedOdd ? photoW : photoH);
 
-  // Base scale at zoom = 1.0: cover-fit the box so default 1x fills frame cleanly;
-  // when zoom < 1.0, contain-fit smoothly shrinks the entire photo inside the box.
+  // Continuous scale across 100% so stepping 100% -> 95% shrinks smoothly by exactly 5%
   const coverScale = Math.max(safeBoxW / effPhotoW, safeBoxH / effPhotoH);
-  const containScale = Math.min(safeBoxW / effPhotoW, safeBoxH / effPhotoH);
-  const baseScale = zoom < 1 ? containScale * zoom : coverScale * zoom;
+  const baseScale = coverScale * safeZoom;
 
   const imgW = effPhotoW * baseScale;
   const imgH = effPhotoH * baseScale;
 
-  const offsetX = (panX / 100) * safeBoxW;
-  const offsetY = (panY / 100) * safeBoxH;
+  const clampedPan = clampPhotoPan(
+    safeBoxW,
+    safeBoxH,
+    photoW,
+    photoH,
+    safeZoom,
+    panX,
+    panY,
+    rotation
+  );
+
+  const offsetX = (clampedPan.panX / 100) * safeBoxW;
+  const offsetY = (clampedPan.panY / 100) * safeBoxH;
 
   const rawLeft = (safeBoxW - imgW) / 2 + offsetX;
   const rawTop = (safeBoxH - imgH) / 2 + offsetY;
