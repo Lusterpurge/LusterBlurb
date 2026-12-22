@@ -1,5 +1,17 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.18a] - 2026-12-22
+### Added & Fixed
+- **Full-Bleed Blurb Trim Extension (`src/main/pdfExporter.ts`):**
+  - Photos and 2-page spanned photos touching any trim edge now automatically extend into Blurb's mandatory `0.125"` bleed zone (including gutter bleed on spans), eliminating blank white borders around full-bleed photos in exported PDFs.
+- **Previous Export Archiving (`src/main/pdfExporter.ts`):**
+  - Re-exporting a book now moves existing PDFs into `exports/previous-exports/<filename>_<timestamp>.pdf` instead of overwriting them.
+- **Spanned Photo DPI Inspection & Alerts (`src/renderer/lib/finalizingHelpers.ts`, `FinalizingWorkspace.tsx`):**
+  - Included 2-page spanned photos in Page-by-Page Check DPI & photo counts (`summarizePageInspection`), surfaced spanned low-DPI/broken/duplicate alerts on both the left and right pages of the spread (`secondaryPageId`).
+- **Full-Res Preview Fit-to-Window & Floating Spread Navigation (`FinalizingWorkspace.tsx`):**
+  - Replaced hardcoded preview scale with dynamic `ResizeObserver` viewport fitting so **"Fit Spread"** fills the window width/height cleanly.
+  - Moved **Prev Spread / Next Spread** out of the bottom bar into a centered floating control bar inside the preview canvas just above the bottom status bar, and added a Blurb bleed specification note.
+
 ## [0.2.17a] - 2026-12-22
 ### Added & Fixed
 - **Full-Res Preview Spanned Photos (`FinalizingWorkspace.tsx`):**

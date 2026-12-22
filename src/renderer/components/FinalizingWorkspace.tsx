@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Eye,
   ClipboardCheck,
@@ -73,12 +73,33 @@ export const FinalizingWorkspace: React.FC = () => {
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportResult, setExportResult] = useState<ExportResult | null>(null);
   const [publishedEditionNum, setPublishedEditionNum] = useState<number | null>(null);
+  const previewContainerRef = useRef<HTMLDivElement | null>(null);
+  const [previewViewport, setPreviewViewport] = useState<{ width: number; height: number }>({
+    width: 1100,
+    height: 680,
+  });
 
   useEffect(() => {
     return lusterClient.onPdfExportProgress((progress) => {
       setExportProgress(progress);
     });
   }, []);
+
+  useEffect(() => {
+    const el = previewContainerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setPreviewViewport({ width: rect.width, height: rect.height });
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeTab]);
 
   const photoMap = useMemo(
     () => new Map<string, PhotoAsset>((activeBook?.photos ?? []).map((p) => [p.id, p])),
@@ -730,7 +751,7 @@ export const FinalizingWorkspace: React.FC = () => {
     ? summarizePageInspection(activeBook, inspectedPage, alerts)
     : null;
   const inspectedPageAlerts = inspectedPage
-    ? alerts.filter((a) => a.pageId === inspectedPage.id)
+    ? alerts.filter((a) => a.pageId === inspectedPage.id || a.secondaryPageId === inspectedPage.id)
     : [];
 
   const activeProofEntry = proofreadEntries[proofreadIndex] ?? null;
@@ -821,147 +842,187 @@ export const FinalizingWorkspace: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex-1 overflow-auto studio-scroll flex items-center justify-center p-8 bg-stone-200/60">
-            {(() => {
-              const basePpi = currentPreviewSpread.kind === 'cover' ? 42 : 52;
-              const ppi = previewZoom === 'actual' ? Math.round(basePpi * 1.55) : basePpi;
-              if (currentPreviewSpread.kind === 'cover') {
-                return renderCleanCover(ppi);
-              }
-              const spreadSpannedPhotos =
-                currentPreviewSpread.leftPage && currentPreviewSpread.rightPage
-                  ? (activeBook.spannedPhotos ?? []).filter(
-                      (sp) =>
-                        sp.leftPageId === currentPreviewSpread.leftPage?.id &&
-                        sp.rightPageId === currentPreviewSpread.rightPage?.id
-                    )
-                  : [];
+          <div className="relative flex-1 min-h-0 flex flex-col bg-stone-200/60 overflow-hidden">
+            <div
+              ref={previewContainerRef}
+              className={`flex-1 overflow-auto studio-scroll flex p-8 pb-20 ${
+                previewZoom === 'fit' ? 'items-center justify-center' : 'items-start justify-center'
+              }`}
+            >
+              {(() => {
+                const targetWIn =
+                  currentPreviewSpread.kind === 'cover'
+                    ? coverDims.totalWidthIn
+                    : format.trimWidthIn * 2;
+                const targetHIn =
+                  currentPreviewSpread.kind === 'cover'
+                    ? coverDims.heightIn
+                    : format.trimHeightIn;
+                const availW = Math.max(320, previewViewport.width - 72);
+                const availH = Math.max(240, previewViewport.height - 112);
+                const fitPpi = Math.max(
+                  24,
+                  Math.min(180, Math.min(availW / targetWIn, availH / targetHIn))
+                );
+                const ppi = previewZoom === 'actual' ? Math.round(fitPpi * 1.5) : fitPpi;
 
-              return (
-                <div className="relative flex book-spread-shadow rounded-[2px] bg-white overflow-hidden">
-                  {renderCleanFullResPage(
-                    currentPreviewSpread.leftPage,
-                    'left',
-                    currentPreviewSpread.leftPageNumber,
-                    ppi
-                  )}
-                  {renderCleanFullResPage(
-                    currentPreviewSpread.rightPage,
-                    'right',
-                    currentPreviewSpread.rightPageNumber,
-                    ppi
-                  )}
+                if (currentPreviewSpread.kind === 'cover') {
+                  return renderCleanCover(ppi);
+                }
 
-                  {/* Chrome-Free Full-Res 2-Page Spanned Photos Overlay */}
-                  {spreadSpannedPhotos.map((span) => {
-                    const photo = span.photoId ? photoMap.get(span.photoId) : null;
-                    if (!photo) return null;
-                    const leftPx = span.rect.x * ppi;
-                    const topPx = span.rect.y * ppi;
-                    const widthPx = span.rect.width * ppi;
-                    const heightPx = span.rect.height * ppi;
-                    const borderPxNum =
-                      span.borderWidthIn > 0 ? Math.max(1, span.borderWidthIn * ppi) : 0;
-                    const radiusPxNum = span.cornerRadiusIn ? span.cornerRadiusIn * ppi : 0;
-                    const outerRadiusPx = radiusPxNum > 0 ? `${radiusPxNum}px` : undefined;
-                    const innerRadiusPx =
-                      radiusPxNum > 0 ? `${Math.max(0, radiusPxNum - borderPxNum)}px` : undefined;
-                    const shadowCss =
-                      span.shadow === 'lifted'
-                        ? '0 10px 22px -4px rgba(28, 25, 23, 0.35)'
-                        : span.shadow === 'soft'
-                        ? '0 4px 12px -2px rgba(28, 25, 23, 0.22)'
-                        : undefined;
+                const spreadSpannedPhotos =
+                  currentPreviewSpread.leftPage && currentPreviewSpread.rightPage
+                    ? (activeBook.spannedPhotos ?? []).filter(
+                        (sp) =>
+                          sp.leftPageId === currentPreviewSpread.leftPage?.id &&
+                          sp.rightPageId === currentPreviewSpread.rightPage?.id
+                      )
+                    : [];
 
-                    const geom = computeVisiblePhotoGeometry(
-                      widthPx,
-                      heightPx,
-                      photo.widthPx,
-                      photo.heightPx,
-                      span.zoom,
-                      span.panX,
-                      span.panY,
-                      span.rotation
-                    );
-                    if (!geom.hasVisibleArea) return null;
+                return (
+                  <div className="relative flex book-spread-shadow rounded-[2px] bg-white overflow-hidden shrink-0">
+                    {renderCleanFullResPage(
+                      currentPreviewSpread.leftPage,
+                      'left',
+                      currentPreviewSpread.leftPageNumber,
+                      ppi
+                    )}
+                    {renderCleanFullResPage(
+                      currentPreviewSpread.rightPage,
+                      'right',
+                      currentPreviewSpread.rightPageNumber,
+                      ppi
+                    )}
 
-                    return (
-                      <div
-                        key={span.id}
-                        style={{ left: leftPx, top: topPx, width: widthPx, height: heightPx }}
-                        className="absolute z-15 pointer-events-none"
-                      >
+                    {/* Chrome-Free Full-Res 2-Page Spanned Photos Overlay */}
+                    {spreadSpannedPhotos.map((span) => {
+                      const photo = span.photoId ? photoMap.get(span.photoId) : null;
+                      if (!photo) return null;
+                      const leftPx = span.rect.x * ppi;
+                      const topPx = span.rect.y * ppi;
+                      const widthPx = span.rect.width * ppi;
+                      const heightPx = span.rect.height * ppi;
+                      const borderPxNum =
+                        span.borderWidthIn > 0 ? Math.max(1, span.borderWidthIn * ppi) : 0;
+                      const radiusPxNum = span.cornerRadiusIn ? span.cornerRadiusIn * ppi : 0;
+                      const outerRadiusPx = radiusPxNum > 0 ? `${radiusPxNum}px` : undefined;
+                      const innerRadiusPx =
+                        radiusPxNum > 0 ? `${Math.max(0, radiusPxNum - borderPxNum)}px` : undefined;
+                      const shadowCss =
+                        span.shadow === 'lifted'
+                          ? '0 10px 22px -4px rgba(28, 25, 23, 0.35)'
+                          : span.shadow === 'soft'
+                          ? '0 4px 12px -2px rgba(28, 25, 23, 0.22)'
+                          : undefined;
+
+                      const geom = computeVisiblePhotoGeometry(
+                        widthPx,
+                        heightPx,
+                        photo.widthPx,
+                        photo.heightPx,
+                        span.zoom,
+                        span.panX,
+                        span.panY,
+                        span.rotation
+                      );
+                      if (!geom.hasVisibleArea) return null;
+
+                      return (
                         <div
-                          style={{
-                            left: geom.visibleLeft,
-                            top: geom.visibleTop,
-                            width: geom.visibleWidth,
-                            height: geom.visibleHeight,
-                            borderRadius: outerRadiusPx,
-                            borderWidth: borderPxNum > 0 ? `${borderPxNum}px` : undefined,
-                            borderColor: borderPxNum > 0 ? span.borderColor : undefined,
-                            borderStyle: borderPxNum > 0 ? 'solid' : undefined,
-                            backgroundColor: borderPxNum > 0 ? span.borderColor : undefined,
-                            boxShadow: shadowCss,
-                          }}
-                          className="absolute box-border"
+                          key={span.id}
+                          style={{ left: leftPx, top: topPx, width: widthPx, height: heightPx }}
+                          className="absolute z-15 pointer-events-none"
                         >
                           <div
-                            className="w-full h-full overflow-hidden relative"
-                            style={{ borderRadius: innerRadiusPx }}
+                            style={{
+                              left: geom.visibleLeft,
+                              top: geom.visibleTop,
+                              width: geom.visibleWidth,
+                              height: geom.visibleHeight,
+                              borderRadius: outerRadiusPx,
+                              borderWidth: borderPxNum > 0 ? `${borderPxNum}px` : undefined,
+                              borderColor: borderPxNum > 0 ? span.borderColor : undefined,
+                              borderStyle: borderPxNum > 0 ? 'solid' : undefined,
+                              backgroundColor: borderPxNum > 0 ? span.borderColor : undefined,
+                              boxShadow: shadowCss,
+                            }}
+                            className="absolute box-border"
                           >
-                            <img
-                              src={photo.src}
-                              alt={photo.filename}
-                              className="absolute max-w-none"
-                              style={{
-                                left: geom.imgLeft - borderPxNum,
-                                top: geom.imgTop - borderPxNum,
-                                width:
-                                  Math.abs(span.rotation % 180) === 90
-                                    ? geom.imgHeight
-                                    : geom.imgWidth,
-                                height:
-                                  Math.abs(span.rotation % 180) === 90
-                                    ? geom.imgWidth
-                                    : geom.imgHeight,
-                                transform:
-                                  span.rotation !== 0
-                                    ? `translate(${
-                                        Math.abs(span.rotation % 180) === 90
-                                          ? (geom.imgWidth - geom.imgHeight) / 2
-                                          : 0
-                                      }px, ${
-                                        Math.abs(span.rotation % 180) === 90
-                                          ? (geom.imgHeight - geom.imgWidth) / 2
-                                          : 0
-                                      }px) rotate(${span.rotation}deg)`
-                                    : undefined,
-                                transformOrigin: 'center center',
-                              }}
-                            />
+                            <div
+                              className="w-full h-full overflow-hidden relative"
+                              style={{ borderRadius: innerRadiusPx }}
+                            >
+                              <img
+                                src={photo.src}
+                                alt={photo.filename}
+                                className="absolute max-w-none"
+                                style={{
+                                  left: geom.imgLeft - borderPxNum,
+                                  top: geom.imgTop - borderPxNum,
+                                  width:
+                                    Math.abs(span.rotation % 180) === 90
+                                      ? geom.imgHeight
+                                      : geom.imgWidth,
+                                  height:
+                                    Math.abs(span.rotation % 180) === 90
+                                      ? geom.imgWidth
+                                      : geom.imgHeight,
+                                  transform:
+                                    span.rotation !== 0
+                                      ? `translate(${
+                                          Math.abs(span.rotation % 180) === 90
+                                            ? (geom.imgWidth - geom.imgHeight) / 2
+                                            : 0
+                                        }px, ${
+                                          Math.abs(span.rotation % 180) === 90
+                                            ? (geom.imgHeight - geom.imgWidth) / 2
+                                            : 0
+                                        }px) rotate(${span.rotation}deg)`
+                                      : undefined,
+                                  transformOrigin: 'center center',
+                                }}
+                              />
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              );
-            })()}
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Centered Prev / Next Spread Navigation inside the Preview Area */}
+            <div className="pointer-events-none absolute inset-x-0 bottom-3.5 flex justify-center z-30">
+              <div className="pointer-events-auto inline-flex items-center gap-1.5 px-2 py-1.5 rounded-full bg-white/95 backdrop-blur-xs border border-stone-300 shadow-md">
+                <button
+                  type="button"
+                  disabled={currentPreviewPos <= 0}
+                  onClick={() => setPreviewSpreadIdx(spreads[currentPreviewPos - 1].index)}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full hover:bg-stone-100 disabled:opacity-35 text-xs font-medium text-stone-800 cursor-pointer transition-colors"
+                >
+                  <ChevronLeft className="w-4 h-4" /> Prev Spread
+                </button>
+                <div className="w-px h-4 bg-stone-200" />
+                <button
+                  type="button"
+                  disabled={currentPreviewPos >= spreads.length - 1}
+                  onClick={() => setPreviewSpreadIdx(spreads[currentPreviewPos + 1].index)}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full hover:bg-stone-100 disabled:opacity-35 text-xs font-medium text-stone-800 cursor-pointer transition-colors"
+                >
+                  Next Spread <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
           </div>
 
-          {/* Bottom Preview Navigation */}
-          <div className="px-5 py-3 bg-white border-t border-stone-200 flex items-center justify-between gap-4 shrink-0">
-            <button
-              type="button"
-              disabled={currentPreviewPos <= 0}
-              onClick={() => setPreviewSpreadIdx(spreads[currentPreviewPos - 1].index)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-40 text-xs font-medium cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" /> Prev Spread
-            </button>
+          {/* Bottom Preview Status & Action Bar */}
+          <div className="px-5 py-3 bg-white border-t border-stone-200 grid grid-cols-3 items-center gap-4 shrink-0">
+            <div className="text-[11px] text-stone-400">
+              Includes {format.bleedIn}" Blurb trim bleed on exported full-bleed photos
+            </div>
 
-            <div className="flex items-center gap-2 text-xs text-stone-600 font-mono-tabular">
+            <div className="flex items-center justify-center gap-2 text-xs text-stone-600 font-mono-tabular">
               <span>
                 {currentPreviewSpread.kind === 'cover'
                   ? 'Wraparound Cover'
@@ -976,15 +1037,7 @@ export const FinalizingWorkspace: React.FC = () => {
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={currentPreviewPos >= spreads.length - 1}
-                onClick={() => setPreviewSpreadIdx(spreads[currentPreviewPos + 1].index)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-40 text-xs font-medium cursor-pointer"
-              >
-                Next Spread <ChevronRight className="w-4 h-4" />
-              </button>
+            <div className="flex items-center justify-end">
               <button
                 type="button"
                 onClick={() => setActiveTab('specs')}
@@ -1675,6 +1728,11 @@ export const FinalizingWorkspace: React.FC = () => {
                     <span className="text-stone-500">Files Generated</span>
                     <span className="text-stone-800">Interior + Wrap Cover</span>
                   </div>
+                  <p className="text-[11px] text-stone-500 pt-1 border-t border-stone-200 leading-snug">
+                    Full-bleed photos &amp; 2-page spans automatically extend into Blurb&apos;s{' '}
+                    {format.bleedIn}&quot; trim bleed. Prior exports are archived in{' '}
+                    <span className="font-mono">exports/previous-exports/</span>.
+                  </p>
                 </div>
 
                 {/* Mark as Nth Edition (Checked by default!) */}

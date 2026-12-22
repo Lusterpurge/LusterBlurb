@@ -245,4 +245,61 @@ describe('Milestone D — Finalizing & Checkout Studio Helpers', () => {
     const cleanAlerts = collectUnifiedAlerts(book, { targetEditionNumber: 2 });
     expect(cleanAlerts.filter((a) => a.category === 'copyright-mismatch')).toHaveLength(0);
   });
+
+  it('includes spanned photos in page inspection DPI and flags low-DPI spans on both pages', () => {
+    const book = makeSampleBook();
+    book.photos.push({
+      id: 'p-low-span',
+      filename: 'low_res_panoramic.jpg',
+      src: 'photos/low_res_panoramic.jpg',
+      thumbnailSrc: 'thumbnails/low_res_panoramic.webp',
+      widthPx: 1800,
+      heightPx: 900,
+      takenAt: '2007-12-23T00:00:00Z',
+      fileHash: 'h-low-span',
+    });
+    book.pages.push({
+      id: 'pg3',
+      section: 'body',
+      templateId: 'body-blank',
+      background: { mode: 'theme-default' },
+      pageNumber: { visible: true, pinOnTop: false },
+      strips: {
+        headerEnabled: false,
+        headerText: '',
+        footerEnabled: false,
+        footerText: '',
+        siderEnabled: false,
+        siderText: '',
+      },
+      elements: [],
+    });
+    book.spannedPhotos.push({
+      id: 'span-low-1',
+      type: 'spanned-photo',
+      leftPageId: 'pg2',
+      rightPageId: 'pg3',
+      rect: { x: 0, y: 0, width: 20, height: 8 },
+      photoId: 'p-low-span',
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      rotation: 0,
+      borderWidthIn: 0,
+      borderColor: '#ffffff',
+    });
+
+    const alerts = collectUnifiedAlerts(book);
+    const spanDpiAlert = alerts.find((a) => a.id === 'dpi-span-span-low-1');
+    expect(spanDpiAlert).toBeDefined();
+    expect(spanDpiAlert?.pageId).toBe('pg2');
+    expect(spanDpiAlert?.secondaryPageId).toBe('pg3');
+
+    // Right page of the span (pg3) has no single-page elements, but MUST report the spanned photo's 90 DPI!
+    const pg3Summary = summarizePageInspection(book, book.pages[2], alerts);
+    expect(pg3Summary.photoCount).toBe(1);
+    expect(pg3Summary.filledPhotoCount).toBe(1);
+    expect(pg3Summary.minDpi).toBe(90);
+    expect(pg3Summary.issueCount).toBeGreaterThanOrEqual(1);
+  });
 });

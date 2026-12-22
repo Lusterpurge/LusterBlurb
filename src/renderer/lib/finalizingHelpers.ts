@@ -38,6 +38,7 @@ export interface UnifiedFinalizingAlert {
   detail: string;
   spreadIndex?: number;
   pageId?: string;
+  secondaryPageId?: string;
   elementId?: string;
 }
 
@@ -217,16 +218,21 @@ export function collectUnifiedAlerts(
   book: BookProject,
   options: UnifiedAlertsOptions = {}
 ): UnifiedFinalizingAlert[] {
-  const alerts: UnifiedFinalizingAlert[] = runPreflightChecks(book).map((issue) => ({
-    id: issue.id,
-    severity: issue.severity,
-    category: issue.category,
-    title: issue.title,
-    detail: issue.detail,
-    spreadIndex: issue.spreadIndex,
-    pageId: issue.pageId,
-    elementId: issue.elementId,
-  }));
+  const spanById = new Map((book.spannedPhotos ?? []).map((s) => [s.id, s]));
+  const alerts: UnifiedFinalizingAlert[] = runPreflightChecks(book).map((issue) => {
+    const linkedSpan = issue.elementId ? spanById.get(issue.elementId) : undefined;
+    return {
+      id: issue.id,
+      severity: issue.severity,
+      category: issue.category,
+      title: issue.title,
+      detail: issue.detail,
+      spreadIndex: issue.spreadIndex,
+      pageId: issue.pageId,
+      secondaryPageId: linkedSpan?.rightPageId,
+      elementId: issue.elementId,
+    };
+  });
 
   const targetEdition = options.targetEditionNumber ?? (book.latestEditionNumber ?? 0) + 1;
   const photoMap = new Map(book.photos.map((p) => [p.id, p]));
@@ -350,6 +356,43 @@ export function collectUnifiedAlerts(
     }
   });
 
+  // Flag broken or duplicate-placed spanned photos
+  for (const span of book.spannedPhotos ?? []) {
+    if (!span.photoId) continue;
+    const leftIdx = book.pages.findIndex((p) => p.id === span.leftPageId);
+    const pageNum = leftIdx >= 0 ? leftIdx + 1 : 2;
+    const spreadIdx = leftIdx >= 0 ? findSpreadIndexForPage(book.pages, span.leftPageId) : 1;
+    const asset = photoMap.get(span.photoId);
+
+    if (asset?.broken) {
+      alerts.push({
+        id: `broken-span:${span.id}`,
+        severity: 'error',
+        category: 'broken-photo',
+        title: `Broken spanned photo on Pages ${pageNum}–${pageNum + 1}`,
+        detail: `"${asset.filename}" is flagged as broken. Restore it in the Photo Library Manager before exporting.`,
+        spreadIndex: spreadIdx,
+        pageId: span.leftPageId,
+        secondaryPageId: span.rightPageId,
+        elementId: span.id,
+      });
+    }
+    const count = stats.countByPhotoId[span.photoId] ?? 0;
+    if (count > 1) {
+      alerts.push({
+        id: `dup-span:${span.id}`,
+        severity: 'warning',
+        category: 'duplicate-placement',
+        title: `Spanned photo placed ${count}× (Pages ${pageNum}–${pageNum + 1})`,
+        detail: `"${asset?.filename ?? 'Photo'}" appears ${count} times in this book.`,
+        spreadIndex: spreadIdx,
+        pageId: span.leftPageId,
+        secondaryPageId: span.rightPageId,
+        elementId: span.id,
+      });
+    }
+  }
+
   const severityOrder = { error: 0, warning: 1, info: 2 };
   return alerts.sort((a, b) => severityOrder[a.severity] - severityOrder[b.severity]);
 }
@@ -383,6 +426,21 @@ export function summarizePageInspection(
     }
   }
 
+  // Include 2-page spanned photos that cover this page
+  for (const span of book.spannedPhotos ?? []) {
+    if (span.leftPageId !== page.id && span.rightPageId !== page.id) continue;
+    photoCount += 1;
+    if (span.photoId) {
+      filledPhotoCount += 1;
+      const asset = photoMap.get(span.photoId);
+      if (asset?.broken) brokenCount += 1;
+      const dpi = computeEffectiveDpi(asset, span.rect, span.zoom, span.rotation);
+      if (dpi.dpi > 0 && (minDpi === null || dpi.dpi < minDpi)) {
+        minDpi = dpi.dpi;
+      }
+    }
+  }
+
   return {
     photoCount,
     filledPhotoCount,
@@ -390,6 +448,6 @@ export function summarizePageInspection(
     textCount,
     minDpi,
     brokenCount,
-    issueCount: alerts.filter((a) => a.pageId === page.id).length,
+    issueCount: alerts.filter((a) => a.pageId === page.id || a.secondaryPageId === page.id).length,
   };
 }

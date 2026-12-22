@@ -237,6 +237,12 @@ describe('Phase 5: Blurb 300 DPI sRGB PDF Exporter', () => {
     expect(progressStages).toContain('interior');
     expect(progressStages).toContain('cover');
     expect(progressStages).toContain('done');
+
+    // Re-exporting must archive previous PDFs in exports/previous-exports/ rather than overwriting
+    await exportBlurbPdfs(dir, project);
+    const archived = await fs.readdir(path.join(dir, 'exports', 'previous-exports'));
+    expect(archived.some((f) => f.includes('interior') && f.endsWith('.pdf'))).toBe(true);
+    expect(archived.some((f) => f.includes('cover') && f.endsWith('.pdf'))).toBe(true);
   });
 
   it('respects manual Blurb Cover Calculator override dimensions', async () => {

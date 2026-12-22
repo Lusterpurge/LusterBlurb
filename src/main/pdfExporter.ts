@@ -939,6 +939,74 @@ async function drawPhotoOnPage(
   }
 }
 
+const BLEED_SNAP_TOLERANCE_IN = 0.03;
+
+/**
+ * Expands any photo edge that touches the page/spread trim boundary into Blurb's 0.125" bleed zone
+ * so full-bleed photos and 2-page spans print edge-to-edge with zero white borders.
+ */
+function expandRectToBleed(
+  rect: RectIn,
+  boundsWIn: number,
+  boundsHIn: number,
+  bleedIn: number
+): RectIn {
+  let x = rect.x;
+  let y = rect.y;
+  let w = rect.width;
+  let h = rect.height;
+
+  if (x <= BLEED_SNAP_TOLERANCE_IN) {
+    w += x + bleedIn;
+    x = -bleedIn;
+  }
+  if (y <= BLEED_SNAP_TOLERANCE_IN) {
+    h += y + bleedIn;
+    y = -bleedIn;
+  }
+  if (rect.x + rect.width >= boundsWIn - BLEED_SNAP_TOLERANCE_IN) {
+    w = boundsWIn + bleedIn - x;
+  }
+  if (rect.y + rect.height >= boundsHIn - BLEED_SNAP_TOLERANCE_IN) {
+    h = boundsHIn + bleedIn - y;
+  }
+  return { x, y, width: w, height: h };
+}
+
+/**
+ * Moves an existing exported PDF into `<exportsDir>/previous-exports/<name>_<timestamp>.pdf`
+ * before writing a new export so previous exports are never silently overwritten.
+ */
+async function archiveExistingExport(exportsDir: string, targetPath: string): Promise<string | null> {
+  if (!(await fileExists(targetPath))) return null;
+  const prevDir = path.join(exportsDir, 'previous-exports');
+  await fs.mkdir(prevDir, { recursive: true });
+
+  const stat = await fs.stat(targetPath).catch(() => null);
+  const d = stat ? stat.mtime : new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp =
+    `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-` +
+    `${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+
+  const ext = path.extname(targetPath);
+  const stem = path.basename(targetPath, ext);
+  let archivePath = path.join(prevDir, `${stem}_${stamp}${ext}`);
+  let suffix = 2;
+  while (await fileExists(archivePath)) {
+    archivePath = path.join(prevDir, `${stem}_${stamp}_${suffix}${ext}`);
+    suffix += 1;
+  }
+
+  try {
+    await fs.rename(targetPath, archivePath);
+  } catch {
+    await fs.copyFile(targetPath, archivePath);
+    await fs.unlink(targetPath).catch(() => {});
+  }
+  return archivePath;
+}
+
 export async function exportBlurbPdfs(
   bookFolderPath: string,
   project: PdfExportProject,
@@ -1052,11 +1120,12 @@ export async function exportBlurbPdfs(
       if (el.type === 'photo' && el.photoId) {
         const diskPath = await getPhotoDiskPath(el.photoId);
         if (diskPath) {
+          const printRect = expandRectToBleed(el.rect, fmt.w, fmt.h, bleedIn);
           await drawPhotoOnPage(
             interiorDoc,
             pdfPage,
             diskPath,
-            el.rect,
+            printRect,
             interiorPageHIn,
             bleedIn,
             {
@@ -1144,10 +1213,11 @@ export async function exportBlurbPdfs(
       if (!diskPath) continue;
 
       const spreadWIn = fmt.w * 2;
+      const spanPrintRect = expandRectToBleed(span.rect, spreadWIn, fmt.h, bleedIn);
       const renderedSpan = await renderPhotoToJpegBuffer(
         diskPath,
-        span.rect.width,
-        span.rect.height,
+        spanPrintRect.width,
+        spanPrintRect.height,
         span.zoom ?? 1,
         span.panX ?? 0,
         span.panY ?? 0,
@@ -1159,14 +1229,14 @@ export async function exportBlurbPdfs(
       const fullW = spanMeta.width || 1;
       const fullH = spanMeta.height || 1;
 
-      // Determine how much of the spanned rect falls on this page (left: 0..fmt.w, right: fmt.w..2*fmt.w)
-      const visAbsLeft = span.rect.x + renderedSpan.drawOffsetIn.x;
-      const visAbsTop = span.rect.y + renderedSpan.drawOffsetIn.y;
+      // Determine how much of the spanned rect (including 0.125" bleed on outer/gutter edges) falls on this page
+      const visAbsLeft = spanPrintRect.x + renderedSpan.drawOffsetIn.x;
+      const visAbsTop = spanPrintRect.y + renderedSpan.drawOffsetIn.y;
       const visAbsW = renderedSpan.drawOffsetIn.w;
       const visAbsH = renderedSpan.drawOffsetIn.h;
 
-      const pageStartIn = isLeftHalf ? 0 : fmt.w;
-      const pageEndIn = isLeftHalf ? fmt.w : spreadWIn;
+      const pageStartIn = isLeftHalf ? -bleedIn : fmt.w - bleedIn;
+      const pageEndIn = isLeftHalf ? fmt.w + bleedIn : spreadWIn + bleedIn;
       const sliceStartIn = Math.max(pageStartIn, visAbsLeft);
       const sliceEndIn = Math.min(pageEndIn, visAbsLeft + visAbsW);
       if (sliceEndIn <= sliceStartIn) continue;
@@ -1187,10 +1257,11 @@ export async function exportBlurbPdfs(
         .toBuffer();
 
       const img = await interiorDoc.embedJpg(cropped);
-      const localXIn = sliceStartIn - pageStartIn;
+      // Offset relative to this page's trim origin (left page: 0, right page: fmt.w)
+      const localTrimXIn = sliceStartIn - (isLeftHalf ? 0 : fmt.w);
       const sliceWIn = sliceEndIn - sliceStartIn;
 
-      const drawXPt = (bleedIn + localXIn) * PT_PER_IN;
+      const drawXPt = (bleedIn + localTrimXIn) * PT_PER_IN;
       const drawYPt = (interiorPageHIn - bleedIn - visAbsTop - visAbsH) * PT_PER_IN;
       const drawWPt = sliceWIn * PT_PER_IN;
       const drawHPt = visAbsH * PT_PER_IN;
@@ -1279,6 +1350,7 @@ export async function exportBlurbPdfs(
   const interiorBytes = await interiorDoc.save({ useObjectStreams: false });
   const interiorFilename = `${slug}_interior_${project.formatId}_${project.pages.length}pp.pdf`;
   const interiorPdfPath = path.join(exportsDir, interiorFilename);
+  await archiveExistingExport(exportsDir, interiorPdfPath);
   await fs.writeFile(interiorPdfPath, interiorBytes);
 
   // =========================================================================
@@ -1470,6 +1542,7 @@ export async function exportBlurbPdfs(
   const coverBytes = await coverDoc.save({ useObjectStreams: false });
   const coverFilename = `${slug}_cover_${project.coverType}.pdf`;
   const coverPdfPath = path.join(exportsDir, coverFilename);
+  await archiveExistingExport(exportsDir, coverPdfPath);
   await fs.writeFile(coverPdfPath, coverBytes);
 
   emit?.({
