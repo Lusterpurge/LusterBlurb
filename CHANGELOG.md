@@ -1,5 +1,17 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.20a] - 2026-12-22
+### Added & Fixed
+- **BookSmith `(beta)` Subscript Logo (`LibraryHome.tsx`):**
+  - Added a subtle `(beta)` subscript next to the **BookSmith** brand title matching the amber book icon color (`text-amber-700`).
+- **Always Open Books in Editing Phase (`bookStore.ts`):**
+  - Opening or creating a book from the Book Shelf (or closing a book back to the library) now always resets `studioPhase` to `'editing'` so switching books never drops into Finalizing from a previous book's state.
+- **Full-Res Preview Animation Styles & Temporary Dev Dropdown (`styles/index.css`, `FinalizingWorkspace.tsx`):**
+  - Added 5 selectable page-turn animations from very low cost to medium cost (`None`, `Crossfade`, `Book Slide`, `Spine Hinge`, and `3D Paper Flip` with a turning paper-leaf shadow) via a temporary **DEV Turn** dropdown in the preview bar.
+- **Simplified Jump-to-Page Popup & Auto-Centered Active Spread (`FinalizingWorkspace.tsx`, `PageFilmstrip.tsx`):**
+  - Clicking the spread label in Full-Res Preview now cleanly toggles the popup open/closed while keeping the explicit **Strip | Grid** toggle inside the popup header.
+  - Both the Editor bottom `PageFilmstrip` and the Full-Res Preview horizontal Strip popup now automatically scroll to center and highlight the active spread (including when returning from Finalizing on deep pages of large books).
+
 ## [0.2.19a] - 2026-12-22
 ### Added
 - **Full-Res Preview Page-Flip Animation (`styles/index.css`, `FinalizingWorkspace.tsx`):**

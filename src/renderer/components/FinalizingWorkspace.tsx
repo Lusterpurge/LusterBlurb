@@ -47,6 +47,7 @@ import { ExportResult, lusterClient, type PdfExportProgress } from '../client/lu
 import { useBookStore } from '../store/bookStore';
 
 type FinalizingTab = 'preview' | 'specs' | 'pages' | 'proofread' | 'export';
+type PreviewFlipAnim = 'none' | 'crossfade' | 'slide' | 'hinge' | 'paper-curl';
 
 export const FinalizingWorkspace: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
@@ -69,7 +70,10 @@ export const FinalizingWorkspace: React.FC = () => {
     dir: null,
     seq: 0,
   });
-  const [spreadPickerMode, setSpreadPickerMode] = useState<'closed' | 'strip' | 'grid'>('closed');
+  const [flipAnim, setFlipAnim] = useState<PreviewFlipAnim>('paper-curl');
+  const [spreadPickerOpen, setSpreadPickerOpen] = useState<boolean>(false);
+  const [spreadPickerView, setSpreadPickerView] = useState<'strip' | 'grid'>('strip');
+  const activeStripItemRef = useRef<HTMLButtonElement | null>(null);
   const [previewZoom, setPreviewZoom] = useState<'fit' | 'actual'>('fit');
   const [inspectPageIndex, setInspectPageIndex] = useState<number>(0);
   const [reviewedPageIds, setReviewedPageIds] = useState<Record<string, boolean>>({});
@@ -786,14 +790,14 @@ export const FinalizingWorkspace: React.FC = () => {
 
   useEffect(() => {
     if (activeTab !== 'preview') {
-      setSpreadPickerMode('closed');
+      setSpreadPickerOpen(false);
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key === 'Escape' && spreadPickerMode !== 'closed') {
-        setSpreadPickerMode('closed');
+      if (e.key === 'Escape' && spreadPickerOpen) {
+        setSpreadPickerOpen(false);
         return;
       }
       const pos = spreads.findIndex((s) => s.index === previewSpreadIdx);
@@ -807,7 +811,18 @@ export const FinalizingWorkspace: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, previewSpreadIdx, spreads, spreadPickerMode]);
+  }, [activeTab, previewSpreadIdx, spreads, spreadPickerOpen]);
+
+  // Center the active spread inside the horizontal jump-to-page strip when opened
+  useEffect(() => {
+    if (spreadPickerOpen && spreadPickerView === 'strip' && activeStripItemRef.current) {
+      activeStripItemRef.current.scrollIntoView({
+        inline: 'center',
+        block: 'nearest',
+        behavior: 'auto',
+      });
+    }
+  }, [spreadPickerOpen, spreadPickerView, previewSpreadIdx]);
 
   const handleBackToEditing = () => {
     const targetSpreadIndex =
@@ -1013,25 +1028,46 @@ export const FinalizingWorkspace: React.FC = () => {
               <strong>True Full-Resolution Print Preview</strong> — rendering original full-res
               photos with all editing guides and UI chrome hidden.
             </span>
-            <div className="inline-flex items-center gap-1 bg-stone-200/70 p-0.5 rounded-lg">
-              <button
-                type="button"
-                onClick={() => setPreviewZoom('fit')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
-                  previewZoom === 'fit' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
-                }`}
-              >
-                <Minimize2 className="w-3 h-3" /> Fit Spread
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewZoom('actual')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
-                  previewZoom === 'actual' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
-                }`}
-              >
-                <Maximize2 className="w-3 h-3" /> Close-Up (150%)
-              </button>
+            <div className="flex items-center gap-3">
+              {/* Temporary Dev Dropdown for comparing page-turn animation styles */}
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-500">
+                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">
+                  DEV
+                </span>
+                <span>Turn:</span>
+                <select
+                  value={flipAnim}
+                  onChange={(e) => setFlipAnim(e.target.value as PreviewFlipAnim)}
+                  className="px-2 py-1 rounded-md border border-stone-300 bg-white text-[11px] text-stone-800 focus:outline-none focus:border-amber-600 cursor-pointer"
+                >
+                  <option value="none">None (Instant)</option>
+                  <option value="crossfade">Crossfade (Very Low)</option>
+                  <option value="slide">Book Slide (Low)</option>
+                  <option value="hinge">Spine Hinge (Low-Med)</option>
+                  <option value="paper-curl">3D Paper Flip (Medium)</option>
+                </select>
+              </label>
+
+              <div className="inline-flex items-center gap-1 bg-stone-200/70 p-0.5 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setPreviewZoom('fit')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
+                    previewZoom === 'fit' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
+                  }`}
+                >
+                  <Minimize2 className="w-3 h-3" /> Fit Spread
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewZoom('actual')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
+                    previewZoom === 'actual' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
+                  }`}
+                >
+                  <Maximize2 className="w-3 h-3" /> Close-Up (150%)
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1060,16 +1096,38 @@ export const FinalizingWorkspace: React.FC = () => {
                 const ppi = previewZoom === 'actual' ? Math.round(fitPpi * 1.5) : fitPpi;
 
                 const flipClass =
-                  flipState.dir === 'next'
-                    ? 'preview-flip-next'
-                    : flipState.dir === 'prev'
-                    ? 'preview-flip-prev'
-                    : '';
+                  !flipState.dir || flipAnim === 'none' || flipAnim === 'paper-curl'
+                    ? flipState.dir && flipAnim === 'paper-curl'
+                      ? 'preview-anim-crossfade-next'
+                      : ''
+                    : `preview-anim-${flipAnim}-${flipState.dir}`;
+
+                const renderPaperLeafOverlay = () => {
+                  if (flipAnim !== 'paper-curl' || !flipState.dir) return null;
+                  const isNext = flipState.dir === 'next';
+                  return (
+                    <div
+                      key={`leaf-${flipState.seq}`}
+                      className={`pointer-events-none absolute top-0 bottom-0 w-1/2 z-30 ${
+                        isNext
+                          ? 'left-1/2 preview-leaf-overlay-next'
+                          : 'left-0 preview-leaf-overlay-prev'
+                      }`}
+                      style={{
+                        background: isNext
+                          ? 'linear-gradient(to right, rgba(235,230,222,0.95) 0%, rgba(253,252,250,0.98) 18%, rgba(245,241,234,0.94) 100%)'
+                          : 'linear-gradient(to left, rgba(235,230,222,0.95) 0%, rgba(253,252,250,0.98) 18%, rgba(245,241,234,0.94) 100%)',
+                        backfaceVisibility: 'visible',
+                      }}
+                    />
+                  );
+                };
 
                 if (currentPreviewSpread.kind === 'cover') {
                   return (
-                    <div key={`flip-${flipState.seq}`} className={flipClass}>
+                    <div key={`flip-${flipState.seq}`} className={`relative ${flipClass}`}>
                       {renderCleanCover(ppi)}
+                      {renderPaperLeafOverlay()}
                     </div>
                   );
                 }
@@ -1088,6 +1146,7 @@ export const FinalizingWorkspace: React.FC = () => {
                     key={`flip-${flipState.seq}`}
                     className={`relative flex book-spread-shadow rounded-[2px] bg-white overflow-hidden shrink-0 ${flipClass}`}
                   >
+                    {renderPaperLeafOverlay()}
                     {renderCleanFullResPage(
                       currentPreviewSpread.leftPage,
                       'left',
@@ -1222,16 +1281,16 @@ export const FinalizingWorkspace: React.FC = () => {
               </div>
             </div>
 
-            {/* Quick Spread Jump Popup: Horizontal Strip (1st click) or Vertical Grid (2nd click) */}
-            {spreadPickerMode !== 'closed' && (
+            {/* Quick Spread Jump Popup with Strip / Grid Toggle */}
+            {spreadPickerOpen && (
               <>
                 <div
                   className="fixed inset-0 z-35"
-                  onClick={() => setSpreadPickerMode('closed')}
+                  onClick={() => setSpreadPickerOpen(false)}
                 />
                 <div
                   className={`absolute left-1/2 -translate-x-1/2 bottom-16 z-40 bg-white/98 backdrop-blur-sm border border-stone-300 rounded-2xl shadow-2xl flex flex-col overflow-hidden ${
-                    spreadPickerMode === 'strip'
+                    spreadPickerView === 'strip'
                       ? 'w-[min(92vw,980px)] max-h-44'
                       : 'w-[min(92vw,980px)] max-h-[65vh]'
                   }`}
@@ -1243,9 +1302,9 @@ export const FinalizingWorkspace: React.FC = () => {
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => setSpreadPickerMode('strip')}
+                        onClick={() => setSpreadPickerView('strip')}
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
-                          spreadPickerMode === 'strip'
+                          spreadPickerView === 'strip'
                             ? 'bg-amber-700 text-white'
                             : 'text-stone-600 hover:bg-stone-200/70'
                         }`}
@@ -1254,9 +1313,9 @@ export const FinalizingWorkspace: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setSpreadPickerMode('grid')}
+                        onClick={() => setSpreadPickerView('grid')}
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
-                          spreadPickerMode === 'grid'
+                          spreadPickerView === 'grid'
                             ? 'bg-amber-700 text-white'
                             : 'text-stone-600 hover:bg-stone-200/70'
                         }`}
@@ -1265,7 +1324,7 @@ export const FinalizingWorkspace: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setSpreadPickerMode('closed')}
+                        onClick={() => setSpreadPickerOpen(false)}
                         className="p-1 rounded hover:bg-stone-200/70 text-stone-500 cursor-pointer ml-1"
                         title="Close"
                       >
@@ -1274,7 +1333,7 @@ export const FinalizingWorkspace: React.FC = () => {
                     </div>
                   </div>
 
-                  {spreadPickerMode === 'strip' ? (
+                  {spreadPickerView === 'strip' ? (
                     <div className="flex items-center gap-2.5 p-3 overflow-x-auto studio-scroll">
                       {spreads.map((sp) => {
                         const isActive = sp.index === currentPreviewSpread.index;
@@ -1289,10 +1348,11 @@ export const FinalizingWorkspace: React.FC = () => {
                         return (
                           <button
                             key={sp.index}
+                            ref={isActive ? activeStripItemRef : undefined}
                             type="button"
                             onClick={() => {
                               navigatePreviewSpread(sp.index);
-                              setSpreadPickerMode('closed');
+                              setSpreadPickerOpen(false);
                             }}
                             className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border transition-colors cursor-pointer shrink-0 ${
                               isActive
@@ -1330,7 +1390,7 @@ export const FinalizingWorkspace: React.FC = () => {
                             type="button"
                             onClick={() => {
                               navigatePreviewSpread(sp.index);
-                              setSpreadPickerMode('closed');
+                              setSpreadPickerOpen(false);
                             }}
                             className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border transition-colors cursor-pointer ${
                               isActive
@@ -1365,14 +1425,10 @@ export const FinalizingWorkspace: React.FC = () => {
             <div className="flex items-center justify-center">
               <button
                 type="button"
-                onClick={() =>
-                  setSpreadPickerMode((m) =>
-                    m === 'closed' ? 'strip' : m === 'strip' ? 'grid' : 'closed'
-                  )
-                }
-                title="Click for horizontal page strip · Click again for full grid"
+                onClick={() => setSpreadPickerOpen((open) => !open)}
+                title="Click to jump to any page or spread"
                 className={`inline-flex items-center gap-2 px-3 py-1 rounded-lg text-xs font-mono-tabular transition-colors cursor-pointer ${
-                  spreadPickerMode !== 'closed'
+                  spreadPickerOpen
                     ? 'bg-amber-100 text-amber-950 ring-1 ring-amber-400'
                     : 'text-stone-700 hover:bg-stone-100'
                 }`}

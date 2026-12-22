@@ -76,8 +76,11 @@ export const LibraryHome: React.FC = () => {
             <div className="w-8 h-8 rounded-lg bg-amber-700 text-stone-50 flex items-center justify-center shadow-xs">
               <BookOpen className="w-4 h-4" />
             </div>
-            <span className="font-display text-xl font-semibold tracking-tight text-stone-900 whitespace-nowrap">
+            <span className="font-display text-xl font-semibold tracking-tight text-stone-900 whitespace-nowrap inline-flex items-baseline gap-0.5">
               BookSmith
+              <sub className="text-[11px] font-sans font-semibold text-amber-700 tracking-normal -bottom-0.5">
+                (beta)
+              </sub>
             </span>
           </div>
 

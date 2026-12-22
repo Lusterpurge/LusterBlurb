@@ -428,6 +428,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         : null,
       past: [],
       future: [],
+      studioPhase: 'editing',
       activeSpreadIndex: targetSpread.index,
       finalizingPreviewSpreadIndex: null,
       activePageId: focusPage?.id ?? null,
@@ -459,6 +460,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       selectedElementId: null,
       selectedSpannedId: null,
       lightboxPhotoId: null,
+      studioPhase: 'editing',
       finalizingPreviewSpreadIndex: null,
     });
   },
@@ -484,6 +486,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       selectedElementId: null,
       selectedSpannedId: null,
       lightboxPhotoId: null,
+      studioPhase: 'editing',
       finalizingPreviewSpreadIndex: null,
     });
   },
@@ -497,6 +500,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       activeBook: book,
       past: [],
       future: [],
+      studioPhase: 'editing',
       activeSpreadIndex: -1, // Open freshly created book on Cover view
       finalizingPreviewSpreadIndex: null,
       activePageId: book.pages[0]?.id ?? null,
