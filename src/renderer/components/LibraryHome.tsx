@@ -8,10 +8,15 @@ import {
   Layers,
   Image as ImageIcon,
   History,
+  FolderOpen,
+  Lightbulb,
+  X,
+  RefreshCw,
 } from 'lucide-react';
 import { useBookStore } from '../store/bookStore';
 import { BLURB_FORMATS, COVER_TYPE_LABELS } from '../lib/blurbSpecs';
 import { BOOK_THEMES } from '../lib/themesAndTemplates';
+import { pickRandomTipIndex, STUDIO_TIPS } from '../lib/studioTips';
 import { CreationWizard } from './CreationWizard';
 import { VersionsModal } from './VersionsModal';
 import { AboutModal } from './AboutModal';
@@ -40,6 +45,8 @@ export const LibraryHome: React.FC = () => {
   const [versionsTarget, setVersionsTarget] = useState<{ id: string; title: string } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [folderMessage, setFolderMessage] = useState<string | null>(null);
+  const [tipDismissed, setTipDismissed] = useState(false);
+  const [tipIndex, setTipIndex] = useState<number>(() => pickRandomTipIndex());
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleOpenFolderClick = () => {
@@ -72,7 +79,12 @@ export const LibraryHome: React.FC = () => {
       {/* Clean Editorial Header */}
       <header className="bg-stone-50/95 backdrop-blur border-b border-stone-200 sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-6 lg:px-10 h-16 flex items-center justify-between gap-8">
-          <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => setAboutOpen(true)}
+            title="About BookSmith & Check for Updates"
+            className="flex items-center gap-3 shrink-0 rounded-lg px-1.5 py-1 -ml-1.5 hover:bg-stone-200/60 transition-colors cursor-pointer text-left"
+          >
             <div className="w-8 h-8 rounded-lg bg-amber-700 text-stone-50 flex items-center justify-center shadow-xs">
               <BookOpen className="w-4 h-4" />
             </div>
@@ -82,29 +94,15 @@ export const LibraryHome: React.FC = () => {
                 (beta)
               </sub>
             </span>
-          </div>
+          </button>
 
           <nav aria-label="Library sections" className="hidden md:flex items-center gap-6 text-sm text-stone-600">
             <span className="text-stone-900 font-medium border-b-2 border-amber-700 py-5 whitespace-nowrap">
               My Books
             </span>
-            <button
-              type="button"
-              onClick={handleOpenFolderClick}
-              className="hover:text-stone-900 transition-colors py-5 whitespace-nowrap cursor-pointer"
-            >
-              Open Book Folder…
-            </button>
-            <button
-              type="button"
-              onClick={() => setAboutOpen(true)}
-              className="hover:text-stone-900 transition-colors py-5 whitespace-nowrap cursor-pointer"
-            >
-              About &amp; Updates
-            </button>
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => setWizardOpen(true)}
@@ -112,6 +110,14 @@ export const LibraryHome: React.FC = () => {
             >
               <Plus className="w-4 h-4" />
               Create New Book
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenFolderClick}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-stone-300 bg-transparent hover:bg-stone-100 text-stone-700 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-stone-500" />
+              Open Book Folder…
             </button>
           </div>
         </div>
@@ -350,6 +356,45 @@ export const LibraryHome: React.FC = () => {
               );
             })}
           </section>
+        )}
+
+        {/* Dismissible Random Studio Tip Box */}
+        {!tipDismissed && STUDIO_TIPS[tipIndex] && (
+          <aside
+            aria-label="Studio Tip"
+            className="mt-10 rounded-xl border border-stone-200 bg-white/80 px-4 py-3 flex items-start justify-between gap-4 shadow-2xs"
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200/80 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+                <Lightbulb className="w-3.5 h-3.5" />
+              </div>
+              <div className="min-w-0 text-xs leading-relaxed text-stone-600">
+                <span className="font-semibold text-stone-800 mr-1.5">
+                  Tip · {STUDIO_TIPS[tipIndex].category}:
+                </span>
+                <span>{STUDIO_TIPS[tipIndex].text}</span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setTipIndex((i) => pickRandomTipIndex(i))}
+                title="Show another tip"
+                className="p-1.5 rounded-md text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setTipDismissed(true)}
+                title="Dismiss tip"
+                aria-label="Dismiss tip"
+                className="p-1.5 rounded-md text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </aside>
         )}
       </main>
 

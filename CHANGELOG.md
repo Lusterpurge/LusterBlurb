@@ -1,5 +1,12 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.21u] - 2026-12-22
+### Changed
+- **Book Shelf Header Simplification (`LibraryHome.tsx`):**
+  - Kept **My Books** in the header, moved **Open Book Folder…** to a compact outline-only button to the right of **+ Create New Book**, and removed **About & Updates** from the nav bar (now accessible directly by clicking the **BookSmith (beta)** logo).
+- **Dismissible Random Studio Tip Box (`studioTips.ts`, `LibraryHome.tsx`):**
+  - Added a subtle, dismissible tip card below the bookshelf that surfaces random non-obvious BookSmith UI/UX shortcuts from an easy-to-audit `src/renderer/lib/studioTips.ts` list, with a quick button to cycle to another tip.
+
 ## [0.2.20a] - 2026-12-22
 ### Added & Fixed
 - **BookSmith `(beta)` Subscript Logo (`LibraryHome.tsx`):**
