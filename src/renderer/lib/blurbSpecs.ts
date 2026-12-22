@@ -222,8 +222,7 @@ export function computeEffectiveDpi(
 
   const safeZoom = Math.max(0.05, zoom);
   const coverInPerPx = Math.max(rect.width / srcW, rect.height / srcH);
-  const containInPerPx = Math.min(rect.width / srcW, rect.height / srcH);
-  const inchesPerPx = safeZoom < 1 ? containInPerPx * safeZoom : coverInPerPx * safeZoom;
+  const inchesPerPx = coverInPerPx * safeZoom;
 
   const dpi = Math.round(1 / inchesPerPx);
 

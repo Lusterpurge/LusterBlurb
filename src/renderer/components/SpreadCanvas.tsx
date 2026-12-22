@@ -33,6 +33,7 @@ import {
   snapValueIn,
 } from '../lib/blurbSpecs';
 import {
+  clampPhotoPan,
   computeVisiblePhotoGeometry,
   FLOURISH_LIBRARY,
   getMarginSlotRect,
@@ -79,6 +80,7 @@ export const SpreadCanvas: React.FC = () => {
   const selectElement = useBookStore((s) => s.selectElement);
   const selectSpanned = useBookStore((s) => s.selectSpanned);
   const clearSelection = useBookStore((s) => s.clearSelection);
+  const setZoomFit = useBookStore((s) => s.setZoomFit);
   const stepZoom = useBookStore((s) => s.stepZoom);
   const addPhotoBoxToPage = useBookStore((s) => s.addPhotoBoxToPage);
   const addTextBoxToPage = useBookStore((s) => s.addTextBoxToPage);
@@ -92,9 +94,13 @@ export const SpreadCanvas: React.FC = () => {
   const updateSpanned = useBookStore((s) => s.updateSpanned);
   const updateCover = useBookStore((s) => s.updateCover);
 
+  const stageWrapperRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const lastWheelFlipMsRef = useRef<number>(0);
   const [stageSize, setStageSize] = useState({ width: 880, height: 580 });
+  const [zoomPillVisible, setZoomPillVisible] = useState(false);
+  const zoomPillTimerRef = useRef<number | null>(null);
+  const zoomInitRef = useRef(true);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [dragHoverTarget, setDragHoverTarget] = useState<string | null>(null);
   const swapDragRef = useRef<{
@@ -159,20 +165,45 @@ export const SpreadCanvas: React.FC = () => {
   const liveSpreadRectRef = useRef(liveSpreadRect);
   const interactionRef = useRef<DragInteraction | null>(null);
 
+  // Measure the outer non-scrolling wrapper so scrollbar appearance never triggers a ResizeObserver shutter loop
   useEffect(() => {
-    const el = stageRef.current;
+    const el = stageWrapperRef.current;
     if (!el) return;
     const measure = () => {
-      setStageSize({
-        width: Math.max(360, el.clientWidth - 64),
-        height: Math.max(320, el.clientHeight - 84),
-      });
+      const nextW = Math.max(360, el.clientWidth - 64);
+      const nextH = Math.max(320, el.clientHeight - 108);
+      setStageSize((prev) =>
+        Math.abs(prev.width - nextW) <= 1 && Math.abs(prev.height - nextH) <= 1
+          ? prev
+          : { width: nextW, height: nextH }
+      );
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // Show the top canvas zoom % pill for 4 seconds whenever zoom changes
+  useEffect(() => {
+    if (zoomInitRef.current) {
+      zoomInitRef.current = false;
+      return;
+    }
+    setZoomPillVisible(true);
+    if (zoomPillTimerRef.current !== null) {
+      window.clearTimeout(zoomPillTimerRef.current);
+    }
+    zoomPillTimerRef.current = window.setTimeout(() => {
+      setZoomPillVisible(false);
+      zoomPillTimerRef.current = null;
+    }, 4000);
+    return () => {
+      if (zoomPillTimerRef.current !== null) {
+        window.clearTimeout(zoomPillTimerRef.current);
+      }
+    };
+  }, [zoomPercent, zoomMode]);
 
   const spreads = useMemo(
     () => (activeBook ? buildSpreads(activeBook.pages) : []),
@@ -303,13 +334,32 @@ export const SpreadCanvas: React.FC = () => {
       if (drag.kind === 'pan') {
         const boxWPx = Math.max(20, drag.startRect.width * effectivePpi);
         const boxHPx = Math.max(20, drag.startRect.height * effectivePpi);
-        const nextPanX = Math.max(-100, Math.min(100, drag.startPanX + (dxPx / boxWPx) * 100));
-        const nextPanY = Math.max(-100, Math.min(100, drag.startPanY + (dyPx / boxHPx) * 100));
+        const rawPanX = drag.startPanX + (dxPx / boxWPx) * 100;
+        const rawPanY = drag.startPanY + (dyPx / boxHPx) * 100;
+        const pg = activeBook.pages.find((p) => p.id === drag.pageId);
+        const el = pg?.elements.find((x) => x.id === drag.elementId && x.type === 'photo');
+        const asset = el && el.type === 'photo' && el.photoId ? photoMap.get(el.photoId) : null;
+        const clamped =
+          el && el.type === 'photo' && asset
+            ? clampPhotoPan(
+                boxWPx,
+                boxHPx,
+                asset.widthPx,
+                asset.heightPx,
+                el.zoom,
+                rawPanX,
+                rawPanY,
+                el.rotation
+              )
+            : {
+                panX: Math.max(-100, Math.min(100, rawPanX)),
+                panY: Math.max(-100, Math.min(100, rawPanY)),
+              };
         const nextLive = {
           pageId: drag.pageId,
           elementId: drag.elementId,
-          panX: Math.round(nextPanX),
-          panY: Math.round(nextPanY),
+          panX: Math.round(clamped.panX * 10) / 10,
+          panY: Math.round(clamped.panY * 10) / 10,
         };
         livePanRef.current = nextLive;
         setLivePan(nextLive);
@@ -319,12 +369,30 @@ export const SpreadCanvas: React.FC = () => {
       if (drag.kind === 'pan-spanned') {
         const boxWPx = Math.max(20, drag.startRect.width * effectivePpi);
         const boxHPx = Math.max(20, drag.startRect.height * effectivePpi);
-        const nextPanX = Math.max(-100, Math.min(100, drag.startPanX + (dxPx / boxWPx) * 100));
-        const nextPanY = Math.max(-100, Math.min(100, drag.startPanY + (dyPx / boxHPx) * 100));
+        const rawPanX = drag.startPanX + (dxPx / boxWPx) * 100;
+        const rawPanY = drag.startPanY + (dyPx / boxHPx) * 100;
+        const sp = activeBook.spannedPhotos.find((x) => x.id === drag.elementId);
+        const asset = sp?.photoId ? photoMap.get(sp.photoId) : null;
+        const clamped =
+          sp && asset
+            ? clampPhotoPan(
+                boxWPx,
+                boxHPx,
+                asset.widthPx,
+                asset.heightPx,
+                sp.zoom,
+                rawPanX,
+                rawPanY,
+                sp.rotation
+              )
+            : {
+                panX: Math.max(-100, Math.min(100, rawPanX)),
+                panY: Math.max(-100, Math.min(100, rawPanY)),
+              };
         const nextLive = {
           spannedId: drag.elementId,
-          panX: Math.round(nextPanX),
-          panY: Math.round(nextPanY),
+          panX: Math.round(clamped.panX * 10) / 10,
+          panY: Math.round(clamped.panY * 10) / 10,
         };
         liveSpannedPanRef.current = nextLive;
         setLiveSpannedPan(nextLive);
@@ -1870,7 +1938,31 @@ export const SpreadCanvas: React.FC = () => {
       </div>
 
       {/* Main Scrollable Center Stage + Fixed Bottom Navigation Overlay */}
-      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+      <div
+        ref={stageWrapperRef}
+        className="relative flex-1 min-h-0 flex flex-col overflow-hidden"
+      >
+        {/* Top-Center Auto-Hiding Zoom % Pill (4s) + Compression Warning */}
+        {zoomPillVisible && (
+          <div className="pointer-events-none absolute inset-x-0 top-3.5 flex flex-col items-center gap-1.5 z-30 px-4">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setZoomFit();
+              }}
+              title="Click to reset zoom to 100%"
+              className="pointer-events-auto inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-stone-900/90 hover:bg-stone-900 text-white text-xs font-mono-tabular font-semibold shadow-md backdrop-blur-xs cursor-pointer transition-colors"
+            >
+              <span>{zoomPercent}%</span>
+              {zoomPercent > 125 && (
+                <span className="font-sans font-normal text-[11px] text-amber-200 border-l border-white/20 pl-2">
+                  Preview proxies active — inspect in Full-Res Preview for true print sharpness
+                </span>
+              )}
+            </button>
+          </div>
+        )}
         <div
           ref={stageRef}
           onWheel={(e) => {
@@ -2387,15 +2479,6 @@ export const SpreadCanvas: React.FC = () => {
             </div>
           )}
         </div>
-
-        {/* Popup Warning Banner (fixed above the bottom navigation buttons) */}
-        {!isCoverView && zoomPercent > 125 && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-16 flex justify-center z-30 px-4">
-            <p className="pointer-events-auto text-[11px] text-amber-900 bg-amber-50/95 backdrop-blur-xs border border-amber-200 rounded-full px-3.5 py-1 shadow-sm">
-              Zoomed canvas uses compressed preview proxies for smooth editing — inspect in Lightbox or Export Preview for true print sharpness.
-            </p>
-          </div>
-        )}
 
         {/* Fixed Bottom-Center Navigation Bar (unaffected by canvas zoom or pan) */}
         <div className="pointer-events-none absolute inset-x-0 bottom-3.5 flex justify-center z-30 px-4">

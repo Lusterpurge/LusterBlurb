@@ -790,16 +790,25 @@ async function renderPhotoToJpegBuffer(
       srcH = rotMeta.height || srcH;
     }
 
-    const safeZoom = Math.max(0.1, zoom);
+    const safeZoom = Math.max(0.05, zoom);
     const coverScale = Math.max(boxWPx / srcW, boxHPx / srcH);
-    const containScale = Math.min(boxWPx / srcW, boxHPx / srcH);
-    const drawScale = safeZoom < 1 ? containScale * safeZoom : coverScale * safeZoom;
+    const drawScale = coverScale * safeZoom;
 
     const scaledW = Math.max(1, Math.round(srcW * drawScale));
     const scaledH = Math.max(1, Math.round(srcH * drawScale));
 
-    const rawLeft = (boxWPx - scaledW) / 2 + (panX / 100) * boxWPx;
-    const rawTop = (boxHPx - scaledH) / 2 + (panY / 100) * boxHPx;
+    // Clamp pan so zoom >= 1 always fills the box edge-to-edge (matching canvas)
+    let effPanX = Math.max(-100, Math.min(100, panX));
+    let effPanY = Math.max(-100, Math.min(100, panY));
+    if (safeZoom >= 1) {
+      const maxPanX = Math.max(0, ((scaledW - boxWPx) / 2 / boxWPx) * 100);
+      const maxPanY = Math.max(0, ((scaledH - boxHPx) / 2 / boxHPx) * 100);
+      effPanX = Math.max(-maxPanX, Math.min(maxPanX, effPanX));
+      effPanY = Math.max(-maxPanY, Math.min(maxPanY, effPanY));
+    }
+
+    const rawLeft = (boxWPx - scaledW) / 2 + (effPanX / 100) * boxWPx;
+    const rawTop = (boxHPx - scaledH) / 2 + (effPanY / 100) * boxHPx;
 
     // Clamped visible intersection inside box
     const visLeft = Math.max(0, Math.min(boxWPx, Math.round(rawLeft)));

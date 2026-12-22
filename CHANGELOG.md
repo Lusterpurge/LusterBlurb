@@ -1,5 +1,16 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.23u] - 2026-12-22
+### Changed & Fixed
+- **Eliminated Zoom-Threshold Canvas Shuttering (`SpreadCanvas.tsx`):**
+  - Attached the canvas `ResizeObserver` to the outer non-scrolling stage wrapper instead of the scrollable viewport so scrollbar appearance/disappearance at intermediate zoom steps can never trigger a resize feedback loop.
+- **Top-Center Auto-Hiding Zoom % Pill (`SpreadCanvas.tsx`):**
+  - Added a top-center zoom pill (`95%`, `120%`, etc.) that appears on zoom changes, resets zoom to `100%` when clicked, houses the zoomed-canvas preview-proxy warning, and auto-hides after 4 seconds.
+- **Clamped Photo Panning at ≥100% Zoom (`editingHelpers.ts`, `SpreadCanvas.tsx`, `pdfExporter.ts`):**
+  - Added `clampPhotoPan()` so panning a photo at `zoom >= 100%` always keeps the photo filling its frame edge-to-edge (no accidental gaps), while `zoom < 100%` still allows free positioning anywhere inside the box.
+- **Smooth Continuous 100% → 95% Photo Zoom (`editingHelpers.ts`, `blurbSpecs.ts`, `pdfExporter.ts`):**
+  - Removed the `coverScale` → `containScale` discontinuity at `zoom = 1.0`, making `coverScale * zoom` continuous across all zoom levels so stepping from `100%` to `95%` shrinks smoothly by exactly `5%` on canvas, DPI meter, and exported PDFs.
+
 ## [0.2.22a] - 2026-12-22
 ### Added & Fixed
 - **Fixed Bottom-Center Canvas Navigation & Zoom Scroll Fix (`SpreadCanvas.tsx`, `FinalizingWorkspace.tsx`):**
