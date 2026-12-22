@@ -10,6 +10,11 @@ export interface StudioTip {
 
 export const STUDIO_TIPS: StudioTip[] = [
   {
+    id: 'swap-unselected-photos',
+    category: 'Canvas',
+    text: 'Drag any unselected photo directly onto another photo box to swap (or move) them. Click a photo box first to select it when you want to pan the image inside its frame.',
+  },
+  {
     id: 'span-drag-gutter',
     category: 'Canvas',
     text: 'Drag any photo box across the center spine gutter to automatically turn it into a 2-page spanned photo — or drag it back onto one page to un-span it.',

@@ -1074,9 +1074,7 @@ export const FinalizingWorkspace: React.FC = () => {
           <div className="relative flex-1 min-h-0 flex flex-col bg-stone-200/60 overflow-hidden">
             <div
               ref={previewContainerRef}
-              className={`flex-1 overflow-auto studio-scroll flex p-8 pb-20 ${
-                previewZoom === 'fit' ? 'items-center justify-center' : 'items-start justify-center'
-              }`}
+              className="flex-1 overflow-auto studio-scroll flex p-8 pb-20"
             >
               {(() => {
                 const targetWIn =
@@ -1125,7 +1123,7 @@ export const FinalizingWorkspace: React.FC = () => {
 
                 if (currentPreviewSpread.kind === 'cover') {
                   return (
-                    <div key={`flip-${flipState.seq}`} className={`relative ${flipClass}`}>
+                    <div key={`flip-${flipState.seq}`} className={`relative m-auto shrink-0 ${flipClass}`}>
                       {renderCleanCover(ppi)}
                       {renderPaperLeafOverlay()}
                     </div>
@@ -1144,7 +1142,7 @@ export const FinalizingWorkspace: React.FC = () => {
                 return (
                   <div
                     key={`flip-${flipState.seq}`}
-                    className={`relative flex book-spread-shadow rounded-[2px] bg-white overflow-hidden shrink-0 ${flipClass}`}
+                    className={`relative flex m-auto book-spread-shadow rounded-[2px] bg-white overflow-hidden shrink-0 ${flipClass}`}
                   >
                     {renderPaperLeafOverlay()}
                     {renderCleanFullResPage(

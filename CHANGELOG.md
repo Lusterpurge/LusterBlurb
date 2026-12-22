@@ -1,5 +1,15 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.22a] - 2026-12-22
+### Added & Fixed
+- **Fixed Bottom-Center Canvas Navigation & Zoom Scroll Fix (`SpreadCanvas.tsx`, `FinalizingWorkspace.tsx`):**
+  - Pinned the `< Prev` / `Next >` pill centered just above the bottom `PageFilmstrip` with **Left Page #** and **Right Page #** fixed on the outside — unaffected by canvas zooming or panning.
+  - Positioned zoomed-canvas warning banners cleanly above the fixed navigation pill.
+  - Replaced `items-center justify-center` on scrollable zoom containers with `m-auto` on the inner spread/cover wrappers in both the Editing Canvas and Full-Res Preview, fixing clipped left-edge horizontal scrolling when zoomed in.
+- **Select-Before-Pan & Drag-to-Swap Photos (`SpreadCanvas.tsx`, `bookStore.ts`, `studioTips.ts`):**
+  - Panning a photo inside its frame now requires clicking to select the photo box first.
+  - Dragging an **unselected** photo onto any other unlocked photo box (single-page or 2-page spanned, same page or across the spread) now swaps the two photos (or moves into an empty frame) with a floating thumbnail ghost and drop-target highlight.
+
 ## [0.2.21u] - 2026-12-22
 ### Changed
 - **Book Shelf Header Simplification (`LibraryHome.tsx`):**
