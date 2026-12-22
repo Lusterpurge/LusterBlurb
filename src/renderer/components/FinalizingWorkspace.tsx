@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Eye,
   ClipboardCheck,
@@ -40,7 +40,7 @@ import {
   collectUnifiedAlerts,
   summarizePageInspection,
 } from '../lib/finalizingHelpers';
-import { ExportResult, lusterClient } from '../client/lusterClient';
+import { ExportResult, lusterClient, type PdfExportProgress } from '../client/lusterClient';
 import { useBookStore } from '../store/bookStore';
 
 type FinalizingTab = 'preview' | 'specs' | 'pages' | 'proofread' | 'export';
@@ -69,8 +69,16 @@ export const FinalizingWorkspace: React.FC = () => {
     Boolean(activeBook?.coverOverride.enabled)
   );
   const [exporting, setExporting] = useState<boolean>(false);
+  const [exportProgress, setExportProgress] = useState<PdfExportProgress | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [exportResult, setExportResult] = useState<ExportResult | null>(null);
   const [publishedEditionNum, setPublishedEditionNum] = useState<number | null>(null);
+
+  useEffect(() => {
+    return lusterClient.onPdfExportProgress((progress) => {
+      setExportProgress(progress);
+    });
+  }, []);
 
   const photoMap = useMemo(
     () => new Map<string, PhotoAsset>((activeBook?.photos ?? []).map((p) => [p.id, p])),
@@ -583,6 +591,14 @@ export const FinalizingWorkspace: React.FC = () => {
 
   const handleExport = async () => {
     setExporting(true);
+    setExportError(null);
+    setExportResult(null);
+    setExportProgress({
+      stage: 'preparing',
+      current: 0,
+      total: activeBook.pages.length,
+      message: `Preparing "${activeBook.title}"…`,
+    });
     setPublishedEditionNum(null);
     try {
       if (markAsEdition) {
@@ -593,6 +609,10 @@ export const FinalizingWorkspace: React.FC = () => {
       }
       const res = await lusterClient.exportBlurbPackage(activeBook);
       setExportResult(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setExportError(msg || 'An unexpected error occurred while exporting PDFs.');
+      void lusterClient.logError(`PDF Export failed: ${msg}`, err instanceof Error ? err.stack : undefined);
     } finally {
       setExporting(false);
     }
@@ -1490,11 +1510,48 @@ export const FinalizingWorkspace: React.FC = () => {
                 >
                   <FileOutput className="w-4 h-4" />
                   {exporting
-                    ? 'Preparing Export…'
+                    ? exportProgress?.stage === 'interior'
+                      ? `Exporting Page ${exportProgress.current}/${exportProgress.total}…`
+                      : exportProgress?.message || 'Preparing Export…'
                     : markAsEdition
                     ? `Publish Edition ${nextEditionNumber} & Export`
                     : 'Export Blurb Print Package'}
                 </button>
+
+                {exporting && exportProgress && (
+                  <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-amber-950 font-medium">
+                      <span className="truncate">{exportProgress.message}</span>
+                      <span className="font-mono-tabular shrink-0 ml-2">
+                        {exportProgress.total > 0
+                          ? `${Math.min(100, Math.round((exportProgress.current / exportProgress.total) * 100))}%`
+                          : '…'}
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-amber-200/80 overflow-hidden">
+                      <div
+                        className="h-full bg-amber-700 transition-all duration-150"
+                        style={{
+                          width: `${
+                            exportProgress.total > 0
+                              ? Math.max(4, Math.min(100, Math.round((exportProgress.current / exportProgress.total) * 100)))
+                              : 10
+                          }%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {exportError && (
+                  <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900 space-y-1">
+                    <div className="flex items-center gap-1.5 font-semibold text-red-800">
+                      <XCircle className="w-4 h-4 text-red-600 shrink-0" />
+                      Export Failed
+                    </div>
+                    <p className="text-[11px] text-red-800/90 break-words">{exportError}</p>
+                  </div>
+                )}
 
                 {exportResult && (
                   <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 space-y-2">

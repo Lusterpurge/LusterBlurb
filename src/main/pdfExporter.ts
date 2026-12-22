@@ -1,15 +1,40 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { PDFDocument, PDFFont, PDFPage, StandardFonts, degrees, rgb } from 'pdf-lib';
+import {
+  PDFDocument,
+  PDFFont,
+  PDFOperator,
+  PDFPage,
+  StandardFonts,
+  appendBezierCurve,
+  clip,
+  closePath,
+  degrees,
+  endPath,
+  lineTo,
+  moveTo,
+  popGraphicsState,
+  pushGraphicsState,
+  rgb,
+  setLineWidth,
+  setStrokingColor,
+  stroke,
+} from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import sharp from 'sharp';
-import { EXPORTS_DIR, FONTS_DIR } from './projectStore';
+import { EXPORTS_DIR, FONTS_DIR, PHOTOS_DIR } from './projectStore';
+import {
+  getBundledFontsSearchDirs,
+  isBundledAssetUrl,
+  resolveBundledAssetDiskPath,
+} from './bundledAssets';
 
 sharp.cache(false);
 
 const PT_PER_IN = 72;
 const EXPORT_DPI = 300;
-const MAX_IMAGE_EDGE_PX = 4200;
+const MAX_IMAGE_EDGE_PX = 3600;
+const BEZIER_KAPPA = 0.552284749831;
 
 interface RectIn {
   x: number;
@@ -100,6 +125,9 @@ interface PdfSpannedPhoto {
   panX?: number;
   panY?: number;
   rotation?: number;
+  borderWidthIn?: number;
+  borderColor?: string;
+  cornerRadiusIn?: number;
 }
 
 export interface PdfExportProject {
@@ -111,6 +139,15 @@ export interface PdfExportProject {
   coverType: string;
   paperType: string;
   themeId?: string;
+  themeSelection?: {
+    fontPackId?: string;
+    colorPaletteId?: string;
+    customFonts?: {
+      headingFont?: string;
+      bodyFont?: string;
+      captionFont?: string;
+    };
+  };
   defaultMarginSlots?: Record<string, PdfMarginSlot | undefined>;
   photos: PdfPhotoAsset[];
   cover: {
@@ -132,6 +169,17 @@ export interface PdfExportProject {
   };
   pages: PdfBookPage[];
   spannedPhotos?: PdfSpannedPhoto[];
+}
+
+export interface PdfExportProgress {
+  stage: 'preparing' | 'interior' | 'saving-interior' | 'cover' | 'saving-cover' | 'done';
+  current: number;
+  total: number;
+  message: string;
+}
+
+export interface PdfExportOptions {
+  onProgress?: (progress: PdfExportProgress) => void;
 }
 
 export interface BlurbPdfExportResult {
@@ -166,13 +214,55 @@ const PAPER_CALIPER: Record<string, number> = {
   'mohawk-pearl': 0.0058,
 };
 
-const THEME_DEFAULTS: Record<string, { pageBg: string; coverBg: string; coverText: string; textMuted: string }> = {
-  'modern-gallery': { pageBg: '#FDFCFA', coverBg: '#1C1917', coverText: '#FAF9F6', textMuted: '#57534E' },
-  'warm-heirloom': { pageBg: '#FAF6F0', coverBg: '#3D2E25', coverText: '#FAF5EE', textMuted: '#6B5A4D' },
-  'nordic-minimal': { pageBg: '#F8FAFC', coverBg: '#334155', coverText: '#F8FAFC', textMuted: '#64748B' },
-  'travel-journal': { pageBg: '#FBF8F1', coverBg: '#1E3A34', coverText: '#FBF8F1', textMuted: '#5E6056' },
-  'midnight-studio': { pageBg: '#1C1917', coverBg: '#0C0A09', coverText: '#F5F5F4', textMuted: '#A8A29E' },
+const THEME_DEFAULTS: Record<
+  string,
+  { pageBg: string; coverBg: string; coverText: string; textMuted: string; headingFont: string; bodyFont: string }
+> = {
+  'modern-gallery': {
+    pageBg: '#FDFCFA',
+    coverBg: '#1C1917',
+    coverText: '#FAF9F6',
+    textMuted: '#57534E',
+    headingFont: 'Fraunces',
+    bodyFont: 'Plus Jakarta Sans',
+  },
+  'warm-heirloom': {
+    pageBg: '#FAF6F0',
+    coverBg: '#3D2E25',
+    coverText: '#FAF5EE',
+    textMuted: '#6B5A4D',
+    headingFont: 'Playfair Display',
+    bodyFont: 'Lora',
+  },
+  'nordic-minimal': {
+    pageBg: '#F8FAFC',
+    coverBg: '#334155',
+    coverText: '#F8FAFC',
+    textMuted: '#64748B',
+    headingFont: 'DM Sans',
+    bodyFont: 'DM Sans',
+  },
+  'travel-journal': {
+    pageBg: '#FBF8F1',
+    coverBg: '#1E3A34',
+    coverText: '#FBF8F1',
+    textMuted: '#5E6056',
+    headingFont: 'Fraunces',
+    bodyFont: 'DM Sans',
+  },
+  'midnight-studio': {
+    pageBg: '#1C1917',
+    coverBg: '#0C0A09',
+    coverText: '#F5F5F4',
+    textMuted: '#A8A29E',
+    headingFont: 'Cormorant Garamond',
+    bodyFont: 'Plus Jakarta Sans',
+  },
 };
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
 
 function parseHexColor(hex: string | undefined, fallback = '#292524') {
   const raw = (hex || fallback).trim().replace(/^#/, '');
@@ -183,7 +273,7 @@ function parseHexColor(hex: string | undefined, fallback = '#292524') {
 }
 
 /**
- * Replaces characters outside WinAnsi encoding so pdf-lib's StandardFonts never throw.
+ * Replaces characters outside WinAnsi encoding for last-resort StandardFonts.
  */
 function sanitizeWinAnsi(text: string): string {
   return text
@@ -197,29 +287,12 @@ function sanitizeWinAnsi(text: string): string {
     .replace(/[^\x09\x0A\x0D\x20-\xFF]/g, '');
 }
 
-function resolvePhotoDiskPath(bookFolderPath: string, asset: PdfPhotoAsset): string | null {
-  const candidates = [asset.quarantinedFile, asset.src];
-  for (const raw of candidates) {
-    if (!raw || typeof raw !== 'string') continue;
-    if (raw.startsWith('luster-media://')) {
-      try {
-        const parsed = new URL(raw);
-        const rel = parsed.searchParams.get('file');
-        if (rel) {
-          const resolved = path.resolve(bookFolderPath, rel);
-          if (resolved.startsWith(path.resolve(bookFolderPath) + path.sep)) return resolved;
-        }
-      } catch {
-        continue;
-      }
-    } else if (raw.startsWith('photos/') || raw.startsWith('previews/') || raw.startsWith('thumbnails/')) {
-      const resolved = path.resolve(bookFolderPath, raw);
-      if (resolved.startsWith(path.resolve(bookFolderPath) + path.sep)) return resolved;
-    } else if (path.isAbsolute(raw)) {
-      return raw;
-    }
-  }
-  return null;
+/**
+ * Strips non-printable control chars while preserving Unicode typography for embedded TrueType fonts.
+ */
+function sanitizeForFont(text: string, isEmbeddedUnicode: boolean): string {
+  if (!isEmbeddedUnicode) return sanitizeWinAnsi(text);
+  return text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
 }
 
 async function fileExists(p: string): Promise<boolean> {
@@ -229,6 +302,63 @@ async function fileExists(p: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Resolves a photo's full-resolution disk path, automatically copying built-in demo / sample pack
+ * images into `<bookFolderPath>/photos/` if they haven't been materialized yet.
+ */
+async function resolvePhotoDiskPath(
+  bookFolderPath: string,
+  asset: PdfPhotoAsset
+): Promise<string | null> {
+  const candidates = [asset.quarantinedFile, asset.src];
+  for (const raw of candidates) {
+    if (!raw || typeof raw !== 'string') continue;
+    if (raw.startsWith('luster-media://')) {
+      try {
+        const parsed = new URL(raw);
+        const rel = parsed.searchParams.get('file');
+        if (rel) {
+          const resolved = path.resolve(bookFolderPath, rel);
+          if (
+            resolved.startsWith(path.resolve(bookFolderPath) + path.sep) &&
+            (await fileExists(resolved))
+          ) {
+            return resolved;
+          }
+        }
+      } catch {
+        continue;
+      }
+    } else if (raw.startsWith('photos/') || raw.startsWith('previews/') || raw.startsWith('thumbnails/')) {
+      const resolved = path.resolve(bookFolderPath, raw);
+      if (
+        resolved.startsWith(path.resolve(bookFolderPath) + path.sep) &&
+        (await fileExists(resolved))
+      ) {
+        return resolved;
+      }
+    } else if (isBundledAssetUrl(raw)) {
+      // Built-in demo or sample-pack photo -> copy into <bookFolder>/photos/ so the book is self-contained
+      const bundledDisk = await resolveBundledAssetDiskPath(raw);
+      if (bundledDisk) {
+        const photosDir = path.join(bookFolderPath, PHOTOS_DIR);
+        await fs.mkdir(photosDir, { recursive: true });
+        const safeName = path
+          .basename(asset.filename || path.basename(bundledDisk))
+          .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_');
+        const destPath = path.join(photosDir, safeName);
+        if (!(await fileExists(destPath))) {
+          await fs.copyFile(bundledDisk, destPath).catch(() => {});
+        }
+        return (await fileExists(destPath)) ? destPath : bundledDisk;
+      }
+    } else if (path.isAbsolute(raw) && (await fileExists(raw))) {
+      return raw;
+    }
+  }
+  return null;
 }
 
 function computeCoverDims(project: PdfExportProject) {
@@ -268,13 +398,34 @@ function computeCoverDims(project: PdfExportProject) {
   };
 }
 
+function safeMeasureWidth(font: PDFFont, text: string, fontSizePt: number): number {
+  try {
+    return font.widthOfTextAtSize(text, fontSizePt);
+  } catch {
+    return font.widthOfTextAtSize(sanitizeWinAnsi(text), fontSizePt);
+  }
+}
+
+function safeDrawText(
+  page: PDFPage,
+  text: string,
+  options: Parameters<PDFPage['drawText']>[1]
+): void {
+  try {
+    page.drawText(text, options);
+  } catch {
+    page.drawText(sanitizeWinAnsi(text), options);
+  }
+}
+
 function wrapTextLines(
   text: string,
   font: PDFFont,
+  isUnicode: boolean,
   fontSizePt: number,
   maxWidthPt: number
 ): string[] {
-  const paragraphs = sanitizeWinAnsi(text).split(/\r?\n/);
+  const paragraphs = sanitizeForFont(text, isUnicode).split(/\r?\n/);
   const lines: string[] = [];
 
   for (const para of paragraphs) {
@@ -286,7 +437,7 @@ function wrapTextLines(
     let current = '';
     for (const word of words) {
       const candidate = current ? `${current} ${word}` : word;
-      const width = font.widthOfTextAtSize(candidate, fontSizePt);
+      const width = safeMeasureWidth(font, candidate, fontSizePt);
       if (width <= maxWidthPt || !current) {
         current = candidate;
       } else {
@@ -299,106 +450,327 @@ function wrapTextLines(
   return lines;
 }
 
-interface FontBundle {
-  sans: PDFFont;
-  sansBold: PDFFont;
-  sansItalic: PDFFont;
-  sansBoldItalic: PDFFont;
-  serif: PDFFont;
-  serifBold: PDFFont;
-  serifItalic: PDFFont;
-  mono: PDFFont;
-  custom: Map<string, PDFFont>;
+// ============================================================================
+// EMBEDDED TRUETYPE FONT MANAGER (Blurb requires 100% embedded fonts)
+// ============================================================================
+
+interface ResolvedFont {
+  font: PDFFont;
+  isUnicode: boolean;
 }
 
-async function loadFonts(doc: PDFDocument, bookFolderPath: string): Promise<FontBundle> {
-  doc.registerFontkit(fontkit);
-  const custom = new Map<string, PDFFont>();
+const BUNDLED_FONT_FILES: Record<string, { regular: string; bold?: string; italic?: string }> = {
+  fraunces: { regular: 'Fraunces-Regular.ttf', bold: 'Fraunces-Bold.ttf' },
+  'plus jakarta sans': {
+    regular: 'PlusJakartaSans-Regular.ttf',
+    bold: 'PlusJakartaSans-Bold.ttf',
+    italic: 'PlusJakartaSans-Italic.ttf',
+  },
+  lora: { regular: 'Lora-Regular.ttf', bold: 'Lora-Bold.ttf', italic: 'Lora-Italic.ttf' },
+  'playfair display': {
+    regular: 'PlayfairDisplay-Regular.ttf',
+    bold: 'PlayfairDisplay-Bold.ttf',
+    italic: 'PlayfairDisplay-Italic.ttf',
+  },
+  'cormorant garamond': {
+    regular: 'CormorantGaramond-Regular.ttf',
+    bold: 'CormorantGaramond-Bold.ttf',
+    italic: 'CormorantGaramond-Italic.ttf',
+  },
+  'dm sans': {
+    regular: 'DMSans-Regular.ttf',
+    bold: 'DMSans-Bold.ttf',
+    italic: 'DMSans-Italic.ttf',
+  },
+  caveat: { regular: 'Caveat-Regular.ttf' },
+  'jetbrains mono': { regular: 'JetBrainsMono-Regular.ttf' },
+};
 
-  try {
-    const fontsDir = path.join(bookFolderPath, FONTS_DIR);
-    const entries = await fs.readdir(fontsDir);
-    for (const file of entries) {
-      if (!/\.(ttf|otf)$/i.test(file)) continue;
-      const bytes = await fs.readFile(path.join(fontsDir, file));
-      const embedded = await doc.embedFont(bytes, { subset: true });
-      const cleanName = file.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().toLowerCase();
-      custom.set(cleanName, embedded);
+const SYSTEM_FALLBACK_PATHS = {
+  sans: [
+    'C:\\Windows\\Fonts\\arial.ttf',
+    '/System/Library/Fonts/Supplemental/Arial.ttf',
+    '/Library/Fonts/Arial.ttf',
+  ],
+  sansBold: [
+    'C:\\Windows\\Fonts\\arialbd.ttf',
+    '/System/Library/Fonts/Supplemental/Arial Bold.ttf',
+  ],
+  sansItalic: [
+    'C:\\Windows\\Fonts\\ariali.ttf',
+    '/System/Library/Fonts/Supplemental/Arial Italic.ttf',
+  ],
+  serif: [
+    'C:\\Windows\\Fonts\\georgia.ttf',
+    'C:\\Windows\\Fonts\\times.ttf',
+    '/System/Library/Fonts/Supplemental/Georgia.ttf',
+  ],
+  serifBold: [
+    'C:\\Windows\\Fonts\\georgiab.ttf',
+    'C:\\Windows\\Fonts\\timesbd.ttf',
+    '/System/Library/Fonts/Supplemental/Georgia Bold.ttf',
+  ],
+  serifItalic: [
+    'C:\\Windows\\Fonts\\georgiai.ttf',
+    'C:\\Windows\\Fonts\\timesi.ttf',
+    '/System/Library/Fonts/Supplemental/Georgia Italic.ttf',
+  ],
+  mono: [
+    'C:\\Windows\\Fonts\\consola.ttf',
+    'C:\\Windows\\Fonts\\cour.ttf',
+    '/System/Library/Fonts/Supplemental/Courier New.ttf',
+  ],
+};
+
+class EmbeddedFontManager {
+  private readonly cache = new Map<string, ResolvedFont>();
+  private readonly customFontPaths = new Map<string, string>();
+  private bundledFontsDir: string | null = null;
+  private initialized = false;
+
+  constructor(
+    private readonly doc: PDFDocument,
+    private readonly bookFolderPath: string
+  ) {
+    this.doc.registerFontkit(fontkit);
+  }
+
+  async init(): Promise<void> {
+    if (this.initialized) return;
+    this.initialized = true;
+
+    // Locate bundled OFL fonts directory
+    for (const dir of getBundledFontsSearchDirs()) {
+      if (await fileExists(path.join(dir, 'PlusJakartaSans-Regular.ttf'))) {
+        this.bundledFontsDir = dir;
+        break;
+      }
     }
-  } catch {
-    // No custom fonts directory or empty — standard fonts cover cleanly
+
+    // Index any user-imported custom fonts in `<bookFolder>/fonts/`
+    try {
+      const fontsDir = path.join(this.bookFolderPath, FONTS_DIR);
+      const entries = await fs.readdir(fontsDir);
+      for (const file of entries) {
+        if (!/\.(ttf|otf)$/i.test(file)) continue;
+        const cleanName = file.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().toLowerCase();
+        this.customFontPaths.set(cleanName, path.join(fontsDir, file));
+      }
+    } catch {
+      // No custom fonts directory
+    }
   }
 
-  return {
-    sans: await doc.embedFont(StandardFonts.Helvetica),
-    sansBold: await doc.embedFont(StandardFonts.HelveticaBold),
-    sansItalic: await doc.embedFont(StandardFonts.HelveticaOblique),
-    sansBoldItalic: await doc.embedFont(StandardFonts.HelveticaBoldOblique),
-    serif: await doc.embedFont(StandardFonts.TimesRoman),
-    serifBold: await doc.embedFont(StandardFonts.TimesRomanBold),
-    serifItalic: await doc.embedFont(StandardFonts.TimesRomanItalic),
-    mono: await doc.embedFont(StandardFonts.Courier),
-    custom,
-  };
+  private async embedFromDisk(filePath: string): Promise<ResolvedFont | null> {
+    const cacheKey = `file:${filePath}`;
+    const cached = this.cache.get(cacheKey);
+    if (cached) return cached;
+    try {
+      const bytes = await fs.readFile(filePath);
+      const font = await this.doc.embedFont(bytes, { subset: true });
+      const resolved: ResolvedFont = { font, isUnicode: true };
+      this.cache.set(cacheKey, resolved);
+      return resolved;
+    } catch {
+      return null;
+    }
+  }
+
+  private async embedStandard(std: StandardFonts): Promise<ResolvedFont> {
+    const cacheKey = `std:${std}`;
+    const cached = this.cache.get(cacheKey);
+    if (cached) return cached;
+    const font = await this.doc.embedFont(std);
+    const resolved: ResolvedFont = { font, isUnicode: false };
+    this.cache.set(cacheKey, resolved);
+    return resolved;
+  }
+
+  async getFont(
+    family: string | undefined,
+    bold = false,
+    italic = false
+  ): Promise<ResolvedFont> {
+    await this.init();
+
+    const rawKey = (family || '').toLowerCase().trim();
+    // Strip CSS fallback stacks like "'Fraunces', Georgia, serif" -> "fraunces"
+    const primaryFamily = rawKey.split(',')[0].replace(/['"]/g, '').trim();
+    const lookupKey = `${primaryFamily}|${bold ? 1 : 0}|${italic ? 1 : 0}`;
+    const cached = this.cache.get(lookupKey);
+    if (cached) return cached;
+
+    let resolved: ResolvedFont | null = null;
+
+    // 1. Custom book font in `<bookFolder>/fonts/`
+    const customPath = this.customFontPaths.get(primaryFamily);
+    if (customPath) {
+      resolved = await this.embedFromDisk(customPath);
+    }
+
+    // 2. Bundled BookSmith OFL TrueType fonts (`assets/fonts/`)
+    if (!resolved && this.bundledFontsDir) {
+      const entry = BUNDLED_FONT_FILES[primaryFamily];
+      if (entry) {
+        const chosenFile =
+          (bold && entry.bold) || (italic && entry.italic) || entry.regular;
+        resolved = await this.embedFromDisk(path.join(this.bundledFontsDir, chosenFile));
+      }
+    }
+
+    // 3. Semantic category match to bundled OFL fonts
+    if (!resolved && this.bundledFontsDir) {
+      const isMono = primaryFamily.includes('mono') || primaryFamily.includes('courier');
+      const isHandwriting = primaryFamily.includes('caveat') || primaryFamily.includes('script');
+      const isSerif =
+        primaryFamily.includes('serif') ||
+        primaryFamily.includes('fraunces') ||
+        primaryFamily.includes('garamond') ||
+        primaryFamily.includes('playfair') ||
+        primaryFamily.includes('merriweather') ||
+        primaryFamily.includes('lora') ||
+        primaryFamily.includes('times') ||
+        primaryFamily.includes('baskerville') ||
+        primaryFamily.includes('georgia') ||
+        primaryFamily.includes('cormorant');
+
+      const fallbackFamily = isMono
+        ? 'jetbrains mono'
+        : isHandwriting
+          ? 'caveat'
+          : isSerif
+            ? 'lora'
+            : 'plus jakarta sans';
+      const entry = BUNDLED_FONT_FILES[fallbackFamily];
+      if (entry) {
+        const chosenFile =
+          (bold && entry.bold) || (italic && entry.italic) || entry.regular;
+        resolved = await this.embedFromDisk(path.join(this.bundledFontsDir, chosenFile));
+      }
+    }
+
+    // 4. OS System TrueType fallback (still 100% embedded!)
+    if (!resolved) {
+      const isMono = primaryFamily.includes('mono') || primaryFamily.includes('courier');
+      const isSerif =
+        primaryFamily.includes('serif') ||
+        primaryFamily.includes('fraunces') ||
+        primaryFamily.includes('garamond') ||
+        primaryFamily.includes('playfair') ||
+        primaryFamily.includes('lora') ||
+        primaryFamily.includes('times') ||
+        primaryFamily.includes('georgia');
+      const sysKey: keyof typeof SYSTEM_FALLBACK_PATHS = isMono
+        ? 'mono'
+        : isSerif
+          ? bold
+            ? 'serifBold'
+            : italic
+              ? 'serifItalic'
+              : 'serif'
+          : bold
+            ? 'sansBold'
+            : italic
+              ? 'sansItalic'
+              : 'sans';
+      for (const sysPath of SYSTEM_FALLBACK_PATHS[sysKey]) {
+        if (await fileExists(sysPath)) {
+          resolved = await this.embedFromDisk(sysPath);
+          if (resolved) break;
+        }
+      }
+    }
+
+    // 5. Last-resort StandardFont (only if no TTFs exist anywhere on the system)
+    if (!resolved) {
+      const isMono = primaryFamily.includes('mono') || primaryFamily.includes('courier');
+      const isSerif =
+        primaryFamily.includes('serif') ||
+        primaryFamily.includes('fraunces') ||
+        primaryFamily.includes('garamond') ||
+        primaryFamily.includes('playfair') ||
+        primaryFamily.includes('lora');
+      const std = isMono
+        ? StandardFonts.Courier
+        : isSerif
+          ? bold
+            ? StandardFonts.TimesRomanBold
+            : italic
+              ? StandardFonts.TimesRomanItalic
+              : StandardFonts.TimesRoman
+          : bold && italic
+            ? StandardFonts.HelveticaBoldOblique
+            : bold
+              ? StandardFonts.HelveticaBold
+              : italic
+                ? StandardFonts.HelveticaOblique
+                : StandardFonts.Helvetica;
+      resolved = await this.embedStandard(std);
+    }
+
+    this.cache.set(lookupKey, resolved);
+    return resolved;
+  }
 }
 
-function pickFont(
-  fonts: FontBundle,
-  family: string | undefined,
-  bold: boolean,
-  italic: boolean
-): PDFFont {
-  const key = (family || '').toLowerCase().trim();
-  if (fonts.custom.has(key)) return fonts.custom.get(key)!;
-  if (key.includes('mono') || key.includes('courier')) return fonts.mono;
-  const isSerif =
-    key.includes('serif') ||
-    key.includes('garamond') ||
-    key.includes('playfair') ||
-    key.includes('merriweather') ||
-    key.includes('lora') ||
-    key.includes('times') ||
-    key.includes('baskerville') ||
-    key.includes('georgia') ||
-    key.includes('cormorant');
-  if (isSerif) {
-    if (bold) return fonts.serifBold;
-    if (italic) return fonts.serifItalic;
-    return fonts.serif;
-  }
-  if (bold && italic) return fonts.sansBoldItalic;
-  if (bold) return fonts.sansBold;
-  if (italic) return fonts.sansItalic;
-  return fonts.sans;
+// ============================================================================
+// PDF VECTOR ROUNDED RECTANGLE OPERATORS (Zero-PNG, Infinite-DPI Corners)
+// ============================================================================
+
+function buildRoundedRectOperators(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  rRaw: number
+): PDFOperator[] {
+  const r = Math.max(0, Math.min(rRaw, w / 2, h / 2));
+  const k = r * BEZIER_KAPPA;
+  return [
+    moveTo(x + r, y),
+    lineTo(x + w - r, y),
+    appendBezierCurve(x + w - r + k, y, x + w, y + r - k, x + w, y + r),
+    lineTo(x + w, y + h - r),
+    appendBezierCurve(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h),
+    lineTo(x + r, y + h),
+    appendBezierCurve(x + r - k, y + h, x, y + h - r + k, x, y + h - r),
+    lineTo(x, y + r),
+    appendBezierCurve(x, y + r - k, x + r - k, y, x + r, y),
+    closePath(),
+  ];
 }
+
+// ============================================================================
+// FAST SINGLE-PASS 300 DPI sRGB JPEG RENDERER
+// ============================================================================
 
 /**
- * Renders a photo cropped, rotated, and resampled to exact 300 DPI sRGB using sharp.
+ * Renders a photo cropped, rotated, and resampled to exact 300 DPI sRGB JPEG in a single sharp pass.
  * Mirrors the renderer's computeVisiblePhotoGeometry so exported PDFs match the canvas 1:1.
+ * Rounded corners are applied via PDF vector clipping paths instead of huge PNGs.
  */
-async function renderPhotoToBuffer(
+async function renderPhotoToJpegBuffer(
   diskPath: string,
   targetWIn: number,
   targetHIn: number,
   zoom = 1,
   panX = 0,
   panY = 0,
-  rotation = 0,
-  cornerRadiusIn = 0
+  rotation = 0
 ): Promise<{
   buffer: Buffer;
-  format: 'jpeg' | 'png';
   drawOffsetIn: { x: number; y: number; w: number; h: number };
 } | null> {
   try {
-    let pipeline = sharp(diskPath).rotate().toColorspace('srgb');
-    if (rotation && rotation % 360 !== 0) {
-      pipeline = pipeline.rotate(rotation);
-    }
-    const baseBuf = await pipeline.toBuffer();
-    const meta = await sharp(baseBuf).metadata();
-    const srcW = meta.width || 1;
-    const srcH = meta.height || 1;
+    const rawMeta = await sharp(diskPath).metadata();
+    const rawW = rawMeta.width || 1;
+    const rawH = rawMeta.height || 1;
+    // EXIF orientations 5..8 rotate 90°/270°, swapping width and height after `.rotate()`
+    const swapsAxes = Boolean(rawMeta.orientation && rawMeta.orientation >= 5 && rawMeta.orientation <= 8);
+    let srcW = swapsAxes ? rawH : rawW;
+    let srcH = swapsAxes ? rawW : rawH;
+
+    const customRot = ((rotation || 0) % 360 + 360) % 360;
 
     // Target box in pixels at 300 DPI (clamped for memory safety)
     const scaleFactor = Math.min(
@@ -408,6 +780,15 @@ async function renderPhotoToBuffer(
     const dpi = EXPORT_DPI * scaleFactor;
     const boxWPx = Math.max(16, Math.round(targetWIn * dpi));
     const boxHPx = Math.max(16, Math.round(targetHIn * dpi));
+
+    let preRotatedBuf: Buffer | null = null;
+    if (customRot !== 0) {
+      // Only materialize intermediate buffer when explicit user rotation is non-zero
+      preRotatedBuf = await sharp(diskPath).rotate().rotate(customRot).toColorspace('srgb').toBuffer();
+      const rotMeta = await sharp(preRotatedBuf).metadata();
+      srcW = rotMeta.width || srcW;
+      srcH = rotMeta.height || srcH;
+    }
 
     const safeZoom = Math.max(0.1, zoom);
     const coverScale = Math.max(boxWPx / srcW, boxHPx / srcH);
@@ -428,47 +809,35 @@ async function renderPhotoToBuffer(
     const visW = Math.max(1, visRight - visLeft);
     const visH = Math.max(1, visBottom - visTop);
 
-    // Extract region from scaled source
-    const extractLeft = Math.max(0, Math.min(scaledW - 1, Math.round(visLeft - rawLeft)));
-    const extractTop = Math.max(0, Math.min(scaledH - 1, Math.round(visTop - rawTop)));
-    const extractW = Math.max(1, Math.min(scaledW - extractLeft, visW));
-    const extractH = Math.max(1, Math.min(scaledH - extractTop, visH));
+    // Map visible box intersection back to source pixel coordinates for single-pass extract -> resize
+    const extractLeftScaled = Math.max(0, Math.min(scaledW - 1, Math.round(visLeft - rawLeft)));
+    const extractTopScaled = Math.max(0, Math.min(scaledH - 1, Math.round(visTop - rawTop)));
+    const extractWScaled = Math.max(1, Math.min(scaledW - extractLeftScaled, visW));
+    const extractHScaled = Math.max(1, Math.min(scaledH - extractTopScaled, visH));
 
-    let outPipeline = sharp(baseBuf)
-      .resize(scaledW, scaledH, { fit: 'fill' })
-      .extract({ left: extractLeft, top: extractTop, width: extractW, height: extractH });
+    const srcCropLeft = Math.max(0, Math.min(srcW - 1, Math.floor((extractLeftScaled / scaledW) * srcW)));
+    const srcCropTop = Math.max(0, Math.min(srcH - 1, Math.floor((extractTopScaled / scaledH) * srcH)));
+    const srcCropW = Math.max(1, Math.min(srcW - srcCropLeft, Math.ceil((extractWScaled / scaledW) * srcW)));
+    const srcCropH = Math.max(1, Math.min(srcH - srcCropTop, Math.ceil((extractHScaled / scaledH) * srcH)));
 
-    const useRounded = cornerRadiusIn > 0.005;
-    if (useRounded) {
-      const rPx = Math.min(Math.round(cornerRadiusIn * dpi), Math.floor(Math.min(extractW, extractH) / 2));
-      const maskSvg = Buffer.from(
-        `<svg width="${extractW}" height="${extractH}"><rect x="0" y="0" width="${extractW}" height="${extractH}" rx="${rPx}" ry="${rPx}" fill="white"/></svg>`
-      );
-      outPipeline = outPipeline
-        .ensureAlpha()
-        .composite([{ input: maskSvg, blend: 'dest-in' }]);
-      const buffer = await outPipeline.png().toBuffer();
-      return {
-        buffer,
-        format: 'png',
-        drawOffsetIn: {
-          x: visLeft / dpi,
-          y: visTop / dpi,
-          w: extractW / dpi,
-          h: extractH / dpi,
-        },
-      };
-    }
+    const pipeline = preRotatedBuf
+      ? sharp(preRotatedBuf)
+      : sharp(diskPath).rotate();
 
-    const buffer = await outPipeline.jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toBuffer();
+    const buffer = await pipeline
+      .extract({ left: srcCropLeft, top: srcCropTop, width: srcCropW, height: srcCropH })
+      .resize(extractWScaled, extractHScaled, { fit: 'fill' })
+      .toColorspace('srgb')
+      .jpeg({ quality: 90 })
+      .toBuffer();
+
     return {
       buffer,
-      format: 'jpeg',
       drawOffsetIn: {
         x: visLeft / dpi,
         y: visTop / dpi,
-        w: extractW / dpi,
-        h: extractH / dpi,
+        w: extractWScaled / dpi,
+        h: extractHScaled / dpi,
       },
     };
   } catch {
@@ -491,24 +860,21 @@ async function drawPhotoOnPage(
     borderWidthIn?: number;
     borderColor?: string;
     cornerRadiusIn?: number;
+    opacity?: number;
   }
 ): Promise<void> {
-  const rendered = await renderPhotoToBuffer(
+  const rendered = await renderPhotoToJpegBuffer(
     diskPath,
     rectIn.width,
     rectIn.height,
     opts.zoom ?? 1,
     opts.panX ?? 0,
     opts.panY ?? 0,
-    opts.rotation ?? 0,
-    opts.cornerRadiusIn ?? 0
+    opts.rotation ?? 0
   );
   if (!rendered) return;
 
-  const img =
-    rendered.format === 'png'
-      ? await doc.embedPng(rendered.buffer)
-      : await doc.embedJpg(rendered.buffer);
+  const img = await doc.embedJpg(rendered.buffer);
 
   const absXIn = bleedIn + rectIn.x + rendered.drawOffsetIn.x;
   const absTopIn = bleedIn + rectIn.y + rendered.drawOffsetIn.y;
@@ -518,26 +884,80 @@ async function drawPhotoOnPage(
   // PDF origin is bottom-left
   const yPt = (pageHeightIn - absTopIn - rendered.drawOffsetIn.h) * PT_PER_IN;
 
-  pdfPage.drawImage(img, { x: xPt, y: yPt, width: wPt, height: hPt });
+  const rPt = (opts.cornerRadiusIn ?? 0) > 0.005
+    ? Math.min((opts.cornerRadiusIn ?? 0) * PT_PER_IN, wPt / 2, hPt / 2)
+    : 0;
 
-  if (opts.borderWidthIn && opts.borderWidthIn > 0) {
-    pdfPage.drawRectangle({
+  if (rPt > 0.25) {
+    pdfPage.pushOperators(
+      pushGraphicsState(),
+      ...buildRoundedRectOperators(xPt, yPt, wPt, hPt, rPt),
+      clip(),
+      endPath()
+    );
+    pdfPage.drawImage(img, {
       x: xPt,
       y: yPt,
       width: wPt,
       height: hPt,
-      borderColor: parseHexColor(opts.borderColor, '#FFFFFF'),
-      borderWidth: opts.borderWidthIn * PT_PER_IN,
+      ...(typeof opts.opacity === 'number' ? { opacity: opts.opacity } : {}),
     });
+    pdfPage.pushOperators(popGraphicsState());
+  } else {
+    pdfPage.drawImage(img, {
+      x: xPt,
+      y: yPt,
+      width: wPt,
+      height: hPt,
+      ...(typeof opts.opacity === 'number' ? { opacity: opts.opacity } : {}),
+    });
+  }
+
+  if (opts.borderWidthIn && opts.borderWidthIn > 0) {
+    const bwPt = opts.borderWidthIn * PT_PER_IN;
+    const borderCol = parseHexColor(opts.borderColor, '#FFFFFF');
+    if (rPt > 0.25) {
+      // Stroke crisp concentric vector rounded border
+      pdfPage.pushOperators(
+        pushGraphicsState(),
+        setLineWidth(bwPt),
+        setStrokingColor(borderCol),
+        ...buildRoundedRectOperators(xPt, yPt, wPt, hPt, rPt),
+        stroke(),
+        popGraphicsState()
+      );
+    } else {
+      pdfPage.drawRectangle({
+        x: xPt,
+        y: yPt,
+        width: wPt,
+        height: hPt,
+        borderColor: borderCol,
+        borderWidth: bwPt,
+      });
+    }
   }
 }
 
 export async function exportBlurbPdfs(
   bookFolderPath: string,
-  project: PdfExportProject
+  project: PdfExportProject,
+  options: PdfExportOptions = {}
 ): Promise<BlurbPdfExportResult> {
+  const emit = options.onProgress;
+  const totalPages = project.pages.length;
+
+  emit?.({
+    stage: 'preparing',
+    current: 0,
+    total: totalPages,
+    message: `Preparing "${project.title}" (${totalPages} pages)…`,
+  });
+
   const fmt = FORMAT_SPECS[project.formatId] ?? FORMAT_SPECS['10x8'];
   const theme = THEME_DEFAULTS[project.themeId ?? 'modern-gallery'] ?? THEME_DEFAULTS['modern-gallery'];
+  const headingFontName = project.themeSelection?.customFonts?.headingFont ?? theme.headingFont;
+  const bodyFontName = project.themeSelection?.customFonts?.bodyFont ?? theme.bodyFont;
   const bleedIn = fmt.bleed;
   const interiorPageWIn = fmt.w + bleedIn * 2;
   const interiorPageHIn = fmt.h + bleedIn * 2;
@@ -552,19 +972,38 @@ export async function exportBlurbPdfs(
   const exportsDir = path.join(bookFolderPath, EXPORTS_DIR);
   await fs.mkdir(exportsDir, { recursive: true });
 
+  // Cache resolved disk paths across pages so repeated photos don't hit fs.access repeatedly
+  const resolvedPathCache = new Map<string, string | null>();
+  const getPhotoDiskPath = async (photoId: string): Promise<string | null> => {
+    if (resolvedPathCache.has(photoId)) return resolvedPathCache.get(photoId)!;
+    const asset = photoMap.get(photoId);
+    const resolved = asset ? await resolvePhotoDiskPath(bookFolderPath, asset) : null;
+    resolvedPathCache.set(photoId, resolved);
+    return resolved;
+  };
+
   // =========================================================================
-  // 1. INTERIOR PDF (Single Pages, Trim + Bleed, 300 DPI sRGB)
+  // 1. INTERIOR PDF (Single Pages, Trim + Bleed, 300 DPI sRGB, Embedded TTF)
   // =========================================================================
   const interiorDoc = await PDFDocument.create();
   interiorDoc.setTitle(project.title);
   interiorDoc.setAuthor(project.author || 'BookSmith');
   interiorDoc.setCreator('BookSmith by LusterSoft');
-  const interiorFonts = await loadFonts(interiorDoc, bookFolderPath);
+  const interiorFonts = new EmbeddedFontManager(interiorDoc, bookFolderPath);
+  await interiorFonts.init();
 
-  for (let i = 0; i < project.pages.length; i++) {
+  for (let i = 0; i < totalPages; i++) {
     const bp = project.pages[i];
     const pageNum = i + 1;
     const isRight = pageNum % 2 === 1;
+
+    emit?.({
+      stage: 'interior',
+      current: pageNum,
+      total: totalPages,
+      message: `Rendering interior page ${pageNum} of ${totalPages}…`,
+    });
+
     const pdfPage = interiorDoc.addPage([
       interiorPageWIn * PT_PER_IN,
       interiorPageHIn * PT_PER_IN,
@@ -585,9 +1024,8 @@ export async function exportBlurbPdfs(
 
     // Optional full-bleed background photo
     if (bp.background?.mode === 'photo' && bp.background.photoId) {
-      const bgAsset = photoMap.get(bp.background.photoId);
-      const bgDisk = bgAsset ? resolvePhotoDiskPath(bookFolderPath, bgAsset) : null;
-      if (bgDisk && (await fileExists(bgDisk))) {
+      const bgDisk = await getPhotoDiskPath(bp.background.photoId);
+      if (bgDisk) {
         const buf = await sharp(bgDisk)
           .rotate()
           .toColorspace('srgb')
@@ -596,7 +1034,7 @@ export async function exportBlurbPdfs(
             Math.round(interiorPageHIn * Math.min(EXPORT_DPI, 220)),
             { fit: 'cover' }
           )
-          .jpeg({ quality: 88 })
+          .jpeg({ quality: 86 })
           .toBuffer();
         const img = await interiorDoc.embedJpg(buf);
         pdfPage.drawImage(img, {
@@ -612,9 +1050,8 @@ export async function exportBlurbPdfs(
     // Elements (photos + text boxes)
     for (const el of bp.elements) {
       if (el.type === 'photo' && el.photoId) {
-        const asset = photoMap.get(el.photoId);
-        const diskPath = asset ? resolvePhotoDiskPath(bookFolderPath, asset) : null;
-        if (diskPath && (await fileExists(diskPath))) {
+        const diskPath = await getPhotoDiskPath(el.photoId);
+        if (diskPath) {
           await drawPhotoOnPage(
             interiorDoc,
             pdfPage,
@@ -666,22 +1103,32 @@ export async function exportBlurbPdfs(
         if (!text) continue;
         const fontSizePt = el.fontSizePt ?? 11;
         const padPt = (el.paddingIn ?? 0.04) * PT_PER_IN;
-        const font = pickFont(interiorFonts, el.fontFamily, Boolean(el.bold), Boolean(el.italic));
-        const lines = wrapTextLines(text, font, fontSizePt, Math.max(20, boxWPt - padPt * 2));
+        const { font, isUnicode } = await interiorFonts.getFont(
+          el.fontFamily || bodyFontName,
+          Boolean(el.bold),
+          Boolean(el.italic)
+        );
+        const lines = wrapTextLines(
+          text,
+          font,
+          isUnicode,
+          fontSizePt,
+          Math.max(20, boxWPt - padPt * 2)
+        );
         const lineHeightPt = fontSizePt * 1.4;
         const color = parseHexColor(el.color, '#292524');
 
         let cursorY = boxYPt + boxHPt - padPt - fontSizePt;
         for (const line of lines) {
           if (cursorY < boxYPt - fontSizePt * 0.5) break;
-          const lineW = font.widthOfTextAtSize(line, fontSizePt);
+          const lineW = safeMeasureWidth(font, line, fontSizePt);
           const x =
             el.align === 'center'
               ? boxXPt + (boxWPt - lineW) / 2
               : el.align === 'right'
-              ? boxXPt + boxWPt - padPt - lineW
-              : boxXPt + padPt;
-          pdfPage.drawText(line, { x, y: cursorY, size: fontSizePt, font, color });
+                ? boxXPt + boxWPt - padPt - lineW
+                : boxXPt + padPt;
+          safeDrawText(pdfPage, line, { x, y: cursorY, size: fontSizePt, font, color });
           cursorY -= lineHeightPt;
         }
       }
@@ -693,56 +1140,95 @@ export async function exportBlurbPdfs(
       const isLeftHalf = span.leftPageId === bp.id;
       const isRightHalf = span.rightPageId === bp.id;
       if (!isLeftHalf && !isRightHalf) continue;
-      const asset = photoMap.get(span.photoId);
-      const diskPath = asset ? resolvePhotoDiskPath(bookFolderPath, asset) : null;
-      if (!diskPath || !(await fileExists(diskPath))) continue;
+      const diskPath = await getPhotoDiskPath(span.photoId);
+      if (!diskPath) continue;
 
-      const sliceBuf = await sharp(diskPath)
-        .rotate()
-        .toColorspace('srgb')
-        .resize(
-          Math.min(MAX_IMAGE_EDGE_PX, Math.round(span.rect.width * EXPORT_DPI)),
-          Math.min(MAX_IMAGE_EDGE_PX, Math.round(span.rect.height * EXPORT_DPI)),
-          { fit: 'cover' }
-        )
-        .toBuffer();
-      const meta = await sharp(sliceBuf).metadata();
-      const fullW = meta.width || 1;
-      const fullH = meta.height || 1;
-      const halfW = Math.floor(fullW / 2);
+      const spreadWIn = fmt.w * 2;
+      const renderedSpan = await renderPhotoToJpegBuffer(
+        diskPath,
+        span.rect.width,
+        span.rect.height,
+        span.zoom ?? 1,
+        span.panX ?? 0,
+        span.panY ?? 0,
+        span.rotation ?? 0
+      );
+      if (!renderedSpan) continue;
 
-      const cropped = await sharp(sliceBuf)
+      const spanMeta = await sharp(renderedSpan.buffer).metadata();
+      const fullW = spanMeta.width || 1;
+      const fullH = spanMeta.height || 1;
+
+      // Determine how much of the spanned rect falls on this page (left: 0..fmt.w, right: fmt.w..2*fmt.w)
+      const visAbsLeft = span.rect.x + renderedSpan.drawOffsetIn.x;
+      const visAbsTop = span.rect.y + renderedSpan.drawOffsetIn.y;
+      const visAbsW = renderedSpan.drawOffsetIn.w;
+      const visAbsH = renderedSpan.drawOffsetIn.h;
+
+      const pageStartIn = isLeftHalf ? 0 : fmt.w;
+      const pageEndIn = isLeftHalf ? fmt.w : spreadWIn;
+      const sliceStartIn = Math.max(pageStartIn, visAbsLeft);
+      const sliceEndIn = Math.min(pageEndIn, visAbsLeft + visAbsW);
+      if (sliceEndIn <= sliceStartIn) continue;
+
+      const fracStart = (sliceStartIn - visAbsLeft) / Math.max(0.001, visAbsW);
+      const fracEnd = (sliceEndIn - visAbsLeft) / Math.max(0.001, visAbsW);
+      const pxLeft = Math.max(0, Math.min(fullW - 1, Math.floor(fracStart * fullW)));
+      const pxRight = Math.max(pxLeft + 1, Math.min(fullW, Math.ceil(fracEnd * fullW)));
+
+      const cropped = await sharp(renderedSpan.buffer)
         .extract({
-          left: isLeftHalf ? 0 : halfW,
+          left: pxLeft,
           top: 0,
-          width: isLeftHalf ? halfW : fullW - halfW,
+          width: Math.max(1, pxRight - pxLeft),
           height: fullH,
         })
-        .jpeg({ quality: 92 })
+        .jpeg({ quality: 90 })
         .toBuffer();
+
       const img = await interiorDoc.embedJpg(cropped);
+      const localXIn = sliceStartIn - pageStartIn;
+      const sliceWIn = sliceEndIn - sliceStartIn;
+
+      const drawXPt = (bleedIn + localXIn) * PT_PER_IN;
+      const drawYPt = (interiorPageHIn - bleedIn - visAbsTop - visAbsH) * PT_PER_IN;
+      const drawWPt = sliceWIn * PT_PER_IN;
+      const drawHPt = visAbsH * PT_PER_IN;
+
       pdfPage.drawImage(img, {
-        x: 0,
-        y: 0,
-        width: interiorPageWIn * PT_PER_IN,
-        height: interiorPageHIn * PT_PER_IN,
+        x: drawXPt,
+        y: drawYPt,
+        width: drawWPt,
+        height: drawHPt,
       });
+
+      if (span.borderWidthIn && span.borderWidthIn > 0) {
+        pdfPage.drawRectangle({
+          x: drawXPt,
+          y: drawYPt,
+          width: drawWPt,
+          height: drawHPt,
+          borderColor: parseHexColor(span.borderColor, '#FFFFFF'),
+          borderWidth: span.borderWidthIn * PT_PER_IN,
+        });
+      }
     }
 
     // Automatic page number
     if (bp.pageNumber?.visible) {
       const label = String(pageNum);
       const numSize = 9.5;
-      const numW = interiorFonts.mono.widthOfTextAtSize(label, numSize);
+      const { font: numFont } = await interiorFonts.getFont('JetBrains Mono', false, false);
+      const numW = safeMeasureWidth(numFont, label, numSize);
       const xPt = isRight
         ? (interiorPageWIn - bleedIn - fmt.safe * 0.72) * PT_PER_IN - numW
         : (bleedIn + fmt.safe * 0.72) * PT_PER_IN;
       const yPt = (bleedIn + fmt.safe * 0.42) * PT_PER_IN;
-      pdfPage.drawText(label, {
+      safeDrawText(pdfPage, label, {
         x: xPt,
         y: yPt,
         size: numSize,
-        font: interiorFonts.mono,
+        font: numFont,
         color: parseHexColor(theme.textMuted),
       });
     }
@@ -753,25 +1239,44 @@ export async function exportBlurbPdfs(
       const mPt = (bleedIn + 0.22) * PT_PER_IN;
       const topY = (interiorPageHIn - bleedIn - 0.34) * PT_PER_IN;
       const botY = (bleedIn + 0.22) * PT_PER_IN;
+      const { font: slotFont, isUnicode: slotUnicode } = await interiorFonts.getFont(
+        bodyFontName,
+        false,
+        false
+      );
       for (const [pos, cfg] of Object.entries(slots)) {
         if (!cfg || cfg.kind === 'none' || cfg.kind === 'flourish') continue;
-        const txt = cfg.kind === 'page-number' ? String(pageNum) : sanitizeWinAnsi(cfg.text || project.title);
+        if (pos === 'outer-side') continue;
+        const txt =
+          cfg.kind === 'page-number'
+            ? String(pageNum)
+            : sanitizeForFont(cfg.text || project.title, slotUnicode);
         if (!txt) continue;
         const size = cfg.fontSizePt ?? 9;
         const color = parseHexColor(cfg.color ?? theme.textMuted);
-        const w = interiorFonts.sans.widthOfTextAtSize(txt, size);
+        const w = safeMeasureWidth(slotFont, txt, size);
         let x = mPt;
         let y = botY;
         if (pos.startsWith('top')) y = topY;
         if (pos.endsWith('center')) x = (interiorPageWIn * PT_PER_IN - w) / 2;
         if (pos.endsWith('right')) x = interiorPageWIn * PT_PER_IN - mPt - w;
-        if (pos === 'outer-side') continue; // Skip vertical text for standard layout simplicity
-        pdfPage.drawText(txt, { x, y, size, font: interiorFonts.sans, color });
+        safeDrawText(pdfPage, txt, { x, y, size, font: slotFont, color });
       }
     }
+
+    // Yield to Electron main-thread event loop after every page so UI stays responsive
+    await yieldToEventLoop();
   }
 
-  const interiorBytes = await interiorDoc.save();
+  emit?.({
+    stage: 'saving-interior',
+    current: totalPages,
+    total: totalPages,
+    message: 'Writing Interior PDF to disk…',
+  });
+  await yieldToEventLoop();
+
+  const interiorBytes = await interiorDoc.save({ useObjectStreams: false });
   const interiorFilename = `${slug}_interior_${project.formatId}_${project.pages.length}pp.pdf`;
   const interiorPdfPath = path.join(exportsDir, interiorFilename);
   await fs.writeFile(interiorPdfPath, interiorBytes);
@@ -779,11 +1284,20 @@ export async function exportBlurbPdfs(
   // =========================================================================
   // 2. WRAPAROUND COVER PDF (Single Page: Flaps + Back + Spine + Front)
   // =========================================================================
+  emit?.({
+    stage: 'cover',
+    current: totalPages,
+    total: totalPages,
+    message: 'Rendering Wraparound Cover PDF…',
+  });
+  await yieldToEventLoop();
+
   const coverDims = computeCoverDims(project);
   const coverDoc = await PDFDocument.create();
   coverDoc.setTitle(`${project.title} — Cover`);
   coverDoc.setCreator('BookSmith by LusterSoft');
-  const coverFonts = await loadFonts(coverDoc, bookFolderPath);
+  const coverFonts = new EmbeddedFontManager(coverDoc, bookFolderPath);
+  await coverFonts.init();
 
   const coverWPt = coverDims.totalWidthIn * PT_PER_IN;
   const coverHPt = coverDims.heightIn * PT_PER_IN;
@@ -797,12 +1311,28 @@ export async function exportBlurbPdfs(
   const backStartIn = coverDims.flapWidthIn;
   const spineStartIn = backStartIn + coverDims.backWidthIn;
   const frontStartIn = spineStartIn + coverDims.spineWidthIn;
+  const frontFlapStartIn = frontStartIn + coverDims.frontWidthIn;
+
+  // Back Cover Photo (if set, at 35% opacity matching canvas)
+  if (project.cover.backPhotoId) {
+    const diskPath = await getPhotoDiskPath(project.cover.backPhotoId);
+    if (diskPath) {
+      await drawPhotoOnPage(
+        coverDoc,
+        coverPage,
+        diskPath,
+        { x: backStartIn, y: 0, width: coverDims.backWidthIn, height: coverDims.heightIn },
+        coverDims.heightIn,
+        0,
+        { zoom: 1, panX: 0, panY: 0, opacity: 0.35 }
+      );
+    }
+  }
 
   // Front Cover Photo
   if (project.cover.frontPhotoId) {
-    const asset = photoMap.get(project.cover.frontPhotoId);
-    const diskPath = asset ? resolvePhotoDiskPath(bookFolderPath, asset) : null;
-    if (diskPath && (await fileExists(diskPath))) {
+    const diskPath = await getPhotoDiskPath(project.cover.frontPhotoId);
+    if (diskPath) {
       await drawPhotoOnPage(
         coverDoc,
         coverPage,
@@ -815,10 +1345,21 @@ export async function exportBlurbPdfs(
     }
   }
 
+  const { font: titleFont, isUnicode: titleUnicode } = await coverFonts.getFont(
+    headingFontName,
+    true,
+    false
+  );
+  const { font: bodyFont, isUnicode: bodyUnicode } = await coverFonts.getFont(
+    bodyFontName,
+    false,
+    false
+  );
+
   // Front Cover Title Banner
-  const titleText = sanitizeWinAnsi(project.title);
+  const titleText = sanitizeForFont(project.title, titleUnicode);
   const titleSize = 26;
-  const titleW = coverFonts.serifBold.widthOfTextAtSize(titleText, titleSize);
+  const titleW = safeMeasureWidth(titleFont, titleText, titleSize);
   const frontCenterX = (frontStartIn + coverDims.frontWidthIn / 2) * PT_PER_IN;
   coverPage.drawRectangle({
     x: frontCenterX - titleW / 2 - 22,
@@ -828,22 +1369,22 @@ export async function exportBlurbPdfs(
     color: rgb(0.08, 0.07, 0.07),
     opacity: 0.55,
   });
-  coverPage.drawText(titleText, {
+  safeDrawText(coverPage, titleText, {
     x: frontCenterX - titleW / 2,
     y: coverHPt * 0.14 + (project.subtitle ? 16 : 0),
     size: titleSize,
-    font: coverFonts.serifBold,
+    font: titleFont,
     color: rgb(1, 1, 1),
   });
   if (project.subtitle) {
-    const subText = sanitizeWinAnsi(project.subtitle);
+    const subText = sanitizeForFont(project.subtitle, bodyUnicode);
     const subSize = 12;
-    const subW = coverFonts.sans.widthOfTextAtSize(subText, subSize);
-    coverPage.drawText(subText, {
+    const subW = safeMeasureWidth(bodyFont, subText, subSize);
+    safeDrawText(coverPage, subText, {
       x: frontCenterX - subW / 2,
       y: coverHPt * 0.14 - 4,
       size: subSize,
-      font: coverFonts.sans,
+      font: bodyFont,
       color: rgb(0.95, 0.94, 0.92),
     });
   }
@@ -851,47 +1392,99 @@ export async function exportBlurbPdfs(
   // Back Cover Blurb
   if (project.cover.backBlurb) {
     const maxW = (coverDims.backWidthIn - 2) * PT_PER_IN;
-    const lines = wrapTextLines(project.cover.backBlurb, coverFonts.sans, 11, maxW);
+    const lines = wrapTextLines(project.cover.backBlurb, bodyFont, bodyUnicode, 11, maxW);
     let y = coverHPt * 0.58;
     for (const line of lines) {
-      const lw = coverFonts.sans.widthOfTextAtSize(line, 11);
-      coverPage.drawText(line, {
+      const lw = safeMeasureWidth(bodyFont, line, 11);
+      safeDrawText(coverPage, line, {
         x: (backStartIn + coverDims.backWidthIn / 2) * PT_PER_IN - lw / 2,
         y,
         size: 11,
-        font: coverFonts.sans,
+        font: bodyFont,
         color: coverText,
       });
       y -= 16;
     }
   }
 
+  // Dust-Jacket Flaps
+  if (coverDims.hasFlaps && coverDims.flapWidthIn > 1) {
+    const flapPadPt = 0.45 * PT_PER_IN;
+    const flapMaxW = (coverDims.flapWidthIn - 0.9) * PT_PER_IN;
+
+    if (project.cover.backFlapText?.trim()) {
+      const lines = wrapTextLines(project.cover.backFlapText, bodyFont, bodyUnicode, 9.5, flapMaxW);
+      let y = coverHPt - 0.85 * PT_PER_IN;
+      for (const line of lines) {
+        if (y < 0.7 * PT_PER_IN) break;
+        safeDrawText(coverPage, line, {
+          x: flapPadPt,
+          y,
+          size: 9.5,
+          font: bodyFont,
+          color: coverText,
+        });
+        y -= 13.5;
+      }
+    }
+
+    if (project.cover.frontFlapText?.trim()) {
+      const lines = wrapTextLines(project.cover.frontFlapText, bodyFont, bodyUnicode, 9.5, flapMaxW);
+      let y = coverHPt - 0.85 * PT_PER_IN;
+      for (const line of lines) {
+        if (y < 0.7 * PT_PER_IN) break;
+        safeDrawText(coverPage, line, {
+          x: frontFlapStartIn * PT_PER_IN + flapPadPt,
+          y,
+          size: 9.5,
+          font: bodyFont,
+          color: coverText,
+        });
+        y -= 13.5;
+      }
+    }
+  }
+
   // Spine Title (rotated vertically when wide enough)
-  const spineText = sanitizeWinAnsi(project.cover.spineText || project.title);
+  const spineText = sanitizeForFont(project.cover.spineText || project.title, titleUnicode);
   if (spineText && coverDims.spineWidthIn >= 0.2) {
     const spineSize = Math.max(7, Math.min(12, coverDims.spineWidthIn * PT_PER_IN * 0.45));
-    const sw = coverFonts.serifBold.widthOfTextAtSize(spineText, spineSize);
-    coverPage.drawText(spineText, {
+    const sw = safeMeasureWidth(titleFont, spineText, spineSize);
+    safeDrawText(coverPage, spineText, {
       x: (spineStartIn + coverDims.spineWidthIn / 2) * PT_PER_IN + spineSize * 0.35,
       y: coverHPt / 2 - sw / 2,
       size: spineSize,
-      font: coverFonts.serifBold,
+      font: titleFont,
       color: coverText,
       rotate: degrees(90),
     });
   }
 
-  const coverBytes = await coverDoc.save();
+  emit?.({
+    stage: 'saving-cover',
+    current: totalPages,
+    total: totalPages,
+    message: 'Writing Cover PDF to disk…',
+  });
+
+  const coverBytes = await coverDoc.save({ useObjectStreams: false });
   const coverFilename = `${slug}_cover_${project.coverType}.pdf`;
   const coverPdfPath = path.join(exportsDir, coverFilename);
   await fs.writeFile(coverPdfPath, coverBytes);
+
+  emit?.({
+    stage: 'done',
+    current: totalPages,
+    total: totalPages,
+    message: 'Export complete!',
+  });
 
   return {
     interiorPdfPath,
     coverPdfPath,
     interiorFilename,
     coverFilename,
-    interiorSpec: `${fmt.w}" × ${fmt.h}" trim + ${bleedIn}" bleed · ${project.pages.length} single pages · 300 DPI sRGB`,
+    interiorSpec: `${fmt.w}" × ${fmt.h}" trim + ${bleedIn}" bleed · ${project.pages.length} single pages · 300 DPI sRGB · Embedded TTF`,
     coverSpec: `${coverDims.totalWidthIn.toFixed(3)}" × ${coverDims.heightIn.toFixed(3)}" · ${coverDims.spineWidthIn.toFixed(3)}" spine`,
     interiorBytes: interiorBytes.byteLength,
     coverBytes: coverBytes.byteLength,

@@ -1319,6 +1319,13 @@ function toMediaUrl(bookFolderPath: string, relativeFile: string, cacheBust?: st
   return `luster-media://local?${params.toString()}`;
 }
 
+export interface PdfExportProgress {
+  stage: 'preparing' | 'interior' | 'saving-interior' | 'cover' | 'saving-cover' | 'done';
+  current: number;
+  total: number;
+  message: string;
+}
+
 export interface ExportResult {
   interiorFilename: string;
   coverFilename: string;
@@ -1722,6 +1729,13 @@ export const lusterClient = {
   onPhotoBatchProgress(callback: (progress: PhotoBatchProgress) => void): () => void {
     const bridge = getDesktopBridge();
     return bridge?.onPhotoBatchProgress?.(callback) ?? (() => {});
+  },
+
+  onPdfExportProgress(callback: (progress: PdfExportProgress) => void): () => void {
+    const bridge = getDesktopBridge() as unknown as {
+      onPdfExportProgress?: (cb: (p: PdfExportProgress) => void) => () => void;
+    } | null;
+    return bridge?.onPdfExportProgress?.(callback) ?? (() => {});
   },
 
   onRequestFlushBeforeClose(callback: () => Promise<void> | void): () => void {

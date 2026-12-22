@@ -155,6 +155,88 @@ describe('Phase 5: Blurb 300 DPI sRGB PDF Exporter', () => {
     // Flaps (2 * 3.25) + back (10) + front (10) + spine (>= 0.25) = >= 26.75"
     expect(cSize.width).toBeGreaterThanOrEqual(26.75 * 72 - 1);
     expect(cSize.height).toBeCloseTo(8.25 * 72, 1);
+
+    // Verify real TrueType font embedding (Blurb requirement: /FontFile2 streams present)
+    expect(interiorRaw.includes(Buffer.from('/FontFile2'))).toBe(true);
+    expect(coverRaw.includes(Buffer.from('/FontFile2'))).toBe(true);
+  });
+
+  it('copies built-in demo photos into book photos/ folder and emits export progress', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'booksmith-demo-pdf-'));
+    tempDirs.push(dir);
+
+    const progressStages: string[] = [];
+    const project: PdfExportProject = {
+      id: 'bk-demo-test',
+      title: 'Pacific Light Demo',
+      subtitle: 'Bundled Asset Test',
+      author: 'BookSmith',
+      formatId: '10x8',
+      coverType: 'hardcover-dust-jacket',
+      paperType: 'proline-uncoated',
+      themeId: 'modern-gallery',
+      photos: [
+        {
+          id: 'demo-coast',
+          filename: 'IMG_4012_SeaStacks_Sunrise.jpg',
+          src: '/src/renderer/assets/images/coastal_cliff_sunrise_1797579433644.jpg',
+          widthPx: 6000,
+          heightPx: 3375,
+        },
+      ],
+      cover: {
+        frontPhotoId: 'demo-coast',
+        backBlurb: 'Bundled demo photo test.',
+      },
+      coverOverride: { enabled: false },
+      pages: [
+        {
+          id: 'p1',
+          section: 'body',
+          elements: [
+            {
+              id: 'el-photo',
+              type: 'photo',
+              rect: { x: 0.5, y: 0.5, width: 9.0, height: 6.5 },
+              photoId: 'demo-coast',
+              cornerRadiusIn: 0.2,
+              borderWidthIn: 0.05,
+              borderColor: '#FFFFFF',
+            },
+            {
+              id: 'el-title',
+              type: 'text',
+              rect: { x: 0.5, y: 7.1, width: 9.0, height: 0.6 },
+              content: 'Fraunces Heading · Embedded TTF Test',
+              fontFamily: 'Fraunces',
+              fontSizePt: 18,
+              bold: true,
+              align: 'center',
+              color: '#1C1917',
+            },
+          ],
+        },
+      ],
+    };
+
+    const result = await exportBlurbPdfs(dir, project, {
+      onProgress: (p) => progressStages.push(p.stage),
+    });
+
+    // Built-in demo image must have been copied into <bookFolder>/photos/
+    const copiedPath = path.join(dir, 'photos', 'IMG_4012_SeaStacks_Sunrise.jpg');
+    const stat = await fs.stat(copiedPath);
+    expect(stat.size).toBeGreaterThan(100_000);
+
+    // Exported PDFs must contain embedded JPEG image data (/DCTDecode) and embedded TTF (/FontFile2)
+    const interiorRaw = await fs.readFile(result.interiorPdfPath);
+    expect(interiorRaw.includes(Buffer.from('/DCTDecode'))).toBe(true);
+    expect(interiorRaw.includes(Buffer.from('/FontFile2'))).toBe(true);
+
+    expect(progressStages).toContain('preparing');
+    expect(progressStages).toContain('interior');
+    expect(progressStages).toContain('cover');
+    expect(progressStages).toContain('done');
   });
 
   it('respects manual Blurb Cover Calculator override dimensions', async () => {

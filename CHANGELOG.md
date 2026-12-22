@@ -1,5 +1,19 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.16a] - 2026-12-22
+### Added & Fixed
+- **PDF Export Freeze / OOM Fix for Large Books (`src/main/pdfExporter.ts`):**
+  - Replaced lossless 300 DPI PNG alpha-masking for rounded photo corners (which caused 2.3+ GB RAM spikes and main-thread freezes on 160-page / 234-photo books) with native **PDF vector cubic-Bezier clipping paths** and **concentric vector rounded borders** over crisp 300 DPI sRGB JPEGs.
+  - Optimized `renderPhotoToJpegBuffer` to a single-pass `sharp` extract→resize pipeline (avoiding 3× image re-decoding and giant zoomed intermediate buffers) and added per-page event-loop yielding (`setImmediate`).
+  - Saved PDFs with `useObjectStreams: false` for broad Blurb print-RIP compatibility.
+- **Bundled OFL TrueType Font Embedding (`assets/fonts/`, `src/main/pdfExporter.ts`):**
+  - Bundled all 19 SIL Open Font License `.ttf` font files for BookSmith's 8 studio typography families (`Fraunces`, `Plus Jakarta Sans`, `Lora`, `Playfair Display`, `Cormorant Garamond`, `DM Sans`, `Caveat`, `JetBrains Mono`) and lazy-embedded them as subsetted TrueType fonts (`/FontFile2`) with OS system-font TTF fallback so every exported PDF meets Blurb's mandatory font-embedding rules.
+- **Self-Contained Built-In Demo & Sample Photos (`src/main/bundledAssets.ts`, `src/main/saveQueue.ts`, `src/main/pdfExporter.ts`):**
+  - Built-in demo books (such as *Pacific Light*) and sample-pack photos are now automatically copied into `Documents/PhotoBooks/<Book>/photos/` on load, save, and export, rewriting their URLs to portable relative `photos/<filename>` paths so photos never go missing in exported PDFs.
+- **Live PDF Export Progress & Error Reporting (`main.ts`, `preload.ts`, `lusterClient.ts`, `FinalizingWorkspace.tsx`):**
+  - Added real-time `luster:pdfExportProgress` streaming with a progress bar (`Exporting Page X/Y…`) and explicit red error alerts in the Finalizing Studio.
+  - Expanded `tests/pdfExporter.test.ts` to verify bundled demo photo copying, `/FontFile2` font embedding, `/DCTDecode` JPEG embedding, and progress events.
+
 ## [0.2.15a] - 2026-12-21
 ### Added & Fixed
 - **Overflow Photo Memory (`uiTypes.ts`, `templateRegistry.ts`, `bookStore.ts`):**

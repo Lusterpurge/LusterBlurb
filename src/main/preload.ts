@@ -5,6 +5,7 @@ import type { BackupEntry, BookDiskSizeEstimate, LoadBookResult } from './saveQu
 import type { PhotoBatchProgress } from './photoManager';
 import type { AutosaveRecoveryMeta, BookVersionMeta } from '../shared/versionDiff';
 import type { UpdateCheckResult } from './updater';
+import type { PdfExportProgress } from './pdfExporter';
 
 export interface DesktopBridgeAPI extends LusterAPI {
   isElectron: true;
@@ -96,6 +97,7 @@ export interface DesktopBridgeAPI extends LusterAPI {
   onRequestSaveForClose(callback: () => Promise<void> | void): () => void;
   logRendererError(message: string, stack?: string): Promise<void>;
   onPhotoBatchProgress(callback: (progress: PhotoBatchProgress) => void): () => void;
+  onPdfExportProgress(callback: (progress: PdfExportProgress) => void): () => void;
   onRequestFlushBeforeClose(callback: () => Promise<void> | void): () => void;
 }
 
@@ -221,6 +223,13 @@ const lusterAPI: DesktopBridgeAPI = {
     };
     ipcRenderer.on('luster:photoBatchProgress', handler);
     return () => ipcRenderer.removeListener('luster:photoBatchProgress', handler);
+  },
+  onPdfExportProgress: (callback: (progress: PdfExportProgress) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: PdfExportProgress) => {
+      callback(progress);
+    };
+    ipcRenderer.on('luster:pdfExportProgress', handler);
+    return () => ipcRenderer.removeListener('luster:pdfExportProgress', handler);
   },
   onRequestFlushBeforeClose: (callback: () => Promise<void> | void) => {
     const handler = async () => {

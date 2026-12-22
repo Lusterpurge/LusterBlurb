@@ -23,6 +23,7 @@ import {
   rewriteProjectMediaUrls,
   stripMediaUrlsToRelative,
 } from './bookIndex';
+import { materializeBundledPhotosInProject } from './bundledAssets';
 import {
   AutosaveRecoveryMeta,
   BookVersionKind,
@@ -330,8 +331,12 @@ export class SaveQueue {
     await ensureBookDirectories(folderPath);
 
     const savedAtIso = new Date().toISOString();
+    const { project: materializedProject } = await materializeBundledPhotosInProject(
+      folderPath,
+      project
+    );
     const portableProject = stripMediaUrlsToRelative({
-      ...project,
+      ...materializedProject,
       updatedAt: savedAtIso,
       pendingRecovery: undefined,
     });
@@ -958,7 +963,15 @@ export class SaveQueue {
         const parsed = JSON.parse(raw) as Record<string, unknown>;
         if (parsed && typeof parsed.id === 'string' && Array.isArray(parsed.pages)) {
           const autosaveMeta = await this.readTempAutosaveMeta(folderPath);
-          const hydrated = rewriteProjectMediaUrls(parsed, folderPath);
+          const { project: materialized } = await materializeBundledPhotosInProject(
+            folderPath,
+            parsed
+          );
+          if (materialized !== parsed) {
+            const portable = stripMediaUrlsToRelative(materialized);
+            await writeFileAtomic(savePath, JSON.stringify(portable)).catch(() => {});
+          }
+          const hydrated = rewriteProjectMediaUrls(materialized, folderPath);
           return {
             folderPath,
             saveFilePath: savePath,

@@ -23,7 +23,7 @@ import { BookIndex, ensureBookDirectories } from './bookIndex';
 import { SaveQueue } from './saveQueue';
 import { CrashLogger } from './crashLogger';
 import { checkGitHubReleaseUpdate, GITHUB_RELEASES_URL } from './updater';
-import { exportBlurbPdfs, type PdfExportProject } from './pdfExporter';
+import { exportBlurbPdfs, type PdfExportProgress, type PdfExportProject } from './pdfExporter';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -445,7 +445,12 @@ function registerIpcHandlers(): void {
       if (!folderPath) {
         throw new Error(`Could not locate book folder on disk for "${project.title}". Please save the book first.`);
       }
-      return exportBlurbPdfs(folderPath, project);
+      const onProgress = (progress: PdfExportProgress) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('luster:pdfExportProgress', progress);
+        }
+      };
+      return exportBlurbPdfs(folderPath, project, { onProgress });
     }
   );
 
