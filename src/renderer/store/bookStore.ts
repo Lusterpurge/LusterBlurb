@@ -129,6 +129,7 @@ interface BookStudioState {
   studioPhase: StudioPhase;
   creationDialogTab: CreationDialogTab | null;
   activeSpreadIndex: number; // -1 = Cover, 0..N = interior spreads
+  finalizingPreviewSpreadIndex: number | null; // Last previewed spread in Finalizing (resets on book close)
   activePageId: string | null;
   selectedElementId: string | null;
   selectedSpannedId: string | null;
@@ -171,6 +172,7 @@ interface BookStudioState {
 
   // Book-level edits
   setStudioPhase: (phase: StudioPhase) => void;
+  setFinalizingPreviewSpreadIndex: (spreadIndex: number | null) => void;
   openCreationDialog: (tab: CreationDialogTab | null) => void;
   updateBookTitle: (title: string) => void;
   updateBookSpecs: (patch: {
@@ -366,6 +368,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   studioPhase: 'editing',
   creationDialogTab: null,
   activeSpreadIndex: 1,
+  finalizingPreviewSpreadIndex: null,
   activePageId: null,
   selectedElementId: null,
   selectedSpannedId: null,
@@ -426,6 +429,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       past: [],
       future: [],
       activeSpreadIndex: targetSpread.index,
+      finalizingPreviewSpreadIndex: null,
       activePageId: focusPage?.id ?? null,
       selectedElementId: null,
       selectedSpannedId: null,
@@ -455,6 +459,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       selectedElementId: null,
       selectedSpannedId: null,
       lightboxPhotoId: null,
+      finalizingPreviewSpreadIndex: null,
     });
   },
 
@@ -479,6 +484,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       selectedElementId: null,
       selectedSpannedId: null,
       lightboxPhotoId: null,
+      finalizingPreviewSpreadIndex: null,
     });
   },
 
@@ -492,6 +498,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       past: [],
       future: [],
       activeSpreadIndex: -1, // Open freshly created book on Cover view
+      finalizingPreviewSpreadIndex: null,
       activePageId: book.pages[0]?.id ?? null,
       selectedElementId: null,
       selectedSpannedId: null,
@@ -710,6 +717,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   },
 
   setStudioPhase: (phase) => set({ studioPhase: phase }),
+  setFinalizingPreviewSpreadIndex: (spreadIndex) =>
+    set({ finalizingPreviewSpreadIndex: spreadIndex }),
 
   openCreationDialog: (tab) => set({ creationDialogTab: tab }),
 

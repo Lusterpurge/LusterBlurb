@@ -1,5 +1,14 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.2.19a] - 2026-12-22
+### Added
+- **Full-Res Preview Page-Flip Animation (`styles/index.css`, `FinalizingWorkspace.tsx`):**
+  - Added a lightweight, GPU-accelerated CSS 3D page-turn animation (`preview-flip-next` / `preview-flip-prev`, respecting `prefers-reduced-motion`) when stepping forward or backward through spreads (also supports Left/Right arrow keys).
+- **2-Mode Quick Page/Spread Jump Popup (`FinalizingWorkspace.tsx`):**
+  - Clicking the spread indicator (`Pages n–m (n / x)`) in the bottom bar opens a horizontal scrolling thumbnail strip; clicking it a second time expands to a vertically scrollable thumbnail grid for rapid jumping across large books; clicking a third time (or `Esc` / outside) closes it.
+- **Synced Editing ↔ Finalizing Active Page (`bookStore.ts`, `FinalizingWorkspace.tsx`):**
+  - Clicking **Back to Editing** now lands directly on the active preview spread (or inspected page), and returning to **Finalizing & Export** restores the last previewed spread automatically. Resets cleanly when closing or switching books.
+
 ## [0.2.18a] - 2026-12-22
 ### Added & Fixed
 - **Full-Bleed Blurb Trim Extension (`src/main/pdfExporter.ts`):**

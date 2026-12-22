@@ -17,6 +17,9 @@ import {
   Check,
   Award,
   Sparkles,
+  LayoutGrid,
+  GalleryHorizontal,
+  X,
 } from 'lucide-react';
 import type { BookPage, MarginPosition, PhotoAsset } from '../uiTypes';
 import {
@@ -48,6 +51,8 @@ type FinalizingTab = 'preview' | 'specs' | 'pages' | 'proofread' | 'export';
 export const FinalizingWorkspace: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
   const setStudioPhase = useBookStore((s) => s.setStudioPhase);
+  const finalizingPreviewSpreadIndex = useBookStore((s) => s.finalizingPreviewSpreadIndex);
+  const setFinalizingPreviewSpreadIndex = useBookStore((s) => s.setFinalizingPreviewSpreadIndex);
   const openCreationDialog = useBookStore((s) => s.openCreationDialog);
   const setActiveSpread = useBookStore((s) => s.setActiveSpread);
   const selectElement = useBookStore((s) => s.selectElement);
@@ -57,7 +62,14 @@ export const FinalizingWorkspace: React.FC = () => {
   const publishEdition = useBookStore((s) => s.publishEdition);
 
   const [activeTab, setActiveTab] = useState<FinalizingTab>('preview');
-  const [previewSpreadIdx, setPreviewSpreadIdx] = useState<number>(-1); // Start on Cover
+  const [previewSpreadIdx, setPreviewSpreadIdxState] = useState<number>(
+    finalizingPreviewSpreadIndex ?? -1
+  );
+  const [flipState, setFlipState] = useState<{ dir: 'next' | 'prev' | null; seq: number }>({
+    dir: null,
+    seq: 0,
+  });
+  const [spreadPickerMode, setSpreadPickerMode] = useState<'closed' | 'strip' | 'grid'>('closed');
   const [previewZoom, setPreviewZoom] = useState<'fit' | 'actual'>('fit');
   const [inspectPageIndex, setInspectPageIndex] = useState<number>(0);
   const [reviewedPageIds, setReviewedPageIds] = useState<Record<string, boolean>>({});
@@ -756,6 +768,187 @@ export const FinalizingWorkspace: React.FC = () => {
 
   const activeProofEntry = proofreadEntries[proofreadIndex] ?? null;
 
+  const navigatePreviewSpread = (targetIndex: number) => {
+    const curPos = spreads.findIndex((s) => s.index === previewSpreadIdx);
+    const nextPos = spreads.findIndex((s) => s.index === targetIndex);
+    const dir: 'next' | 'prev' | null =
+      curPos >= 0 && nextPos >= 0 && nextPos !== curPos
+        ? nextPos > curPos
+          ? 'next'
+          : 'prev'
+        : null;
+    setPreviewSpreadIdxState(targetIndex);
+    setFinalizingPreviewSpreadIndex(targetIndex);
+    if (dir) {
+      setFlipState((prev) => ({ dir, seq: prev.seq + 1 }));
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'preview') {
+      setSpreadPickerMode('closed');
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'Escape' && spreadPickerMode !== 'closed') {
+        setSpreadPickerMode('closed');
+        return;
+      }
+      const pos = spreads.findIndex((s) => s.index === previewSpreadIdx);
+      if (e.key === 'ArrowRight' && pos >= 0 && pos < spreads.length - 1) {
+        e.preventDefault();
+        navigatePreviewSpread(spreads[pos + 1].index);
+      } else if (e.key === 'ArrowLeft' && pos > 0) {
+        e.preventDefault();
+        navigatePreviewSpread(spreads[pos - 1].index);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, previewSpreadIdx, spreads, spreadPickerMode]);
+
+  const handleBackToEditing = () => {
+    const targetSpreadIndex =
+      activeTab === 'pages' && inspectedPage
+        ? findSpreadIndexForPage(activeBook.pages, inspectedPage.id)
+        : currentPreviewSpread?.index ?? -1;
+    setFinalizingPreviewSpreadIndex(currentPreviewSpread?.index ?? previewSpreadIdx);
+    setActiveSpread(
+      targetSpreadIndex,
+      activeTab === 'pages' && inspectedPage ? inspectedPage.id : undefined
+    );
+    setStudioPhase('editing');
+  };
+
+  const renderSpreadMiniThumb = (sp: (typeof spreads)[number], compact = false) => {
+    const thumbH = compact ? 52 : 68;
+    const aspect = format.trimWidthIn / format.trimHeightIn;
+    const singleW = Math.round(thumbH * aspect);
+    const thumbW = sp.kind === 'cover' ? Math.round(singleW * 2) : singleW * 2;
+    const frontPhoto = activeBook.cover.frontPhotoId
+      ? photoMap.get(activeBook.cover.frontPhotoId)
+      : null;
+
+    if (sp.kind === 'cover') {
+      return (
+        <div
+          style={{
+            width: thumbW,
+            height: thumbH,
+            backgroundColor: activeBook.cover.backgroundColor || theme.coverBg,
+          }}
+          className="relative rounded-[2px] overflow-hidden border border-stone-300/80 flex shrink-0"
+        >
+          <div className="w-1/2 h-full border-r border-white/20 flex items-center justify-center">
+            <span className="text-[7px] uppercase tracking-wider text-white/60">Back</span>
+          </div>
+          <div className="w-1/2 h-full relative overflow-hidden flex items-end justify-center p-1">
+            {frontPhoto && (
+              <img
+                src={frontPhoto.thumbnailSrc || frontPhoto.src}
+                alt=""
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+            )}
+            <span className="relative z-10 text-[7px] font-semibold text-white bg-black/50 px-1 rounded truncate max-w-full">
+              {activeBook.title}
+            </span>
+          </div>
+        </div>
+      );
+    }
+
+    const renderMiniPage = (pg: BookPage | null) => {
+      if (!pg) {
+        return <div style={{ width: singleW, height: thumbH }} className="bg-stone-200/80" />;
+      }
+      const bgColor =
+        pg.background.mode === 'solid' || pg.background.mode === 'texture'
+          ? pg.background.color || theme.pageBg
+          : theme.pageBg;
+      return (
+        <div
+          style={{ width: singleW, height: thumbH, backgroundColor: bgColor }}
+          className="relative overflow-hidden"
+        >
+          {pg.elements.map((el) => {
+            if (el.type === 'photo' && el.photoId) {
+              const ph = photoMap.get(el.photoId);
+              if (!ph) return null;
+              return (
+                <img
+                  key={el.id}
+                  src={ph.thumbnailSrc || ph.src}
+                  alt=""
+                  style={{
+                    left: `${(el.rect.x / format.trimWidthIn) * 100}%`,
+                    top: `${(el.rect.y / format.trimHeightIn) * 100}%`,
+                    width: `${(el.rect.width / format.trimWidthIn) * 100}%`,
+                    height: `${(el.rect.height / format.trimHeightIn) * 100}%`,
+                  }}
+                  className="absolute object-cover"
+                />
+              );
+            }
+            if (el.type === 'text' && el.content.trim()) {
+              return (
+                <div
+                  key={el.id}
+                  style={{
+                    left: `${(el.rect.x / format.trimWidthIn) * 100}%`,
+                    top: `${(el.rect.y / format.trimHeightIn) * 100}%`,
+                    width: `${(el.rect.width / format.trimWidthIn) * 100}%`,
+                    height: `${Math.max(4, (el.rect.height / format.trimHeightIn) * 100)}%`,
+                  }}
+                  className="absolute bg-stone-400/35 rounded-[1px]"
+                />
+              );
+            }
+            return null;
+          })}
+        </div>
+      );
+    };
+
+    const spanOverlays =
+      sp.leftPage && sp.rightPage
+        ? (activeBook.spannedPhotos ?? []).filter(
+            (s) => s.leftPageId === sp.leftPage?.id && s.rightPageId === sp.rightPage?.id
+          )
+        : [];
+
+    return (
+      <div
+        style={{ width: thumbW, height: thumbH }}
+        className="relative flex rounded-[2px] overflow-hidden border border-stone-300/80 bg-white shrink-0"
+      >
+        {renderMiniPage(sp.leftPage)}
+        <div className="w-px h-full bg-stone-300/70 shrink-0" />
+        {renderMiniPage(sp.rightPage)}
+        {spanOverlays.map((span) => {
+          const ph = span.photoId ? photoMap.get(span.photoId) : null;
+          if (!ph) return null;
+          return (
+            <img
+              key={span.id}
+              src={ph.thumbnailSrc || ph.src}
+              alt=""
+              style={{
+                left: `${(span.rect.x / (format.trimWidthIn * 2)) * 100}%`,
+                top: `${(span.rect.y / format.trimHeightIn) * 100}%`,
+                width: `${(span.rect.width / (format.trimWidthIn * 2)) * 100}%`,
+                height: `${(span.rect.height / format.trimHeightIn) * 100}%`,
+              }}
+              className="absolute object-cover"
+            />
+          );
+        })}
+      </div>
+    );
+  };
+
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-stone-100 overflow-hidden">
       {/* Finalizing Studio Sub-Navigation */}
@@ -804,7 +997,7 @@ export const FinalizingWorkspace: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setStudioPhase('editing')}
+          onClick={handleBackToEditing}
           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-700 cursor-pointer shrink-0"
         >
           <ChevronLeft className="w-3.5 h-3.5" />
@@ -866,8 +1059,19 @@ export const FinalizingWorkspace: React.FC = () => {
                 );
                 const ppi = previewZoom === 'actual' ? Math.round(fitPpi * 1.5) : fitPpi;
 
+                const flipClass =
+                  flipState.dir === 'next'
+                    ? 'preview-flip-next'
+                    : flipState.dir === 'prev'
+                    ? 'preview-flip-prev'
+                    : '';
+
                 if (currentPreviewSpread.kind === 'cover') {
-                  return renderCleanCover(ppi);
+                  return (
+                    <div key={`flip-${flipState.seq}`} className={flipClass}>
+                      {renderCleanCover(ppi)}
+                    </div>
+                  );
                 }
 
                 const spreadSpannedPhotos =
@@ -880,7 +1084,10 @@ export const FinalizingWorkspace: React.FC = () => {
                     : [];
 
                 return (
-                  <div className="relative flex book-spread-shadow rounded-[2px] bg-white overflow-hidden shrink-0">
+                  <div
+                    key={`flip-${flipState.seq}`}
+                    className={`relative flex book-spread-shadow rounded-[2px] bg-white overflow-hidden shrink-0 ${flipClass}`}
+                  >
                     {renderCleanFullResPage(
                       currentPreviewSpread.leftPage,
                       'left',
@@ -998,7 +1205,7 @@ export const FinalizingWorkspace: React.FC = () => {
                 <button
                   type="button"
                   disabled={currentPreviewPos <= 0}
-                  onClick={() => setPreviewSpreadIdx(spreads[currentPreviewPos - 1].index)}
+                  onClick={() => navigatePreviewSpread(spreads[currentPreviewPos - 1].index)}
                   className="inline-flex items-center gap-1 px-3 py-1 rounded-full hover:bg-stone-100 disabled:opacity-35 text-xs font-medium text-stone-800 cursor-pointer transition-colors"
                 >
                   <ChevronLeft className="w-4 h-4" /> Prev Spread
@@ -1007,13 +1214,146 @@ export const FinalizingWorkspace: React.FC = () => {
                 <button
                   type="button"
                   disabled={currentPreviewPos >= spreads.length - 1}
-                  onClick={() => setPreviewSpreadIdx(spreads[currentPreviewPos + 1].index)}
+                  onClick={() => navigatePreviewSpread(spreads[currentPreviewPos + 1].index)}
                   className="inline-flex items-center gap-1 px-3 py-1 rounded-full hover:bg-stone-100 disabled:opacity-35 text-xs font-medium text-stone-800 cursor-pointer transition-colors"
                 >
                   Next Spread <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             </div>
+
+            {/* Quick Spread Jump Popup: Horizontal Strip (1st click) or Vertical Grid (2nd click) */}
+            {spreadPickerMode !== 'closed' && (
+              <>
+                <div
+                  className="fixed inset-0 z-35"
+                  onClick={() => setSpreadPickerMode('closed')}
+                />
+                <div
+                  className={`absolute left-1/2 -translate-x-1/2 bottom-16 z-40 bg-white/98 backdrop-blur-sm border border-stone-300 rounded-2xl shadow-2xl flex flex-col overflow-hidden ${
+                    spreadPickerMode === 'strip'
+                      ? 'w-[min(92vw,980px)] max-h-44'
+                      : 'w-[min(92vw,980px)] max-h-[65vh]'
+                  }`}
+                >
+                  <div className="px-3.5 py-2 border-b border-stone-200 bg-stone-50 flex items-center justify-between gap-2 shrink-0">
+                    <span className="text-[11px] font-semibold text-stone-700">
+                      Jump to Page / Spread ({spreads.length} views)
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setSpreadPickerMode('strip')}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
+                          spreadPickerMode === 'strip'
+                            ? 'bg-amber-700 text-white'
+                            : 'text-stone-600 hover:bg-stone-200/70'
+                        }`}
+                      >
+                        <GalleryHorizontal className="w-3 h-3" /> Strip
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSpreadPickerMode('grid')}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
+                          spreadPickerMode === 'grid'
+                            ? 'bg-amber-700 text-white'
+                            : 'text-stone-600 hover:bg-stone-200/70'
+                        }`}
+                      >
+                        <LayoutGrid className="w-3 h-3" /> Grid
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSpreadPickerMode('closed')}
+                        className="p-1 rounded hover:bg-stone-200/70 text-stone-500 cursor-pointer ml-1"
+                        title="Close"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {spreadPickerMode === 'strip' ? (
+                    <div className="flex items-center gap-2.5 p-3 overflow-x-auto studio-scroll">
+                      {spreads.map((sp) => {
+                        const isActive = sp.index === currentPreviewSpread.index;
+                        const label =
+                          sp.kind === 'cover'
+                            ? 'Cover'
+                            : sp.kind === 'single-right'
+                            ? 'Pg 1'
+                            : sp.kind === 'single-left'
+                            ? `Pg ${sp.leftPageNumber}`
+                            : `${sp.leftPageNumber}–${sp.rightPageNumber}`;
+                        return (
+                          <button
+                            key={sp.index}
+                            type="button"
+                            onClick={() => {
+                              navigatePreviewSpread(sp.index);
+                              setSpreadPickerMode('closed');
+                            }}
+                            className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                              isActive
+                                ? 'border-amber-600 bg-amber-50 ring-1 ring-amber-500/40'
+                                : 'border-stone-200 hover:border-amber-400 hover:bg-stone-50'
+                            }`}
+                          >
+                            {renderSpreadMiniThumb(sp, true)}
+                            <span
+                              className={`text-[10px] font-mono-tabular ${
+                                isActive ? 'font-bold text-amber-900' : 'text-stone-600'
+                              }`}
+                            >
+                              {label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="p-3.5 overflow-y-auto studio-scroll grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                      {spreads.map((sp) => {
+                        const isActive = sp.index === currentPreviewSpread.index;
+                        const label =
+                          sp.kind === 'cover'
+                            ? 'Wraparound Cover'
+                            : sp.kind === 'single-right'
+                            ? 'Page 1'
+                            : sp.kind === 'single-left'
+                            ? `Page ${sp.leftPageNumber}`
+                            : `Pages ${sp.leftPageNumber}–${sp.rightPageNumber}`;
+                        return (
+                          <button
+                            key={sp.index}
+                            type="button"
+                            onClick={() => {
+                              navigatePreviewSpread(sp.index);
+                              setSpreadPickerMode('closed');
+                            }}
+                            className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border transition-colors cursor-pointer ${
+                              isActive
+                                ? 'border-amber-600 bg-amber-50 ring-1 ring-amber-500/40'
+                                : 'border-stone-200 hover:border-amber-400 hover:bg-stone-50'
+                            }`}
+                          >
+                            {renderSpreadMiniThumb(sp, false)}
+                            <span
+                              className={`text-[11px] font-mono-tabular ${
+                                isActive ? 'font-bold text-amber-900' : 'text-stone-700'
+                              }`}
+                            >
+                              {label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
           {/* Bottom Preview Status & Action Bar */}
@@ -1022,19 +1362,34 @@ export const FinalizingWorkspace: React.FC = () => {
               Includes {format.bleedIn}" Blurb trim bleed on exported full-bleed photos
             </div>
 
-            <div className="flex items-center justify-center gap-2 text-xs text-stone-600 font-mono-tabular">
-              <span>
-                {currentPreviewSpread.kind === 'cover'
-                  ? 'Wraparound Cover'
-                  : currentPreviewSpread.kind === 'single-right'
-                  ? 'Page 1'
-                  : currentPreviewSpread.kind === 'single-left'
-                  ? `Page ${currentPreviewSpread.leftPageNumber}`
-                  : `Pages ${currentPreviewSpread.leftPageNumber}–${currentPreviewSpread.rightPageNumber}`}
-              </span>
-              <span className="text-stone-400">
-                ({currentPreviewPos + 1} / {spreads.length})
-              </span>
+            <div className="flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() =>
+                  setSpreadPickerMode((m) =>
+                    m === 'closed' ? 'strip' : m === 'strip' ? 'grid' : 'closed'
+                  )
+                }
+                title="Click for horizontal page strip · Click again for full grid"
+                className={`inline-flex items-center gap-2 px-3 py-1 rounded-lg text-xs font-mono-tabular transition-colors cursor-pointer ${
+                  spreadPickerMode !== 'closed'
+                    ? 'bg-amber-100 text-amber-950 ring-1 ring-amber-400'
+                    : 'text-stone-700 hover:bg-stone-100'
+                }`}
+              >
+                <span className="font-medium">
+                  {currentPreviewSpread.kind === 'cover'
+                    ? 'Wraparound Cover'
+                    : currentPreviewSpread.kind === 'single-right'
+                    ? 'Page 1'
+                    : currentPreviewSpread.kind === 'single-left'
+                    ? `Page ${currentPreviewSpread.leftPageNumber}`
+                    : `Pages ${currentPreviewSpread.leftPageNumber}–${currentPreviewSpread.rightPageNumber}`}
+                </span>
+                <span className="text-stone-400">
+                  ({currentPreviewPos + 1} / {spreads.length})
+                </span>
+              </button>
             </div>
 
             <div className="flex items-center justify-end">
