@@ -6,7 +6,8 @@
     {
       "id": "modern",
       "name": "Modern",
-      "description": "Architectural editorial framing with crisp thicker solid borders."
+      "description": "Architectural editorial framing with crisp thicker solid borders.",
+      "defaultFontPackId": "nordic-sans"
     }
   ],
   "templates": [

@@ -2,7 +2,9 @@ import React, { useMemo, useState } from 'react';
 import { X, GripVertical, ArrowLeft, ArrowRight, Trash2, Plus } from 'lucide-react';
 import type { PhotoAsset } from '../uiTypes';
 import { BLURB_FORMATS, SECTION_LABELS } from '../lib/blurbSpecs';
-import { BOOK_THEMES } from '../lib/themesAndTemplates';
+import { resolvePageSectionContextMap } from '../lib/chapterSections';
+import { computeDeletePlan } from '../lib/pageDeletion';
+import { getEffectiveBookTheme } from '../lib/themesAndTemplates';
 import { useBookStore } from '../store/bookStore';
 
 interface OrganizePagesModalProps {
@@ -12,12 +14,16 @@ interface OrganizePagesModalProps {
 export const OrganizePagesModal: React.FC<OrganizePagesModalProps> = ({ onClose }) => {
   const activeBook = useBookStore((s) => s.activeBook);
   const reorderPages = useBookStore((s) => s.reorderPages);
-  const deletePage = useBookStore((s) => s.deletePage);
+  const deletePages = useBookStore((s) => s.deletePages);
   const addPage = useBookStore((s) => s.addPage);
   const setActivePage = useBookStore((s) => s.setActivePage);
 
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ pageId: string; pageNumber: number } | null>(
+    null
+  );
+  const [includeAllBlankOnDelete, setIncludeAllBlankOnDelete] = useState(false);
 
   const photoMap = useMemo(
     () =>
@@ -27,10 +33,15 @@ export const OrganizePagesModal: React.FC<OrganizePagesModalProps> = ({ onClose 
     [activeBook]
   );
 
+  const sectionContexts = useMemo(
+    () => (activeBook ? resolvePageSectionContextMap(activeBook.pages) : new Map()),
+    [activeBook]
+  );
+
   if (!activeBook) return null;
 
   const format = BLURB_FORMATS[activeBook.formatId];
-  const theme = BOOK_THEMES[activeBook.themeId];
+  const theme = getEffectiveBookTheme(activeBook);
 
   return (
     <div
@@ -111,14 +122,29 @@ export const OrganizePagesModal: React.FC<OrganizePagesModalProps> = ({ onClose 
                   }`}
                   style={{ contentVisibility: 'auto', containIntrinsicSize: '180px 210px' }}
                 >
-                  <div className="flex items-center justify-between text-[11px] text-stone-500">
-                    <span className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-stone-800">
-                      <GripVertical className="w-3.5 h-3.5 text-stone-400" />
+                  <div className="flex items-center justify-between gap-1.5 text-[11px] text-stone-500">
+                    <span className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-stone-800 whitespace-nowrap shrink-0">
+                      <GripVertical className="w-3.5 h-3.5 text-stone-400 shrink-0" />
                       Page {index + 1}
                     </span>
-                    <span className="truncate max-w-[92px] text-[10px] text-amber-800 font-medium">
-                      {SECTION_LABELS[page.section]}
-                    </span>
+                    {(() => {
+                      const ctx = sectionContexts.get(page.id);
+                      const label = ctx?.displayLabel ?? SECTION_LABELS[page.section];
+                      return (
+                        <span
+                          title={label}
+                          className={`min-w-0 flex-1 text-right truncate text-[10px] font-medium ${
+                            page.section === 'subsection'
+                              ? 'text-amber-900 font-semibold'
+                              : ctx?.chapterTitle
+                              ? 'text-amber-800'
+                              : 'text-stone-600'
+                          }`}
+                        >
+                          {label}
+                        </span>
+                      );
+                    })()}
                   </div>
 
                   {/* Mini Preview */}
@@ -148,7 +174,9 @@ export const OrganizePagesModal: React.FC<OrganizePagesModalProps> = ({ onClose 
                       />
                     ) : (
                       <span className="px-2 text-[10px] text-stone-500 text-center line-clamp-2">
-                        {page.subsectionTitle || SECTION_LABELS[page.section]}
+                        {page.subsectionTitle ||
+                          sectionContexts.get(page.id)?.displayLabel ||
+                          SECTION_LABELS[page.section]}
                       </span>
                     )}
                   </button>
@@ -179,7 +207,10 @@ export const OrganizePagesModal: React.FC<OrganizePagesModalProps> = ({ onClose 
                       type="button"
                       disabled={activeBook.pages.length <= 2}
                       aria-label={`Delete Page ${index + 1}`}
-                      onClick={() => deletePage(page.id)}
+                      onClick={() => {
+                        setIncludeAllBlankOnDelete(false);
+                        setPendingDelete({ pageId: page.id, pageNumber: index + 1 });
+                      }}
                       className="p-1 rounded text-stone-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-30 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -204,6 +235,95 @@ export const OrganizePagesModal: React.FC<OrganizePagesModalProps> = ({ onClose 
             Done Organizing
           </button>
         </div>
+
+        {pendingDelete && (() => {
+          const plan = computeDeletePlan(
+            activeBook.pages,
+            activeBook.spannedPhotos,
+            [pendingDelete.pageId],
+            includeAllBlankOnDelete
+          );
+          return (
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="organize-delete-title"
+              className="fixed inset-0 z-60 bg-stone-900/45 flex items-center justify-center p-4"
+              onClick={() => {
+                setPendingDelete(null);
+                setIncludeAllBlankOnDelete(false);
+              }}
+            >
+              <div
+                className="bg-white rounded-xl border border-stone-200 shadow-2xl w-full max-w-sm p-5 space-y-4"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="space-y-1">
+                  <h3 id="organize-delete-title" className="text-sm font-semibold text-stone-900">
+                    {plan.title}
+                  </h3>
+                  <p className="text-xs text-stone-500">
+                    Removes{' '}
+                    {plan.pageIdsToDelete.length === 1
+                      ? '1 page'
+                      : `${plan.pageIdsToDelete.length} pages`}
+                    . You can undo this action from the Editing toolbar.
+                  </p>
+                </div>
+
+                <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-stone-200 bg-stone-50/80 hover:bg-stone-100/70 transition-colors cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeAllBlankOnDelete}
+                    onChange={(e) => setIncludeAllBlankOnDelete(e.target.checked)}
+                    className="mt-0.5 rounded border-stone-300 text-red-600 focus:ring-red-500 cursor-pointer"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-stone-800">
+                      Delete all blank pages
+                      <span className="ml-1.5 font-mono-tabular text-[11px] text-stone-500">
+                        ({plan.allBlankPageIds.length} blank)
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-stone-500 leading-snug mt-0.5">
+                      Includes pages with no placed photos or text.
+                      {plan.clampedByMinPages && (
+                        <span className="block text-amber-800 mt-0.5">
+                          At least 2 interior pages must remain in the book.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </label>
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingDelete(null);
+                      setIncludeAllBlankOnDelete(false);
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-stone-200 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={plan.pageIdsToDelete.length === 0}
+                    onClick={() => {
+                      deletePages(plan.pageIdsToDelete);
+                      setPendingDelete(null);
+                      setIncludeAllBlankOnDelete(false);
+                    }}
+                    className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-40 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

@@ -139,8 +139,8 @@ export const SECTION_LABELS: Record<Exclude<BookPage['section'], 'cover'>, strin
   'about-author': 'About Author',
   toc: 'Table of Contents',
   index: 'Index',
-  subsection: 'Subsection Divider',
-  body: 'Main Body',
+  subsection: 'Chapter Title',
+  body: 'Photo Pages',
   misc: 'Miscellaneous',
 };
 
@@ -307,7 +307,7 @@ export function computeTocEntries(pages: BookPage[]): TocEntry[] {
 
 export function formatTocText(entries: TocEntry[]): string {
   if (entries.length === 0) {
-    return 'No subsection dividers yet.\nAdd a Subsection Divider page to populate your contents automatically.';
+    return 'No chapter titles yet.\nAdd a Chapter Title page to populate your contents automatically.';
   }
   return entries
     .map((entry) => `${entry.title}  · · · · · ·  ${entry.pageNumber}`)

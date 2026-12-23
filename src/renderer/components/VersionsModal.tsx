@@ -25,7 +25,7 @@ import type {
 } from '../uiTypes';
 import { diffBookVersions, BookDiffSummary } from '@shared/versionDiff';
 import { BLURB_FORMATS } from '../lib/blurbSpecs';
-import { BOOK_THEMES } from '../lib/themesAndTemplates';
+import { getEffectiveBookTheme } from '../lib/themesAndTemplates';
 import { lusterClient } from '../client/lusterClient';
 import { useBookStore } from '../store/bookStore';
 
@@ -68,7 +68,7 @@ const MiniPageCompareCard: React.FC<{
   book: BookProject;
 }> = ({ label, page, book }) => {
   const format = BLURB_FORMATS[book.formatId];
-  const theme = BOOK_THEMES[book.themeId];
+  const theme = getEffectiveBookTheme(book);
   const photoMap = useMemo(
     () => new Map<string, PhotoAsset>(book.photos.map((p) => [p.id, p])),
     [book.photos]

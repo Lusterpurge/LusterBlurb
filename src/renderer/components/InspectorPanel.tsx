@@ -48,6 +48,7 @@ import {
 } from '../lib/blurbSpecs';
 import { isTextContentLocked } from '../lib/editingHelpers';
 import { getPageSide } from '../lib/pageMirroring';
+import { resolvePageSectionContext } from '../lib/chapterSections';
 import {
   filterTemplates,
   getAllTemplateStyles,
@@ -55,7 +56,7 @@ import {
   instantiateSpreadTemplate,
   type TemplateDefinition,
 } from '../lib/templateRegistry';
-import { BOOK_THEMES, CURATED_FONTS } from '../lib/themesAndTemplates';
+import { BOOK_THEMES, CURATED_FONTS, getEffectiveBookTheme } from '../lib/themesAndTemplates';
 import { useBookStore } from '../store/bookStore';
 import { ColorSwatchPicker } from './ColorSwatchPicker';
 
@@ -65,6 +66,7 @@ const SECTION_OPTIONS: Array<Exclude<SectionType, 'cover'>> = [
   'toc',
   'subsection',
   'body',
+  'index',
   'misc',
 ];
 
@@ -82,6 +84,8 @@ interface ApplyToAllButtonProps {
   singular: string;
   plural: string;
   sectionName: string;
+  allowSectionApply?: boolean;
+  allowChapterTitlesApply?: boolean;
   onApply: (scope: ApplyScope) => void;
 }
 
@@ -89,6 +93,8 @@ const ApplyToAllButton: React.FC<ApplyToAllButtonProps> = ({
   singular,
   plural,
   sectionName,
+  allowSectionApply = true,
+  allowChapterTitlesApply = false,
   onApply,
 }) => {
   const [open, setOpen] = useState(false);
@@ -99,8 +105,10 @@ const ApplyToAllButton: React.FC<ApplyToAllButtonProps> = ({
   const toggleMenu = () => {
     if (!open && btnRef.current) {
       const rect = btnRef.current.getBoundingClientRect();
-      const menuW = 252;
-      const menuH = 140;
+      const menuW = 264;
+      const itemCount =
+        3 + (allowSectionApply ? 1 : 0) + (allowChapterTitlesApply ? 1 : 0);
+      const menuH = itemCount * 32 + 12;
       const spaceBelow = window.innerHeight - rect.bottom;
       const top =
         spaceBelow < menuH + 12
@@ -136,7 +144,7 @@ const ApplyToAllButton: React.FC<ApplyToAllButtonProps> = ({
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
           <div
             role="menu"
-            style={{ top: menuPos.top, left: menuPos.left, width: 252 }}
+            style={{ top: menuPos.top, left: menuPos.left, width: 264 }}
             className="fixed bg-white rounded-lg border border-stone-200 shadow-xl py-1 z-50"
           >
             <button
@@ -155,14 +163,28 @@ const ApplyToAllButton: React.FC<ApplyToAllButtonProps> = ({
             >
               Apply to all {plural} in this spread
             </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => handleChoose('section', sectionName)}
-              className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
-            >
-              Apply to all {plural} in {sectionName}
-            </button>
+            {allowChapterTitlesApply && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => handleChoose('chapter-titles', 'All Chapter Title pages')}
+                className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+              >
+                {plural === 'pages'
+                  ? 'Apply to all Chapter Title pages'
+                  : `Apply to all ${plural} on Chapter Title pages`}
+              </button>
+            )}
+            {allowSectionApply && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => handleChoose('section', sectionName)}
+                className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+              >
+                Apply to all {plural} in {sectionName}
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
@@ -185,6 +207,8 @@ interface ScopedLockButtonProps {
   singular: string;
   plural: string;
   sectionName: string;
+  allowSectionApply?: boolean;
+  allowChapterTitlesApply?: boolean;
   onApplyLock: (nextLocked: boolean, scope: ApplyScope) => void;
 }
 
@@ -195,6 +219,8 @@ const ScopedLockButton: React.FC<ScopedLockButtonProps> = ({
   singular,
   plural,
   sectionName,
+  allowSectionApply = true,
+  allowChapterTitlesApply = false,
   onApplyLock,
 }) => {
   const [open, setOpen] = useState(false);
@@ -205,8 +231,10 @@ const ScopedLockButton: React.FC<ScopedLockButtonProps> = ({
   const toggleMenu = () => {
     if (!open && btnRef.current) {
       const rect = btnRef.current.getBoundingClientRect();
-      const menuW = 248;
-      const menuH = 156;
+      const menuW = 260;
+      const itemCount =
+        3 + (allowSectionApply ? 1 : 0) + (allowChapterTitlesApply ? 1 : 0);
+      const menuH = itemCount * 32 + 32;
       const spaceBelow = window.innerHeight - rect.bottom;
       const top =
         spaceBelow < menuH + 12
@@ -245,7 +273,7 @@ const ScopedLockButton: React.FC<ScopedLockButtonProps> = ({
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
           <div
             role="menu"
-            style={{ top: menuPos.top, left: menuPos.left, width: 248 }}
+            style={{ top: menuPos.top, left: menuPos.left, width: 260 }}
             className="fixed bg-white rounded-lg border border-stone-200 shadow-xl py-1 z-50"
           >
             <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
@@ -267,14 +295,26 @@ const ScopedLockButton: React.FC<ScopedLockButtonProps> = ({
             >
               {verb} all {plural} in this spread
             </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => handleChoose('section')}
-              className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
-            >
-              {verb} all {plural} in {sectionName}
-            </button>
+            {allowChapterTitlesApply && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => handleChoose('chapter-titles')}
+                className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+              >
+                {verb} all {plural} on Chapter Title pages
+              </button>
+            )}
+            {allowSectionApply && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => handleChoose('section')}
+                className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+              >
+                {verb} all {plural} in {sectionName}
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
@@ -306,6 +346,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
   const updateCover = useBookStore((s) => s.updateCover);
   const updatePageSection = useBookStore((s) => s.updatePageSection);
   const updateSubsectionTitle = useBookStore((s) => s.updateSubsectionTitle);
+  const updateSubsectionSubtitle = useBookStore((s) => s.updateSubsectionSubtitle);
   const setTocAutoUpdate = useBookStore((s) => s.setTocAutoUpdate);
   const setAutoMirrorTemplates = useBookStore((s) => s.setAutoMirrorTemplates);
   const applyTemplateToPage = useBookStore((s) => s.applyTemplateToPage);
@@ -325,6 +366,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
   const deleteElement = useBookStore((s) => s.deleteElement);
   const deleteSpanned = useBookStore((s) => s.deleteSpanned);
   const switchTheme = useBookStore((s) => s.switchTheme);
+  const openCreationDialog = useBookStore((s) => s.openCreationDialog);
   const addCustomFont = useBookStore((s) => s.addCustomFont);
 
   const [photoCountFilter, setPhotoCountFilter] = useState<'all' | '0' | '1' | '2' | '3' | '4' | '5+'>('all');
@@ -361,7 +403,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
 
   const isCoverView = activeSpreadIndex === -1;
   const format = BLURB_FORMATS[activeBook.formatId];
-  const theme = BOOK_THEMES[activeBook.themeId];
+  const theme = getEffectiveBookTheme(activeBook);
   const activePageIdx = activePage
     ? activeBook.pages.findIndex((p) => p.id === activePage.id)
     : -1;
@@ -377,13 +419,28 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
   );
 
   const effectiveSection = activePage?.section ?? 'body';
-  const activeSectionName = SECTION_LABELS[effectiveSection];
-  const photoTargetSectionName = selectedSpanned
-    ? SECTION_LABELS[
-        (activeBook.pages.find((p) => p.id === selectedSpanned.leftPageId) ?? activePage)
-          ?.section ?? 'body'
-      ]
-    : activeSectionName;
+  const activeSectionCtx = activePage
+    ? resolvePageSectionContext(activeBook.pages, activePage.id)
+    : null;
+  const activeSectionName =
+    activeSectionCtx?.sectionScopeLabel ?? SECTION_LABELS[effectiveSection];
+  const activeAllowSectionApply = activeSectionCtx ? activeSectionCtx.allowSectionApply : false;
+  const activeAllowChapterTitlesApply = activeSectionCtx
+    ? activeSectionCtx.allowChapterTitlesApply
+    : false;
+
+  const photoTargetPageId = selectedSpanned?.leftPageId ?? activePage?.id ?? null;
+  const photoTargetSectionCtx = photoTargetPageId
+    ? resolvePageSectionContext(activeBook.pages, photoTargetPageId)
+    : activeSectionCtx;
+  const photoTargetSectionName =
+    photoTargetSectionCtx?.sectionScopeLabel ?? activeSectionName;
+  const photoAllowSectionApply = photoTargetSectionCtx
+    ? photoTargetSectionCtx.allowSectionApply
+    : activeAllowSectionApply;
+  const photoAllowChapterTitlesApply = photoTargetSectionCtx
+    ? photoTargetSectionCtx.allowChapterTitlesApply
+    : activeAllowChapterTitlesApply;
   const templatesToShow = activePage
     ? filterTemplates({
         section:
@@ -597,7 +654,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
         onChange={handleImportCustomFont}
       />
 
-      {/* 4-Tab Bar: Layout | Page | Element | Theme */}
+      {/* 4-Tab Bar: Page | Layout | Element | Theme */}
       <div
         role="tablist"
         aria-label="Inspector tabs"
@@ -605,8 +662,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
       >
         {(
           [
-            { id: 'layout', label: 'Layout', icon: LayoutGrid },
             { id: 'page', label: 'Page', icon: FileText },
+            { id: 'layout', label: 'Layout', icon: LayoutGrid },
             { id: 'element', label: 'Element', icon: Sliders },
             { id: 'theme', label: 'Theme', icon: Palette },
           ] as const
@@ -869,6 +926,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     singular="page"
                     plural="pages"
                     sectionName={activeSectionName}
+                    allowSectionApply={activeAllowSectionApply}
+                    allowChapterTitlesApply={activeAllowChapterTitlesApply}
                     onApply={(scope) =>
                       applyTemplateToPage(activePage.id, activePage.templateId, scope)
                     }
@@ -1016,25 +1075,64 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     </select>
                   </div>
 
-                  {/* Subsection Live Title Input */}
+                  {/* Active Cascading Chapter Indicator on Photo Pages */}
+                  {activePage.section === 'body' && activeSectionCtx?.chapterTitle && (
+                    <div className="px-3 py-2 rounded-lg bg-amber-50/70 border border-amber-200/80 text-[11px] text-amber-950">
+                      In chapter section:{' '}
+                      <strong className="font-semibold">
+                        &ldquo;{activeSectionCtx.chapterTitle}&rdquo;
+                      </strong>
+                    </div>
+                  )}
+
+                  {/* Chapter Title & Optional Subtitle Live Two-Way Sync Inputs */}
                   {activePage.section === 'subsection' && (
-                    <div className="p-3 rounded-lg bg-amber-50/70 border border-amber-200/80 space-y-1.5">
-                      <label
-                        htmlFor="inspector-subsection-title"
-                        className="block text-xs font-semibold text-amber-950"
-                      >
-                        Subsection Title (syncs Table of Contents)
-                      </label>
-                      <input
-                        id="inspector-subsection-title"
-                        type="text"
-                        value={activePage.subsectionTitle ?? ''}
-                        onChange={(e) =>
-                          updateSubsectionTitle(activePage.id, e.target.value)
-                        }
-                        placeholder="e.g. I. Morning Along the Headlands"
-                        className="w-full px-2.5 py-1.5 text-xs rounded-md border border-amber-300 bg-white text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-600/30"
-                      />
+                    <div className="p-3 rounded-lg bg-amber-50/70 border border-amber-200/80 space-y-2.5">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="inspector-subsection-title"
+                          className="block text-xs font-semibold text-amber-950"
+                        >
+                          Chapter Title (syncs with Table of Contents)
+                        </label>
+                        <input
+                          id="inspector-subsection-title"
+                          type="text"
+                          value={activePage.subsectionTitle ?? ''}
+                          onChange={(e) =>
+                            updateSubsectionTitle(activePage.id, e.target.value)
+                          }
+                          placeholder="e.g. Kyoto"
+                          className="w-full px-2.5 py-1.5 text-xs rounded-md border border-amber-300 bg-white text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-600/30"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="inspector-subsection-subtitle"
+                          className="block text-xs font-semibold text-amber-950"
+                        >
+                          Optional Subtitle
+                        </label>
+                        <input
+                          id="inspector-subsection-subtitle"
+                          type="text"
+                          value={activePage.subsectionSubtitle ?? ''}
+                          onChange={(e) =>
+                            updateSubsectionSubtitle(activePage.id, e.target.value)
+                          }
+                          placeholder="Optional subtitle or date range…"
+                          className="w-full px-2.5 py-1.5 text-xs rounded-md border border-amber-300 bg-white text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-600/30"
+                        />
+                      </div>
+                      <p className="text-[11px] text-amber-900/80 leading-snug">
+                        Applies chapter section{' '}
+                        <strong>
+                          &ldquo;
+                          {activePage.subsectionTitle?.trim() || 'Untitled Chapter'}
+                          &rdquo;
+                        </strong>{' '}
+                        to following Photo Pages until the next chapter or section.
+                      </p>
                     </div>
                   )}
 
@@ -1044,10 +1142,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                       <label className="flex items-center justify-between gap-3 cursor-pointer">
                         <div>
                           <span className="text-xs font-semibold text-stone-800 block">
-                            Auto-Update from Subsections
+                            Auto-Update from Chapter Titles
                           </span>
                           <span className="text-[11px] text-stone-500">
-                            Keeps titles and page numbers synced live
+                            Keeps chapter titles and page numbers synced live
                           </span>
                         </div>
                         <input
@@ -1198,6 +1296,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     singular="page"
                     plural="pages"
                     sectionName={activeSectionName}
+                    allowSectionApply={activeAllowSectionApply}
+                    allowChapterTitlesApply={activeAllowChapterTitlesApply}
                     onApply={(scope) =>
                       updatePageBackground(activePage.id, { ...activePage.background }, scope)
                     }
@@ -1290,6 +1390,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     singular="page"
                     plural="pages"
                     sectionName={activeSectionName}
+                    allowSectionApply={activeAllowSectionApply}
+                    allowChapterTitlesApply={activeAllowChapterTitlesApply}
                     onApply={(scope) => {
                       updatePageNumberSettings(activePage.id, { ...activePage.pageNumber }, scope);
                       updatePageStrips(activePage.id, { ...activePage.strips }, scope);
@@ -1433,6 +1535,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                       singular="photo box"
                       plural="photo boxes"
                       sectionName={photoTargetSectionName}
+                      allowSectionApply={photoAllowSectionApply}
+                      allowChapterTitlesApply={photoAllowChapterTitlesApply}
                       onApplyLock={photoTarget.onApplyLock}
                     />
                   </div>
@@ -1525,6 +1629,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                       singular="photo box"
                       plural="photo boxes"
                       sectionName={photoTargetSectionName}
+                      allowSectionApply={photoAllowSectionApply}
+                      allowChapterTitlesApply={photoAllowChapterTitlesApply}
                       onApply={(scope) =>
                         photoTarget.onApplyStyle(
                           {
@@ -1565,6 +1671,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                       singular="photo box"
                       plural="photo boxes"
                       sectionName={photoTargetSectionName}
+                      allowSectionApply={photoAllowSectionApply}
+                      allowChapterTitlesApply={photoAllowChapterTitlesApply}
                       onApply={(scope) =>
                         photoTarget.onApplyStyle(
                           { cornerRadiusIn: photoTarget.cornerRadiusIn ?? 0 },
@@ -1603,6 +1711,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                       singular="photo box"
                       plural="photo boxes"
                       sectionName={photoTargetSectionName}
+                      allowSectionApply={photoAllowSectionApply}
+                      allowChapterTitlesApply={photoAllowChapterTitlesApply}
                       onApply={(scope) =>
                         photoTarget.onApplyStyle(
                           { shadow: photoTarget.shadow ?? 'none' },
@@ -1667,6 +1777,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     singular="text box"
                     plural="text boxes"
                     sectionName={activeSectionName}
+                    allowSectionApply={activeAllowSectionApply}
+                    allowChapterTitlesApply={activeAllowChapterTitlesApply}
                     onApplyLock={(nextLocked, scope) =>
                       setElementLockScope(activePage.id, selectedElement.id, nextLocked, scope)
                     }
@@ -1689,7 +1801,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                         el.type === 'text' ? { ...el, content: e.target.value } : el
                       )
                     }
-                    placeholder="Type caption or story…"
+                    placeholder={selectedElement.placeholder || 'Type caption or story…'}
                     className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-600/30 disabled:bg-stone-100 disabled:text-stone-400 resize-y"
                   />
                 </div>
@@ -1732,6 +1844,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     singular="text box"
                     plural="text boxes"
                     sectionName={activeSectionName}
+                    allowSectionApply={activeAllowSectionApply}
+                    allowChapterTitlesApply={activeAllowChapterTitlesApply}
                     onApply={(scope) =>
                       applyElementStyleToScope(
                         activePage.id,
@@ -1770,6 +1884,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     singular="text box"
                     plural="text boxes"
                     sectionName={activeSectionName}
+                    allowSectionApply={activeAllowSectionApply}
+                    allowChapterTitlesApply={activeAllowChapterTitlesApply}
                     onApply={(scope) =>
                       applyElementStyleToScope(
                         activePage.id,
@@ -1872,6 +1988,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     singular="text box"
                     plural="text boxes"
                     sectionName={activeSectionName}
+                    allowSectionApply={activeAllowSectionApply}
+                    allowChapterTitlesApply={activeAllowChapterTitlesApply}
                     onApply={(scope) =>
                       applyElementStyleToScope(
                         activePage.id,
@@ -1914,6 +2032,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     singular="text box"
                     plural="text boxes"
                     sectionName={activeSectionName}
+                    allowSectionApply={activeAllowSectionApply}
+                    allowChapterTitlesApply={activeAllowChapterTitlesApply}
                     onApply={(scope) =>
                       applyElementStyleToScope(
                         activePage.id,
@@ -2048,6 +2168,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     singular="text box"
                     plural="text boxes"
                     sectionName={activeSectionName}
+                    allowSectionApply={activeAllowSectionApply}
+                    allowChapterTitlesApply={activeAllowChapterTitlesApply}
                     onApply={(scope) =>
                       applyElementStyleToScope(
                         activePage.id,
@@ -2091,11 +2213,61 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
 
         {/* === THEME TAB === */}
         {inspectorTab === 'theme' && (
-          <div className="space-y-3">
+          <div className="space-y-4">
+            {/* Active Book Theme Summary Card */}
+            <div className="rounded-xl border border-stone-200 overflow-hidden bg-white">
+              <div
+                className="px-3.5 py-3 flex items-center justify-between gap-2"
+                style={{ backgroundColor: theme.pageBg, color: theme.textPrimary }}
+              >
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider opacity-70">
+                    Active Book Theme
+                  </p>
+                  <p
+                    className="text-sm font-semibold truncate"
+                    style={{ fontFamily: theme.headingFont }}
+                  >
+                    {theme.name}
+                  </p>
+                  <p
+                    className="text-[11px] opacity-80 truncate"
+                    style={{ fontFamily: theme.bodyFont }}
+                  >
+                    {theme.headingFont} · {theme.bodyFont}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {[theme.coverBg, theme.pageBg, theme.accent, theme.textPrimary].map((hex, i) => (
+                    <span
+                      key={i}
+                      className="w-4 h-4 rounded-full border border-stone-300/80 shadow-2xs"
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div className="px-3.5 py-2 bg-stone-50 border-t border-stone-200 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-stone-600 truncate">
+                  Style:{' '}
+                  <strong className="text-stone-900 capitalize">
+                    {activeBook.themeSelection?.templateFamilyId ?? 'basic'}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openCreationDialog('theme')}
+                  className="text-[11px] font-semibold text-amber-800 hover:underline cursor-pointer shrink-0"
+                >
+                  Open Theme Studio →
+                </button>
+              </div>
+            </div>
+
             <div>
-              <h3 className="text-sm font-semibold text-stone-900">Book Modern Theme</h3>
+              <h3 className="text-sm font-semibold text-stone-900">Quick Theme Presets</h3>
               <p className="text-xs text-stone-500 mt-0.5">
-                Pick a theme to preview/apply to this page, or use Apply to all… for a section or the entire book.
+                Switch a single page or apply a preset across a section or the entire book.
               </p>
             </div>
 
@@ -2160,6 +2332,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
               singular="page"
               plural="pages"
               sectionName={activeSectionName}
+              allowSectionApply={activeAllowSectionApply}
+              allowChapterTitlesApply={activeAllowChapterTitlesApply}
               onApply={(scope) =>
                 switchTheme(selectedThemeId, scope, activePage?.id)
               }

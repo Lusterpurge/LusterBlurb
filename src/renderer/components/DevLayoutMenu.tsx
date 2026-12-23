@@ -1,0 +1,152 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { SlidersHorizontal, RotateCcw } from 'lucide-react';
+import { useDevMode } from '../lib/devMode';
+import {
+  resetDevLayoutPrefs,
+  useDevLayoutPrefs,
+  type ReviewSubBarAlignMode,
+} from '../lib/devLayoutPrefs';
+
+interface DevLayoutMenuProps {
+  context?: 'setup' | 'editing' | 'review';
+}
+
+export const DevLayoutMenu: React.FC<DevLayoutMenuProps> = ({ context = 'editing' }) => {
+  const [devMode] = useDevMode();
+  const [prefs, updatePrefs] = useDevLayoutPrefs();
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!devMode) setOpen(false);
+  }, [devMode]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onMouseDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [open]);
+
+  if (!devMode) return null;
+
+  const reviewAlignOptions: Array<{
+    id: ReviewSubBarAlignMode;
+    label: string;
+    hint: string;
+  }> = [
+    {
+      id: 'standard',
+      label: 'Standard (Left-Aligned)',
+      hint: 'Default Review step tabs starting from the left',
+    },
+    {
+      id: 'active-under-review',
+      label: 'Active Step Under "Review"',
+      hint: 'Slides dynamically so the active Review tab sits directly below "Review"',
+    },
+  ];
+
+  const contextLabel =
+    context === 'setup' ? 'Plan' : context === 'review' ? 'Review' : 'Editing';
+
+  return (
+    <div ref={wrapRef} className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label="Developer toggles"
+        title="Developer tools & layout experiments (visible only in Developer Mode)"
+        data-testid="dev-layout-menu-trigger"
+        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border-2 border-dotted text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+          open
+            ? 'border-orange-600 bg-orange-100 text-orange-950 shadow-xs'
+            : 'border-orange-500 bg-orange-50/85 hover:bg-orange-100/90 text-orange-950'
+        }`}
+      >
+        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-orange-500 text-white font-bold tracking-wider leading-none">
+          DEV
+        </span>
+        <SlidersHorizontal className="w-3 h-3 text-orange-700" />
+      </button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Developer layout experiments"
+          className="absolute right-0 top-full mt-2 w-80 rounded-xl border-2 border-dotted border-orange-400 bg-white shadow-xl p-3.5 z-50 space-y-3.5 text-left"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-orange-100">
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-orange-500 text-white font-bold tracking-wider leading-none">
+                  DEV
+                </span>
+                <h3 className="text-xs font-semibold text-stone-900">Developer Controls</h3>
+              </div>
+              <p className="text-[11px] text-stone-500 mt-0.5">
+                Live experiments ({contextLabel} active).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={resetDevLayoutPrefs}
+              title="Reset developer toggles to defaults"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-stone-500 hover:text-stone-900 hover:bg-stone-100 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Reset
+            </button>
+          </div>
+
+          {reviewAlignOptions.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-stone-700">
+                Review Sub-Bar Alignment
+              </div>
+              <div className="space-y-1">
+                {reviewAlignOptions.map((opt) => {
+                  const active = prefs.reviewSubBarAlign === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updatePrefs({ reviewSubBarAlign: opt.id })}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer ${
+                        active
+                          ? 'border-orange-500 bg-orange-50/90 text-orange-950'
+                          : 'border-stone-200 bg-white hover:bg-stone-50 text-stone-700'
+                      }`}
+                    >
+                      <div className="text-xs font-medium leading-tight">{opt.label}</div>
+                      <div className="text-[10px] text-stone-500 mt-0.5 leading-snug">
+                        {opt.hint}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="py-3 px-2 text-center text-[11px] text-stone-500 bg-stone-50 rounded-lg border border-stone-200">
+              No active developer experiments right now.
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

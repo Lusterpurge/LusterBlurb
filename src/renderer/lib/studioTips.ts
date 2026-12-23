@@ -82,12 +82,12 @@ export const STUDIO_TIPS: StudioTip[] = [
   {
     id: 'full-res-sharpness',
     category: 'Preview',
-    text: 'Canvas previews use lightweight compressed images for fast editing. Always inspect Finalizing & Export → Full-Res Preview to verify true 300 DPI print sharpness.',
+    text: 'Canvas previews use lightweight compressed images for fast editing. Always inspect Review → Full-Res Preview to verify true 300 DPI print sharpness.',
   },
   {
     id: 'spellcheck-right-click',
     category: 'Workflow',
-    text: 'In Finalizing & Export → Spellcheck, right-click any red-underlined word inside a text box to see native OS spelling suggestions or add words to your dictionary.',
+    text: 'In Review → Spellcheck, right-click any red-underlined word inside a text box to see native OS spelling suggestions or add words to your dictionary.',
   },
   {
     id: 'versions-editions',

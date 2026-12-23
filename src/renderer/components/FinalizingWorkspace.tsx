@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Eye,
   ClipboardCheck,
@@ -31,7 +31,7 @@ import {
   PAPER_TYPE_SPECS,
   SECTION_LABELS,
 } from '../lib/blurbSpecs';
-import { BOOK_THEMES } from '../lib/themesAndTemplates';
+import { getEffectiveBookTheme } from '../lib/themesAndTemplates';
 import {
   computeVisiblePhotoGeometry,
   FLOURISH_LIBRARY,
@@ -45,11 +45,21 @@ import {
 } from '../lib/finalizingHelpers';
 import { ExportResult, lusterClient, type PdfExportProgress } from '../client/lusterClient';
 import { useBookStore } from '../store/bookStore';
+import { useDevMode } from '../lib/devMode';
+import { useDevLayoutPrefs } from '../lib/devLayoutPrefs';
 
 type FinalizingTab = 'preview' | 'specs' | 'pages' | 'proofread' | 'export';
 type PreviewFlipAnim = 'none' | 'crossfade' | 'slide' | 'hinge' | 'paper-curl';
 
-export const FinalizingWorkspace: React.FC = () => {
+interface FinalizingWorkspaceProps {
+  onRegisterBackToEditing?: (handler: (() => void) | null) => void;
+  onRegisterJumpToExport?: (handler: (() => void) | null) => void;
+}
+
+export const FinalizingWorkspace: React.FC<FinalizingWorkspaceProps> = ({
+  onRegisterBackToEditing,
+  onRegisterJumpToExport,
+}) => {
   const activeBook = useBookStore((s) => s.activeBook);
   const setStudioPhase = useBookStore((s) => s.setStudioPhase);
   const finalizingPreviewSpreadIndex = useBookStore((s) => s.finalizingPreviewSpreadIndex);
@@ -71,6 +81,13 @@ export const FinalizingWorkspace: React.FC = () => {
     seq: 0,
   });
   const [flipAnim, setFlipAnim] = useState<PreviewFlipAnim>('paper-curl');
+  const [devMode] = useDevMode();
+  const [devPrefs] = useDevLayoutPrefs();
+  const reviewSubBarRef = useRef<HTMLDivElement | null>(null);
+  const reviewTabsListRef = useRef<HTMLDivElement | null>(null);
+  const reviewTabBtnRefs = useRef<Partial<Record<FinalizingTab, HTMLButtonElement | null>>>({});
+  const [reviewTabsOffsetX, setReviewTabsOffsetX] = useState<number | null>(null);
+  const [reviewAnimReady, setReviewAnimReady] = useState(false);
   const [spreadPickerOpen, setSpreadPickerOpen] = useState<boolean>(false);
   const [spreadPickerView, setSpreadPickerView] = useState<'strip' | 'grid'>('strip');
   const activeStripItemRef = useRef<HTMLButtonElement | null>(null);
@@ -117,6 +134,62 @@ export const FinalizingWorkspace: React.FC = () => {
     return () => observer.disconnect();
   }, [activeTab]);
 
+  // Dynamic Review sub-bar centering under top-bar "Review" tab when enabled via Dev toggle
+  useLayoutEffect(() => {
+    if (devPrefs.reviewSubBarAlign !== 'active-under-review') {
+      setReviewTabsOffsetX(null);
+      setReviewAnimReady(false);
+      return;
+    }
+
+    const computeAlignment = () => {
+      const barEl = reviewSubBarRef.current;
+      const listEl = reviewTabsListRef.current;
+      if (!barEl || !listEl) return;
+
+      const barRect = barEl.getBoundingClientRect();
+      const listW = listEl.offsetWidth;
+      if (barRect.width <= 0 || listW <= 0) return;
+
+      const reviewTabEl = document.querySelector<HTMLElement>('[data-studio-phase-tab="review"]');
+      const reviewCenterX = reviewTabEl
+        ? reviewTabEl.getBoundingClientRect().left +
+          reviewTabEl.getBoundingClientRect().width / 2 -
+          barRect.left
+        : barRect.width / 2;
+
+      const activeBtn = reviewTabBtnRefs.current[activeTab];
+      const activeMid = activeBtn
+        ? activeBtn.offsetLeft + activeBtn.offsetWidth / 2
+        : listW / 2;
+      const targetLeft = reviewCenterX - activeMid;
+
+      const padX = 16;
+      const minLeft = padX;
+      const maxLeft = Math.max(minLeft, barRect.width - padX - listW);
+      const clamped = Math.round(Math.max(minLeft, Math.min(maxLeft, targetLeft)));
+      setReviewTabsOffsetX(clamped);
+    };
+
+    computeAlignment();
+    const raf = window.requestAnimationFrame(() => {
+      computeAlignment();
+      setReviewAnimReady(true);
+    });
+    window.addEventListener('resize', computeAlignment);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && reviewSubBarRef.current) {
+      ro = new ResizeObserver(computeAlignment);
+      ro.observe(reviewSubBarRef.current);
+      if (reviewTabsListRef.current) ro.observe(reviewTabsListRef.current);
+    }
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', computeAlignment);
+      ro?.disconnect();
+    };
+  }, [devPrefs.reviewSubBarAlign, activeTab, activeBook?.pages.length]);
+
   const photoMap = useMemo(
     () => new Map<string, PhotoAsset>((activeBook?.photos ?? []).map((p) => [p.id, p])),
     [activeBook]
@@ -149,7 +222,7 @@ export const FinalizingWorkspace: React.FC = () => {
   if (!activeBook) return null;
 
   const format = BLURB_FORMATS[activeBook.formatId];
-  const theme = BOOK_THEMES[activeBook.themeId];
+  const theme = getEffectiveBookTheme(activeBook);
   const coverDims = computeCoverDimensions(activeBook);
   const nextEditionNumber = (activeBook.latestEditionNumber ?? 0) + 1;
 
@@ -837,6 +910,18 @@ export const FinalizingWorkspace: React.FC = () => {
     setStudioPhase('editing');
   };
 
+  useEffect(() => {
+    if (!onRegisterBackToEditing) return;
+    onRegisterBackToEditing(handleBackToEditing);
+    return () => onRegisterBackToEditing(null);
+  });
+
+  useEffect(() => {
+    if (!onRegisterJumpToExport) return;
+    onRegisterJumpToExport(() => setActiveTab('export'));
+    return () => onRegisterJumpToExport(null);
+  }, [onRegisterJumpToExport]);
+
   const renderSpreadMiniThumb = (sp: (typeof spreads)[number], compact = false) => {
     const thumbH = compact ? 52 : 68;
     const aspect = format.trimWidthIn / format.trimHeightIn;
@@ -966,9 +1051,33 @@ export const FinalizingWorkspace: React.FC = () => {
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-stone-100 overflow-hidden">
-      {/* Finalizing Studio Sub-Navigation */}
-      <div className="bg-white border-b border-stone-200 px-5 py-2.5 flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-1.5 overflow-x-auto">
+      {/* Review Studio Sub-Navigation */}
+      <div
+        ref={reviewSubBarRef}
+        data-review-align={devPrefs.reviewSubBarAlign}
+        className={`bg-white border-b border-stone-200 shrink-0 ${
+          devPrefs.reviewSubBarAlign === 'active-under-review'
+            ? 'relative h-12 px-4 lg:px-6 flex items-center overflow-hidden'
+            : 'px-5 py-2.5 flex items-center justify-between gap-4'
+        }`}
+      >
+        <div
+          ref={reviewTabsListRef}
+          style={
+            devPrefs.reviewSubBarAlign === 'active-under-review'
+              ? reviewTabsOffsetX !== null
+                ? { transform: `translateX(${reviewTabsOffsetX}px)` }
+                : { visibility: 'hidden' }
+              : undefined
+          }
+          className={
+            devPrefs.reviewSubBarAlign === 'active-under-review'
+              ? `absolute left-0 top-1/2 -translate-y-1/2 flex items-center gap-1.5 shrink-0 ${
+                  reviewAnimReady ? 'transition-transform duration-200 ease-out' : ''
+                }`
+              : 'flex items-center gap-1.5 overflow-x-auto'
+          }
+        >
           {(
             [
               { id: 'preview', label: '1. Full-Res Preview', icon: Eye },
@@ -995,6 +1104,9 @@ export const FinalizingWorkspace: React.FC = () => {
             return (
               <button
                 key={t.id}
+                ref={(el) => {
+                  reviewTabBtnRefs.current[t.id] = el;
+                }}
                 type="button"
                 onClick={() => setActiveTab(t.id)}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
@@ -1009,15 +1121,6 @@ export const FinalizingWorkspace: React.FC = () => {
             );
           })}
         </div>
-
-        <button
-          type="button"
-          onClick={handleBackToEditing}
-          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-700 cursor-pointer shrink-0"
-        >
-          <ChevronLeft className="w-3.5 h-3.5" />
-          Back to Editing
-        </button>
       </div>
 
       {/* === TAB 1: FULL-RES CHROME-FREE PREVIEW === */}
@@ -1029,24 +1132,26 @@ export const FinalizingWorkspace: React.FC = () => {
               photos with all editing guides and UI chrome hidden.
             </span>
             <div className="flex items-center gap-3">
-              {/* Temporary Dev Dropdown for comparing page-turn animation styles */}
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-500">
-                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">
-                  DEV
-                </span>
-                <span>Turn:</span>
-                <select
-                  value={flipAnim}
-                  onChange={(e) => setFlipAnim(e.target.value as PreviewFlipAnim)}
-                  className="px-2 py-1 rounded-md border border-stone-300 bg-white text-[11px] text-stone-800 focus:outline-none focus:border-amber-600 cursor-pointer"
-                >
-                  <option value="none">None (Instant)</option>
-                  <option value="crossfade">Crossfade (Very Low)</option>
-                  <option value="slide">Book Slide (Low)</option>
-                  <option value="hinge">Spine Hinge (Low-Med)</option>
-                  <option value="paper-curl">3D Paper Flip (Medium)</option>
-                </select>
-              </label>
+              {/* Temporary Dev Dropdown for comparing page-turn animation styles (shown only in Developer Mode) */}
+              {devMode && (
+                <label className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border-2 border-dotted border-orange-500 bg-orange-50/85 text-[11px] text-orange-950">
+                  <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-orange-500 text-white font-bold tracking-wider">
+                    DEV
+                  </span>
+                  <span className="font-medium">Turn:</span>
+                  <select
+                    value={flipAnim}
+                    onChange={(e) => setFlipAnim(e.target.value as PreviewFlipAnim)}
+                    className="px-2 py-0.5 rounded border border-orange-300 bg-white text-[11px] text-stone-800 focus:outline-none focus:border-orange-600 cursor-pointer"
+                  >
+                    <option value="none">None (Instant)</option>
+                    <option value="crossfade">Crossfade (Very Low)</option>
+                    <option value="slide">Book Slide (Low)</option>
+                    <option value="hinge">Spine Hinge (Low-Med)</option>
+                    <option value="paper-curl">3D Paper Flip (Medium)</option>
+                  </select>
+                </label>
+              )}
 
               <div className="inline-flex items-center gap-1 bg-stone-200/70 p-0.5 rounded-lg">
                 <button

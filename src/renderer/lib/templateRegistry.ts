@@ -28,6 +28,7 @@ export interface TemplateStyleMeta {
   id: TemplateStyleId;
   name: string;
   description: string;
+  defaultFontPackId?: string;
 }
 
 export interface TemplateSectionMeta {
@@ -139,6 +140,13 @@ export function getAllTemplateStyles(): TemplateStyleMeta[] {
   return Array.from(map.values());
 }
 
+export function getDefaultFontPackForStyle(styleId: TemplateStyleId): string {
+  const found = getAllTemplateStyles().find((s) => s.id === styleId);
+  if (found?.defaultFontPackId) return found.defaultFontPackId;
+  if (styleId === 'modern') return 'nordic-sans';
+  return 'editorial-serif';
+}
+
 export function getAllTemplateSections(): TemplateSectionMeta[] {
   const map = new Map<string, TemplateSectionMeta>();
   for (const pack of registeredTemplatePacks) {
@@ -195,7 +203,8 @@ function buildTextElement(
   spec: TemplateTextSlotSpec,
   trimWidthIn: number,
   trimHeightIn: number,
-  theme: BookTheme
+  theme: BookTheme,
+  tplSections: TemplateSectionId[] = []
 ): TextBoxElement {
   const role = spec.role ?? 'body';
   const fontFamily =
@@ -207,6 +216,16 @@ function buildTextElement(
   const defaultSize =
     role === 'caption' ? (theme.captionFont === 'Caveat' ? 14 : 9.5) : 11;
 
+  const isStructuralDefault =
+    role === 'copyright' ||
+    role === 'toc-entry' ||
+    (role === 'subtitle' && tplSections.includes('copyright')) ||
+    (role === 'title' &&
+      !tplSections.includes('body') &&
+      !tplSections.includes('misc'));
+
+  const placeholderText = spec.placeholder ?? '';
+
   return {
     id: nextId(role === 'caption' ? 'cap' : 'tx'),
     type: 'text',
@@ -216,7 +235,8 @@ function buildTextElement(
       width: spec.width * trimWidthIn,
       height: spec.height * trimHeightIn,
     }),
-    content: spec.placeholder ?? '',
+    content: isStructuralDefault ? placeholderText : '',
+    placeholder: isStructuralDefault ? undefined : placeholderText || undefined,
     fontFamily,
     fontSizePt: spec.fontSizePt ?? defaultSize,
     bold: spec.bold ?? false,
@@ -270,7 +290,8 @@ function buildLinkedCaption(
       width: cap.width * trimWidthIn,
       height: cap.height * trimHeightIn,
     }),
-    content: cap.placeholder ?? 'Write a caption for this photograph…',
+    content: '',
+    placeholder: cap.placeholder ?? 'Write a caption for this photograph…',
     fontFamily: theme.captionFont,
     fontSizePt: theme.captionFont === 'Caveat' ? 14 : 9.5,
     bold: false,
@@ -324,7 +345,7 @@ export function instantiatePageTemplate(
   }
 
   for (const tSlot of tpl.textSlots) {
-    rawElements.push(buildTextElement(tSlot, trimWidthIn, trimHeightIn, theme));
+    rawElements.push(buildTextElement(tSlot, trimWidthIn, trimHeightIn, theme, tpl.sections));
   }
 
   const elements =
@@ -452,7 +473,7 @@ export function instantiateSpreadTemplate(
   }
 
   for (const tSlot of tpl.textSlots) {
-    const el = buildTextElement(tSlot, trimWidthIn, trimHeightIn, theme);
+    const el = buildTextElement(tSlot, trimWidthIn, trimHeightIn, theme, tpl.sections);
     if (tSlot.page === 'left') {
       leftElements.push(el);
     } else {

@@ -6,16 +6,17 @@
     {
       "id": "basic",
       "name": "Basic",
-      "description": "Clean layout geometry with no forced borders, shadows, rounded corners, or flourishes."
+      "description": "Clean layout geometry with no forced borders, shadows, rounded corners, or flourishes.",
+      "defaultFontPackId": "editorial-serif"
     }
   ],
   "sections": [
-    { "id": "body", "label": "Main Body" },
+    { "id": "body", "label": "Photo Pages" },
     { "id": "copyright", "label": "Copyright" },
     { "id": "about-author", "label": "About the Author" },
     { "id": "toc", "label": "Table of Contents" },
     { "id": "index", "label": "Index" },
-    { "id": "subsection", "label": "Subsection Divider" },
+    { "id": "subsection", "label": "Chapter Title" },
     { "id": "misc", "label": "Misc / Story" }
   ],
   "templates": [
@@ -197,7 +198,7 @@
           "fontSizePt": 28,
           "bold": true,
           "align": "center",
-          "placeholder": "Chapter One"
+          "placeholder": "Photos"
         },
         {
           "x": 0.16,
@@ -209,7 +210,7 @@
           "italic": true,
           "muted": true,
           "align": "center",
-          "placeholder": "Autumn light along quiet paths and open water"
+          "placeholder": "Optional subtitle…"
         }
       ]
     },
@@ -234,7 +235,7 @@
           "fontSizePt": 24,
           "bold": true,
           "align": "center",
-          "placeholder": "Chapter Title"
+          "placeholder": "Photos"
         }
       ]
     },

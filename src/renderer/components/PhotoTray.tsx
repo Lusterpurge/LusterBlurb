@@ -15,6 +15,7 @@ import {
   Tag,
   Copy,
   Sparkles,
+  Wand2,
 } from 'lucide-react';
 import type { PhotoAsset } from '../uiTypes';
 import { useBookStore } from '../store/bookStore';
@@ -29,7 +30,11 @@ type PhotoSort = 'oldest' | 'newest' | 'filename' | 'manual';
 const ROW_HEIGHT_PX = 132;
 const ROW_OVERSCAN = 8;
 
-export const PhotoTray: React.FC = () => {
+interface PhotoTrayProps {
+  onOpenAutoFill?: () => void;
+}
+
+export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
   const activeBook = useBookStore((s) => s.activeBook);
   const importProgress = useBookStore((s) => s.importProgress);
   const addPhotos = useBookStore((s) => s.addPhotos);
@@ -561,6 +566,24 @@ export const PhotoTray: React.FC = () => {
           </div>
         )}
       </div>
+
+      {onOpenAutoFill && (
+        <div className="shrink-0 p-2.5 border-t border-stone-200 bg-stone-50/90">
+          <button
+            type="button"
+            disabled
+            aria-disabled="true"
+            title="Smart Auto-Fill is temporarily disabled while an intelligent layout engine is being built."
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-stone-200 bg-stone-100/90 text-xs font-semibold text-stone-400 cursor-not-allowed whitespace-nowrap"
+          >
+            <Wand2 className="w-3.5 h-3.5 text-stone-400" />
+            <span>Smart Auto-Fill</span>
+            <span className="ml-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-stone-200/80 text-stone-500">
+              Soon
+            </span>
+          </button>
+        </div>
+      )}
 
       {libraryModalOpen && (
         <PhotoLibraryModal onClose={() => setLibraryModalOpen(false)} />

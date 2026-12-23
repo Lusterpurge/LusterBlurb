@@ -1,5 +1,101 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.3.3a] - 2026-12-23
+### Added & Changed
+- **Finalized Plan & Filmstrip Defaults (`SetupWorkspace.tsx`, `PageFilmstrip.tsx`, `EditorWorkspace.tsx`):**
+  - Locked Plan step alignment to **Active Step Under "Plan"** and live book specs summary to the **Right**, and kept **Organize Pages** permanently in the bottom-right filmstrip (removing the 3 retired comparison toggles).
+- **Renamed "Setup" → "Plan" and "Finalizing" → "Review", & Streamlined Phase Navigation (`EditorWorkspace.tsx`, `SetupWorkspace.tsx`, `LibraryHome.tsx`, `FinalizingWorkspace.tsx`, `studioTips.ts`):**
+  - Renamed the **Setup** phase to **Plan** (and **Setup Draft** cards to **Plan Draft**) and **Finalizing** to **Review** across top-bar tabs, tooltips, and Studio Tips (`Plan | Editing | Review`).
+  - Updated the **Review** top bar so the top-left button returns directly via **`< Back to Editing`** and the top-right orange button reads **`Finalize and Export`** (jumping straight to **5. Alerts & Export**).
+  - Reversed the **`Back to Editing >`** arrow in existing-book Plan mode so it points forward into Editing.
+- **Developer Mode Styled Dev Menu & Review Sub-Bar Alignment Toggle (`DevLayoutMenu.tsx`, `devLayoutPrefs.ts`, `FinalizingWorkspace.tsx`):**
+  - Styled the top-bar **Dev** button with the standard Developer Mode dotted-orange **DEV** badge and gated its visibility on Developer Mode (`Alt+Shift+D`, `?dev=1`, or 5× click About version).
+  - Added a **Review Sub-Bar Alignment** developer toggle to compare the default strip against dynamically centering the active Review tab directly under top-bar **"Review"**.
+- **Editing Canvas Pill & Smart Auto-Fill Updates (`SpreadCanvas.tsx`, `PhotoTray.tsx`):**
+  - Locked the floating **`+ Photo Box | + Text Box | + Spanned Photo Box`** pill strictly in the center column of a 3-column grid so it never shifts when page numbers change, and renamed **`+ Spanned 2-Page Photo`** to **`+ Spanned Photo Box`**.
+  - Disabled **Smart Auto-Fill** in the Photos pane footer (marked **Soon**) pending a fuller intelligent layout engine.
+- **Delete All Blank Pages Option (`pageDeletion.ts`, `bookStore.ts`, `PageFilmstrip.tsx`, `OrganizePagesModal.tsx`):**
+  - Added a **`Delete all blank pages`** checkbox to the delete confirmation dialog (detecting pages with no placed photos or user text) that automatically updates the listed page numbers in real time while preserving the 2-page minimum.
+- **Default `"Photos"` Chapter Title & Non-Printing Ghost Text Placeholders (`templateRegistry.ts`, `SpreadCanvas.tsx`, `InspectorPanel.tsx`, `bookStore.ts`, `lusterClient.ts`, `basic-pack.json`, `finalizingHelpers.ts`):**
+  - Changed the default Chapter Title from `"Chapter One"` / `"New Chapter"` to **`"Photos"`**.
+  - Updated caption, body, subtitle, and newly added text boxes to start empty (`content: ""`) with unselectable, non-editable ghost placeholders that immediately clear when typed over and never appear in Review previews, Spellcheck, or exported PDFs.
+
+## [0.3.2a] - 2026-12-23
+### Added & Changed
+- **Unified Cover & Sample Spread Scale in Setup (`setupSpecsEngine.ts`, `SetupLivePreview.tsx`):**
+  - Anchored both **Book Cover** and **Sample Spread** previews to the same fixed Cover scale on the `½" × ½"` dotted drafting mat, enabling smooth horizontal/vertical scrolling when large trims (such as `13×11`) open wider than the viewport.
+- **Centered Setup Sub-Bar & Developer Layout Comparison Menu (`SetupWorkspace.tsx`, `EditorWorkspace.tsx`, `DevLayoutMenu.tsx`, `devLayoutPrefs.ts`):**
+  - Centered the **1 Specs | 2 Sections | 3 Theme | 4 Import** step tabs in the Setup secondary toolbar and added a compact top-bar **Dev** popover with persisted toggles to compare: (1) Setup step alignment (**Fixed Centered**, **Centered Under "Setup"**, **Active Step Under "Setup"**), (2) Setup spec summary position (**Left** vs. **Right**), and (3) **Organize Pages** placement (**Filmstrip above + Add Page** vs. **Top Bar right**).
+- **Import Library Health & Preview Resolutions Help Guide (`PhotoLibraryManager.tsx`):**
+  - Added an interactive **`?`** help popover beside **Library Health & Previews** explaining all Library Health statuses (Unused, Multi-Placed, Duplicates, Low Resolution, Broken Links), the 3 preview resolutions (**Performance 1024px**, **Balanced 1600px**, **Best Quality 2400px**), and that final PDF exports always use full-resolution originals.
+- **Reorganized Editing Header, Sub-Bar, Photos Pane & Filmstrip (`EditorWorkspace.tsx`, `PhotoTray.tsx`, `PageFilmstrip.tsx`, `SpreadCanvas.tsx`, `OrganizePagesModal.tsx`):**
+  - Renamed the primary orange CTA from **Finalize & Export** to **Preview Book & Export**.
+  - Reorganized the Editing sub-bar: **Save**, **Versions**, and **Undo/Redo** on the left; **Wheel Mode**, **Zoom**, and **Print Guides** centered; **Theme Studio | Import | Sections** on the right.
+  - Moved **Smart Auto-Fill** to the bottom footer of the **Photos** pane.
+  - Placed **Organize Pages** directly above **+ Add Page** in an expanded bottom filmstrip (`h-32`, toggleable back to the top bar via **Dev**).
+  - Added explicit `"Delete page X?"` / `"Delete pages X–Y?"` confirmation dialogs before deleting pages or spreads in the filmstrip and **Organize Pages**.
+  - Updated **Add Spread** to always append after the active spread rather than splitting between its left and right pages.
+  - Added filmstrip **drag-to-swap** between left and right pages within a 2-page spread (`swapSpreadPages`).
+  - Clicking empty canvas space or a page background now defaults the Inspector to the **Layout** tab.
+- **Cascading Named Chapter Sections, Minimal Title Plate Default, Two-Way Sync & Scoped Apply Menus (`chapterSections.ts`, `bookStore.ts`, `InspectorPanel.tsx`, `MarginElementsModal.tsx`, `OrganizePagesModal.tsx`, `blurbSpecs.ts`):**
+  - Renamed **Main Body** to **Photo Pages** throughout the app.
+  - Defaulted **Chapter Title** pages to the **Minimal Title Plate** (`subsection-centered`) template with live two-way sync between the Inspector's **Chapter Title (syncs with Table of Contents)** and **Optional Subtitle** inputs, canvas text boxes, and auto-updating Table of Contents.
+  - Made **Chapter Title** pages establish cascading named chapter sections across all subsequent **Photo Pages** until the next chapter or distinct section, surfacing named chapters (`Chapter: Kyoto`, `Kyoto`, `Photo Pages`) in **Organize Pages**, the filmstrip, and canvas badges.
+  - Quoted named chapters in **Apply to all…** menus (e.g., `Apply to all pages in "Kyoto"`), included both **Apply to all Chapter Title pages** and `Apply to all pages in "<Chapter>"` on Chapter Title pages, and omitted redundant section-wide Apply options on single-page front-matter sections (**Copyright**, **About the Author**, **Table of Contents**).
+### Fixed
+- **Setup Draft Autosave Mid-Session Remount (`App.tsx`):**
+  - Removed the dynamic draft-ID React key on `SetupWorkspace` so saving a new setup draft for the first time no longer unmounts open popovers or interrupts typing mid-session.
+
+## [0.3.1a] - 2026-12-22
+### Added & Changed
+- **Setup Draft Autosave & Discard (`bookStore.ts`, `SetupWorkspace.tsx`, `LibraryHome.tsx`):**
+  - Automatically saves partially completed new-book setups as **Setup Draft** cards on **My Bookshelf** (only when fields have been modified) so users can resume Setup or discard the draft directly from the shelf.
+- **True-Scale `½" × ½"` Dotted Drafting Mat & Aspect-Ratio Preservation (`SetupLivePreview.tsx`, `setupSpecsEngine.ts`):**
+  - Added a fixed-scale `½" × ½"` dotted grid mat in Setup so switching trims visibly reflects physical book size (`5×5` vs. `13×11`) while keeping the book's exact aspect ratio across Specs, Sections, and Theme steps.
+- **Chapter Titles Rename, Expandable Template Styles & Default Font Pairing (`blurbSpecs.ts`, `templateRegistry.ts`, `SetupWorkspace.tsx`):**
+  - Renamed **Subsection Dividers** to **Chapter Titles** across the application.
+  - Converted the Template Style picker into a compact 2-column scrollable grid built for 10–12+ styles, automatically applying each style's paired default font pack (e.g., **Modern** → **Nordic Modern Sans**) while remaining freely editable afterward.
+- **Batch Photo Import Progress & Large-Library Smoothness (`PhotoLibraryManager.tsx`, `lusterClient.ts`):**
+  - Added a live import progress bar/tracker and chunked large multi-hundred-photo imports to keep the UI responsive.
+- **Inspector Tab Order & Full Setup-to-Book Propagation (`InspectorPanel.tsx`, `lusterClient.ts`):**
+  - Swapped the Inspector tabs so **Page** appears first ahead of **Layout**, and ensured selected book size, template style, color palette, and font pack carry completely into newly created books.
+
+## [0.3.0v] - 2026-12-22
+### Added
+- **Full-Window Creation & Setup Studio (`SetupWorkspace.tsx`, `SetupLivePreview.tsx`, `SetupVisualDiagrams.tsx`, `setupSpecsEngine.ts`):**
+  - Moved book creation and project setup out of the floating modal popup into a full-window **Setup** phase sharing the unified 3-zone top bar (**Setup | Editing | Finalizing**, with Editing/Finalizing disabled while creating a new book, and dynamic **Create Book** / **Back to Editing** actions) and a compact secondary toolbar (**1. Specs**, **2. Sections**, **3. Theme**, **4. Import** on the left; unboxed live spec summary on the right).
+  - Designed an unbound **2-panel → seamless 3-panel** spatial layout: **Live Cover & Sample Spread Preview** on the left with **Setup Controls** on the right, smoothly expanding to **Photos | Live Preview | Controls** once photographs are imported.
+  - **Step 1 (Specs):** Promoted clean Title, Subtitle, and Author fields without placeholder clutter; converted Book Size, Cover Type, and Paper Stock to dropdown lists paired with crisp vector diagrams (true-to-scale size comparison, binding cross-sections, tactile paper finish swatches) and Blurb-aligned descriptions.
+  - **Step 2 (Sections):** Moved ahead of Theme Studio; added real-time **Estimated Spine Width** (inches & mm) and **Sample Blurb Price Estimate** (approx. USD + direct Blurb pricing link) alongside interactive live-preview examples for all six book sections.
+  - **Step 3 (Theme):** Bound Template Style directly to installed template packs (**Basic** and **Modern** on launch) with crisp vector wireframes, plus an annotated **Color Palette Role Diagram** and **Font Pack Typography Specimen**.
+  - **Step 4 (Import) & Shared Photo Manager (`PhotoLibraryManager.tsx`, `PhotoLibraryModal.tsx`):** Extracted a single reusable Photo Library Manager embedded inline in Step 4 and shared with Editing, adding **Include Subfolders**, drag-and-drop import, and the relocated greyed-out **Auto-Populate Main Body Pages (Coming Soon)** toggle.
+  - Existing-book edits in Setup apply live automatically while keeping Book Size locked with inline **Change Size via Save as New Project…**.
+
+## [0.2.27u] - 2026-12-22
+### Changed
+- **Unified Studio Top Bar & Reorganized Editing Secondary Toolbar (`LibraryHome.tsx`, `EditorWorkspace.tsx`, `FinalizingWorkspace.tsx`):**
+  - Renamed the top bar center label on the bookshelf from **My Books** to **My Bookshelf** (keeping **My Books** as the shelf heading below).
+  - Carried the same 3-zone top bar structure into Editing and Finalizing: active editable book title (plus back to **My Bookshelf** and Save status) on the left, centered **Setup | Editing | Finalizing** phase tabs with an amber/orange bottom underline on the active phase, and phase-specific dynamic buttons on the right (**Organize Pages** + **Finalize & Export** in Editing; **Back to Editing** in Finalizing).
+  - Reorganized the compact **Secondary Toolbar** below the top bar in Editing mode, placing **Undo/Redo**, **Fit/Zoom**, **Print Guides**, and the **Scroll Wheel** selector on the left, and **Versions**, **Smart Auto-Fill**, **Theme Studio | Import | Sections** on the right.
+
+## [0.2.26t] - 2026-12-22
+### Changed
+- **Book Shelf Header, Centered Books & Unified Tip Card (`LibraryHome.tsx`):**
+  - Centered the bookshelf cards automatically when fewer than 3 books are on the shelf while preserving standard 3-column card proportions.
+  - Added small `by LusterSoft` lettering beneath the **BookSmith (beta)** logo lockup in the header.
+  - Removed the shelf subtitle paragraph and moved **PDF-to-Book creator for blurb.com** directly below the horizontal divider, styling `blurb.com` as a Blurb-blue (`#0076B6`) hyperlink to `https://www.blurb.com` (routed via `lusterClient.openExternalUrl` in desktop Electron mode).
+  - Wrapped the 60%-width Studio Tip inside a single bordered card with a dedicated header bar cleanly separated from the white tip body below.
+### Testing (Temporary DEV Controls)
+- **Hidden Developer Mode & Bookshelf Count Simulator (`devMode.ts`, `LibraryHome.tsx`, `AboutModal.tsx`, `FinalizingWorkspace.tsx`):**
+  - Added a hidden **Developer Mode** toggle (press `Alt+Shift+D`, click the version badge 5× in **About BookSmith**, or open with `?dev=1`) so temporary testing controls stay hidden by default and can be cleanly stripped before v1.0.0.
+  - Added a temporary dotted-orange-bordered **`DEV Books:`** dropdown on the Book Shelf simulating `0, 1, 2, 3, 4, 5, 6, 7, 10, 15, 20` displayed books without modifying real saved projects, and unified the existing **`DEV Turn:`** dropdown in Full-Res Preview under the same Developer Mode toggle and dotted-orange highlight.
+
+## [0.2.25u] - 2026-12-22
+### Changed
+- **Book Shelf Studio Tip Box Restyle (`LibraryHome.tsx`):**
+  - Narrowed the Studio Tip section to 60% of the main shelf width (centered on desktop/tablet) and promoted the tip copy into its own elevated white card box.
+  - Moved the bulb icon, **Tip** label/category, refresh button, and close button into a compact header bar directly above the tip card, and added an explicit accessible label to the refresh control.
+
 ## [0.2.24a] - 2026-12-22
 ### Added
 - **Phase 6 — Cross-Platform CI/CD & Packaged App Hardening (`.github/workflows/build.yml`, `package.json`, `photoManager.ts`, `AboutModal.tsx`):**

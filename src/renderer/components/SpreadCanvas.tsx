@@ -43,8 +43,9 @@ import {
   isPhotoContentLocked,
   isTextContentLocked,
 } from '../lib/editingHelpers';
-import { BOOK_THEMES } from '../lib/themesAndTemplates';
+import { getEffectiveBookTheme } from '../lib/themesAndTemplates';
 import { classifySpreadPhotoRect } from '../lib/pageMirroring';
+import { resolvePageSectionContextMap } from '../lib/chapterSections';
 import { useBookStore } from '../store/bookStore';
 
 type CornerHandle = 'nw' | 'ne' | 'sw' | 'se';
@@ -225,6 +226,11 @@ export const SpreadCanvas: React.FC = () => {
 
   const usageStats = useMemo(
     () => (activeBook ? computePhotoUsageStats(activeBook) : null),
+    [activeBook]
+  );
+
+  const pageSectionContexts = useMemo(
+    () => (activeBook ? resolvePageSectionContextMap(activeBook.pages) : new Map()),
     [activeBook]
   );
 
@@ -785,7 +791,7 @@ export const SpreadCanvas: React.FC = () => {
   ]);
 
   if (!activeBook || !currentSpread) return null;
-  const theme = BOOK_THEMES[activeBook.themeId];
+  const theme = getEffectiveBookTheme(activeBook);
 
   const targetPageForAdd =
     (currentSpread.leftPage?.id === activePageId
@@ -1326,54 +1332,69 @@ export const SpreadCanvas: React.FC = () => {
           </div>
         )}
 
-        {isEditing ? (
-          <textarea
-            aria-label="Edit text box content"
-            autoFocus
-            spellCheck={true}
-            value={el.content}
-            onBlur={() => setEditingTextId(null)}
-            onChange={(e) =>
-              updateElement(
-                page.id,
-                el.id,
-                (item) => (item.type === 'text' ? { ...item, content: e.target.value } : item),
-                false
-              )
-            }
-            style={{
-              fontFamily: el.fontFamily,
-              fontSize: `${fontSizePx}px`,
-              fontWeight: el.bold ? 700 : 400,
-              fontStyle: el.italic ? 'italic' : 'normal',
-              textDecoration: el.underline ? 'underline' : 'none',
-              textAlign: el.align,
-              color: el.color,
-              lineHeight: 1.45,
-              padding: `${Math.max(2, textPaddingPx)}px`,
-            }}
-            className="relative z-10 w-full h-full bg-white/85 resize-none outline-none rounded-[2px]"
-          />
-        ) : (
-          <div
-            style={{
-              fontFamily: el.fontFamily,
-              fontSize: `${fontSizePx}px`,
-              fontWeight: el.bold ? 700 : 400,
-              fontStyle: el.italic ? 'italic' : 'normal',
-              textDecoration: el.underline ? 'underline' : 'none',
-              textAlign: el.align,
-              color: el.color,
-              lineHeight: 1.45,
-              padding: `${Math.max(2, textPaddingPx)}px`,
-            }}
-            className="relative z-10 w-full h-full whitespace-pre-wrap break-words overflow-hidden"
-          >
-            {el.content || (
-              <span className="opacity-45 italic">Click to edit text…</span>
-            )}
-          </div>
-        )}
+        {(() => {
+          const ghostPlaceholder =
+            el.placeholder ||
+            (page.section === 'subsection' && el.role === 'subtitle'
+              ? 'Optional subtitle…'
+              : el.role === 'caption'
+              ? 'Write a caption for this photograph…'
+              : 'Write text…');
+
+          return isEditing ? (
+            <textarea
+              aria-label="Edit text box content"
+              autoFocus
+              spellCheck={true}
+              value={el.content}
+              placeholder={ghostPlaceholder}
+              onBlur={() => setEditingTextId(null)}
+              onChange={(e) =>
+                updateElement(
+                  page.id,
+                  el.id,
+                  (item) => (item.type === 'text' ? { ...item, content: e.target.value } : item),
+                  false
+                )
+              }
+              style={{
+                fontFamily: el.fontFamily,
+                fontSize: `${fontSizePx}px`,
+                fontWeight: el.bold ? 700 : 400,
+                fontStyle: el.italic ? 'italic' : 'normal',
+                textDecoration: el.underline ? 'underline' : 'none',
+                textAlign: el.align,
+                color: el.color,
+                lineHeight: 1.45,
+                padding: `${Math.max(2, textPaddingPx)}px`,
+              }}
+              className="relative z-10 w-full h-full bg-white/85 resize-none outline-none rounded-[2px] placeholder:italic placeholder:opacity-45"
+            />
+          ) : (
+            <div
+              style={{
+                fontFamily: el.fontFamily,
+                fontSize: `${fontSizePx}px`,
+                fontWeight: el.bold ? 700 : 400,
+                fontStyle: el.italic ? 'italic' : 'normal',
+                textDecoration: el.underline ? 'underline' : 'none',
+                textAlign: el.align,
+                color: el.color,
+                lineHeight: 1.45,
+                padding: `${Math.max(2, textPaddingPx)}px`,
+              }}
+              className="relative z-10 w-full h-full whitespace-pre-wrap break-words overflow-hidden"
+            >
+              {el.content ? (
+                el.content
+              ) : (
+                <span className="opacity-45 italic select-none pointer-events-none">
+                  {ghostPlaceholder}
+                </span>
+              )}
+            </div>
+          );
+        })()}
 
         {isSelected && !isEditing && !frameLocked && (
           <>
@@ -1440,7 +1461,7 @@ export const SpreadCanvas: React.FC = () => {
         onClick={(e) => {
           e.stopPropagation();
           setEditingTextId(null);
-          setActivePage(page.id);
+          setActivePage(page.id, 'layout');
         }}
         className={`relative overflow-hidden transition-shadow ${
           isFocusedPage ? 'ring-2 ring-amber-600/70 ring-inset' : ''
@@ -1497,7 +1518,9 @@ export const SpreadCanvas: React.FC = () => {
             }}
           >
             <span className="tracking-wider opacity-75">
-              {page.strips.siderText || SECTION_LABELS[page.section]}
+              {page.strips.siderText ||
+                pageSectionContexts.get(page.id)?.displayLabel ||
+                SECTION_LABELS[page.section]}
             </span>
           </div>
         )}
@@ -1878,54 +1901,65 @@ export const SpreadCanvas: React.FC = () => {
       aria-label="Spread Canvas"
       className="flex-1 bg-stone-100 flex flex-col min-w-0 h-full overflow-hidden relative"
     >
-      {/* Floating Quick-Action Bar Above Canvas */}
-      <div className="pt-3 px-4 flex items-center justify-between gap-4 shrink-0">
-        <div className="text-xs text-stone-500 font-medium truncate">
+      {/* Floating Quick-Action Bar Above Canvas (fixed 3-column grid keeps center pill stationary) */}
+      <div className="pt-3 px-4 grid grid-cols-[1fr_auto_1fr] items-center gap-4 shrink-0">
+        <div className="text-xs text-stone-500 font-medium truncate justify-self-start min-w-0 max-w-full">
           {isCoverView
             ? `Cover Spread · ${COVER_TYPE_LABELS[activeBook.coverType].label}`
             : currentSpread.kind === 'single-right'
-            ? `Page 1 · ${SECTION_LABELS[currentSpread.rightPage!.section]}`
+            ? `Page 1 · ${
+                pageSectionContexts.get(currentSpread.rightPage!.id)?.displayLabel ??
+                SECTION_LABELS[currentSpread.rightPage!.section]
+              }`
             : currentSpread.kind === 'single-left'
-            ? `Page ${currentSpread.leftPageNumber} · ${SECTION_LABELS[currentSpread.leftPage!.section]}`
+            ? `Page ${currentSpread.leftPageNumber} · ${
+                pageSectionContexts.get(currentSpread.leftPage!.id)?.displayLabel ??
+                SECTION_LABELS[currentSpread.leftPage!.section]
+              }`
             : `Pages ${currentSpread.leftPageNumber}–${currentSpread.rightPageNumber} · ${format.shortLabel}`}
         </div>
 
-        {!isCoverView && targetPageForAdd && (
-          <div className="inline-flex items-center gap-1.5 bg-white border border-stone-200 rounded-lg px-2 py-1 shadow-xs">
-            <button
-              type="button"
-              onClick={() => addPhotoBoxToPage(targetPageForAdd.id)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
+        <div className="justify-self-center">
+          {!isCoverView && targetPageForAdd && (
+            <div
+              data-testid="canvas-quick-add-pill"
+              className="inline-flex items-center gap-1.5 bg-white border border-stone-200 rounded-lg px-2 py-1 shadow-xs"
             >
-              <ImagePlus className="w-3.5 h-3.5 text-amber-700" />
-              + Photo Box
-            </button>
-            <span aria-hidden="true" className="w-px h-4 bg-stone-200" />
-            <button
-              type="button"
-              onClick={() => addTextBoxToPage(targetPageForAdd.id)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Type className="w-3.5 h-3.5 text-amber-700" />
-              + Text Box
-            </button>
-            {currentSpread.kind === 'spread' && (
-              <>
-                <span aria-hidden="true" className="w-px h-4 bg-stone-200" />
-                <button
-                  type="button"
-                  onClick={addSpannedPhotoToCurrentSpread}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Columns2 className="w-3.5 h-3.5 text-amber-700" />
-                  + Spanned 2-Page Photo
-                </button>
-              </>
-            )}
-          </div>
-        )}
+              <button
+                type="button"
+                onClick={() => addPhotoBoxToPage(targetPageForAdd.id)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <ImagePlus className="w-3.5 h-3.5 text-amber-700" />
+                + Photo Box
+              </button>
+              <span aria-hidden="true" className="w-px h-4 bg-stone-200" />
+              <button
+                type="button"
+                onClick={() => addTextBoxToPage(targetPageForAdd.id)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Type className="w-3.5 h-3.5 text-amber-700" />
+                + Text Box
+              </button>
+              {currentSpread.kind === 'spread' && (
+                <>
+                  <span aria-hidden="true" className="w-px h-4 bg-stone-200" />
+                  <button
+                    type="button"
+                    onClick={addSpannedPhotoToCurrentSpread}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Columns2 className="w-3.5 h-3.5 text-amber-700" />
+                    + Spanned Photo Box
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
 
-        <div className="text-[11px] text-stone-500 font-mono-tabular hidden xl:block whitespace-nowrap">
+        <div className="text-[11px] text-stone-500 font-mono-tabular hidden xl:block whitespace-nowrap justify-self-end">
           {showPrintGuides ? (
             <span>
               <span className="text-red-600">Bleed</span> · <span className="text-stone-800">Trim</span> ·{' '}
@@ -2000,7 +2034,7 @@ export const SpreadCanvas: React.FC = () => {
           }}
           onClick={() => {
             setEditingTextId(null);
-            clearSelection();
+            clearSelection(!isCoverView ? 'layout' : undefined);
           }}
           className="flex-1 overflow-auto studio-scroll flex p-8 pb-24"
         >
@@ -2504,7 +2538,10 @@ export const SpreadCanvas: React.FC = () => {
                           : 'bg-white/90 border-stone-200 text-stone-600 hover:text-stone-900 hover:bg-white'
                       }`}
                     >
-                      Left · Page {currentSpread.leftPageNumber} ({SECTION_LABELS[currentSpread.leftPage.section]})
+                      Left · Page {currentSpread.leftPageNumber} (
+                      {pageSectionContexts.get(currentSpread.leftPage.id)?.displayLabel ??
+                        SECTION_LABELS[currentSpread.leftPage.section]}
+                      )
                     </button>
                   ) : (
                     <span className="px-2.5 py-1 rounded-full border border-stone-200/80 bg-white/80 text-[11px] text-stone-400 whitespace-nowrap">
@@ -2559,7 +2596,10 @@ export const SpreadCanvas: React.FC = () => {
                           : 'bg-white/90 border-stone-200 text-stone-600 hover:text-stone-900 hover:bg-white'
                       }`}
                     >
-                      Right · Page {currentSpread.rightPageNumber} ({SECTION_LABELS[currentSpread.rightPage.section]})
+                      Right · Page {currentSpread.rightPageNumber} (
+                      {pageSectionContexts.get(currentSpread.rightPage.id)?.displayLabel ??
+                        SECTION_LABELS[currentSpread.rightPage.section]}
+                      )
                     </button>
                   ) : (
                     <span className="px-2.5 py-1 rounded-full border border-stone-200/80 bg-white/80 text-[11px] text-stone-400 whitespace-nowrap">

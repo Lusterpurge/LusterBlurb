@@ -1,4 +1,4 @@
-# BookSmith *(codename: LusterBlurb)* — `v0.2.15a`
+# BookSmith *(codename: LusterBlurb)* — `v0.3.3a`
 
 **A warm, modern, BookSmart-inspired desktop and browser photo book studio for Blurb PDF-to-Book printing — by LusterSoft.**
 
@@ -130,24 +130,21 @@ BookSmith cleanly separates the **Renderer UI**, **Shared Domain Engine**, and *
 
 ## 5 Most Recent Version Updates
 
-1. **`v0.2.15a` *(2026-12-21)* — Overflow Photo Memory, Spread-Scoped "Apply to All…" & Basic Style Reset**
-   - Reducing a page or 2-page spread to fewer photo boxes now stashes displaced placed photos (`stashedPhotos`) and automatically restores them when returning to a higher-count template.
-   - Updated every **Apply to all…**, scoped **Lock / Unlock**, and **Margin Elements** menu to include **in this spread** and display the active section's real name (e.g., *Main Body*, *Subsection Divider*).
-   - Applying any **Basic** template now clears inherited element designs (borders, rounded corners, drop shadows) while preserving placed photos and crops.
+1. **`v0.3.2a` *(2026-12-23)* — Unified Setup Scale, Dev Layout Toggles, Editing Ergonomics & Cascading Named Chapters**
+   - Anchored Setup **Book Cover** and **Sample Spread** previews to the same fixed Cover scale with scrolling on large trims, centered the Setup sub-bar with top-bar **Dev** layout comparison toggles, and added an Import **`?`** help guide for Library Health & the 3 preview resolutions.
+   - Reorganized the Editing sub-bar (**Save / Versions / Undo-Redo** left, **Wheel / Zoom / Print Guides** center), moved **Smart Auto-Fill** to the Photos pane footer, renamed **Preview Book & Export**, stacked **Organize Pages** above **+ Add Page** in an expanded filmstrip with delete confirmation, after-spread insertion, and drag-to-swap pages, defaulted empty canvas clicks to **Layout**, renamed **Main Body** to **Photo Pages**, defaulted **Chapter Titles** to **Minimal Title Plate** with two-way Title/Subtitle/TOC sync, and introduced cascading named chapter sections with quoted **Apply to all…** menus.
 
-2. **`v0.2.14u` *(2026-12-21)* — Cycle-Toggle Layout Filter Bar**
-   - Refined the second row of the Layout tab filter bar into two roomy cycle-through toggle buttons: **Single Page ↔ Spread** and **Any Captions → With Captions → No Captions**.
+2. **`v0.3.1a` *(2026-12-22)* — Setup Draft Autosave, `½"` Dotted Scale Grid, Style Default Fonts & Import Progress**
+   - Added automatic **Setup Draft** saving/discarding on **My Bookshelf**, a fixed-scale `½" × ½"` dotted drafting mat preserving true book aspect ratios across all Setup steps, renamed **Subsection Dividers** to **Chapter Titles**, built a scrollable 2-column Template Style picker with automatic default font pairing, added batch photo import progress tracking, carried full Setup theme/size specs into new books, and placed **Page** as the first Inspector tab.
 
-3. **`v0.2.13a` *(2026-12-21)* — Cross-Spread Photo Manipulation, JSON Template Packs & Auto-Mirroring**
-   - Enabled any photo box on an interior spread to drag and 4-corner resize freely across the center gutter with automatic promotion to a spanned photo, automatic single-page re-attachment, and full inspector parity for spanned photos.
-   - Added declarative JSON extension template packs (`basic-pack.json` and starter `modern-pack.json` with bold borders) covering Single Page and 2-Page Spread templates from Blank to 5+ photos.
-   - Added automatic Left/Right horizontal mirroring for single-page templates and parity-shifted pages with an inline **Mirror Left Pages** toggle in the Layout tab.
+3. **`v0.3.0v` *(2026-12-22)* — Full-Window Creation & Setup Studio with Live Preview & Inline Photo Manager**
+   - Moved Setup out of its modal popup into a full-window studio with an unbound **2-panel → seamless 3-panel** layout (**Photos | Live Cover & Section Preview | Controls**), reordered steps (**1. Specs**, **2. Sections**, **3. Theme**, **4. Import**), Blurb spec dropdowns with crisp vector diagrams, live spine width & approximate Blurb pricing estimates, template-registry styles (**Basic** & **Modern**) with annotated color/font diagrams, live auto-apply for existing books, and an embedded shared **Photo Library Manager**.
 
-4. **`v0.2.12a` *(2026-12-20)* — Built-In High-Resolution Sample Photo Library**
-   - Added a procedural high-resolution sample generator (`Load High-Res Samples (+12)`) directly in the Photo Tray for zero-setup testing in browser fallback mode.
+4. **`v0.2.27u` *(2026-12-22)* — Unified Studio Top Bar & Reorganized Editing Secondary Toolbar**
+   - Unified the 3-zone top bar across **My Bookshelf**, **Editing**, and **Finalizing** (showing the open book title on the left, **Setup | Editing | Finalizing** with an amber/orange underline in the center, and dynamic phase actions on the right), and moved Editing/Navigation/Print Guides to the left and Versions/Smart Auto-Fill/Setup shortcuts to the right of the Editing secondary toolbar.
 
-5. **`v0.2.11a` *(2026-12-20)* — Real Blurb 300 DPI sRGB PDF Exporter**
-   - Implemented the Blurb PDF exporter (`src/main/pdfExporter.ts`) generating separate 300 DPI sRGB **Interior** and **Wraparound Cover** PDFs with exact bleed dimensions, rounded corners, custom font embedding, and spanned-photo gutter slicing.
+5. **`v0.2.26t` *(2026-12-22)* — Centered Book Shelf, Blurb Link, Unified Tip Card & Hidden DEV Mode**
+   - Centered bookshelf cards when fewer than 3 books exist, added `by LusterSoft` beneath the BookSmith logo, placed a Blurb-blue `blurb.com` hyperlink directly beneath the shelf header divider, wrapped the 60%-width Studio Tip into a single separated two-part card, and added a hidden **Developer Mode** (`Alt+Shift+D` or 5× click on the About version badge) with a dotted-orange **`DEV Books`** shelf-count tester (`0–20`).
 
 ---
 
