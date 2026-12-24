@@ -23,6 +23,9 @@ export interface FastBookSummary {
   coverType: string;
   paperType: string;
   themeId: string;
+  themeSelection?: Record<string, unknown>;
+  isSetupDraft?: boolean;
+  setupDraftTab?: string;
   pageCount: number;
   photoCount: number;
   latestEditionNumber: number;
@@ -97,7 +100,10 @@ export function extractSummaryFromRawProject(
     ? (project.photos as Array<Record<string, unknown>>)
     : [];
   const cover = (project.cover as Record<string, unknown> | undefined) ?? {};
-  const frontPhotoId = typeof cover.frontPhotoId === 'string' ? cover.frontPhotoId : null;
+  const studio = (cover.studio as Record<string, unknown> | undefined) ?? undefined;
+  const frontPhotoId =
+    (typeof studio?.photoId === 'string' ? studio.photoId : null) ??
+    (typeof cover.frontPhotoId === 'string' ? cover.frontPhotoId : null);
   const coverPhoto =
     (frontPhotoId ? photos.find((p) => p.id === frontPhotoId) : undefined) ?? photos[0];
   const rawCoverCandidate = coverPhoto
@@ -118,6 +124,15 @@ export function extractSummaryFromRawProject(
       ? project.latestEditionNumber
       : 0;
 
+  const setupDraft = (project.setupDraft as Record<string, unknown> | undefined) ?? undefined;
+  const isSetupDraft = Boolean(setupDraft?.isDraft);
+  const setupDraftTab =
+    typeof setupDraft?.lastTab === 'string' ? setupDraft.lastTab : undefined;
+  const themeSelection =
+    project.themeSelection && typeof project.themeSelection === 'object'
+      ? (project.themeSelection as Record<string, unknown>)
+      : undefined;
+
   return {
     id,
     folderPath,
@@ -129,6 +144,9 @@ export function extractSummaryFromRawProject(
       typeof project.coverType === 'string' ? project.coverType : 'hardcover-dust-jacket',
     paperType: typeof project.paperType === 'string' ? project.paperType : 'proline-uncoated',
     themeId: typeof project.themeId === 'string' ? project.themeId : 'modern-gallery',
+    ...(themeSelection ? { themeSelection } : {}),
+    ...(isSetupDraft ? { isSetupDraft: true } : {}),
+    ...(setupDraftTab ? { setupDraftTab } : {}),
     pageCount: pages.length,
     photoCount: photos.length,
     latestEditionNumber,

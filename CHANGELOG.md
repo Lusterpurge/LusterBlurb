@@ -1,5 +1,17 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.4.7a] - 2026-12-24
+### Fixed & Added (Backend & Cross-Platform Compatibility Audit)
+- **Desktop Plan Draft & Cover Studio Shelf Persistence (`src/main/bookIndex.ts`):**
+  - Persisted `isSetupDraft`, `setupDraftTab`, and `themeSelection` in `FastBookSummary` (`summary.json`) so Plan Drafts retain their badge and resume directly into Plan after app restart on Windows and macOS.
+  - Resolved Book Shelf cover thumbnails from `cover.studio.photoId` before falling back to `cover.frontPhotoId`.
+- **PDF Exporter v0.4 Parity & Bundled Cover Studio Fonts (`src/main/pdfExporter.ts`, `assets/fonts/`):**
+  - Added missing `standard-matte` (`0.0044"`) and `layflat-matte` (`0.0115"`) Blurb paper calipers to `PAPER_CALIPER`.
+  - Bundled all 9 new Cover Designer Studio OFL `.ttf` display fonts (*Abril Fatface*, *Antonio*, *Archivo Black*, *Bebas Neue*, *Bodoni Moda*, *Bricolage Grotesque*, *Libre Baskerville*, *Shippori Mincho*, *Syne*) in `assets/fonts/` and registered them in `pdfExporter.ts` for offline 100% embedded PDF typography on both macOS and Windows.
+  - Wired `cover.studio` photo/spine/blurb/flap/headline-font overrides into Wraparound Cover PDF export.
+- **Native Window Title & External Link Polish (`src/main/main.ts`):**
+  - Applied `formatDisplayVersion(APP_VERSION, false)` to the native Electron window title bar (`BookSmith 0.4.7`) and allowed `blurb.com` alongside `www.blurb.com` in `luster:openExternalUrl`.
+
 ## [0.4.6a] - 2026-12-24
 ### Added & Changed
 - **Clean Empty Bookshelf on New Installs (`lusterClient.ts`, `LibraryHome.tsx`):**

@@ -151,6 +151,17 @@ export interface PdfExportProject {
   defaultMarginSlots?: Record<string, PdfMarginSlot | undefined>;
   photos: PdfPhotoAsset[];
   cover: {
+    coverMode?: 'studio' | 'manual';
+    studio?: {
+      photoId?: string | null;
+      backPhotoId?: string | null;
+      spineOverride?: string;
+      spineAllCaps?: boolean;
+      backBlurbOverride?: string;
+      frontFlapOverride?: string;
+      backFlapOverride?: string;
+      headlineFontOverride?: string | null;
+    };
     frontPhotoId?: string | null;
     backPhotoId?: string | null;
     backBlurb?: string;
@@ -207,10 +218,12 @@ const FORMAT_SPECS: Record<string, { label: string; w: number; h: number; bleed:
 
 const PAPER_CALIPER: Record<string, number> = {
   standard: 0.0044,
+  'standard-matte': 0.0044,
   'premium-lustre': 0.0052,
   'premium-matte': 0.0054,
   'proline-uncoated': 0.0055,
   'proline-pearl': 0.0058,
+  'layflat-matte': 0.0115,
   'mohawk-eggshell': 0.0056,
   'mohawk-pearl': 0.0058,
 };
@@ -485,6 +498,19 @@ const BUNDLED_FONT_FILES: Record<string, { regular: string; bold?: string; itali
   },
   caveat: { regular: 'Caveat-Regular.ttf' },
   'jetbrains mono': { regular: 'JetBrainsMono-Regular.ttf' },
+  'abril fatface': { regular: 'AbrilFatface-Regular.ttf' },
+  antonio: { regular: 'Antonio-Bold.ttf', bold: 'Antonio-Bold.ttf' },
+  'archivo black': { regular: 'ArchivoBlack-Regular.ttf', bold: 'ArchivoBlack-Regular.ttf' },
+  'bebas neue': { regular: 'BebasNeue-Regular.ttf', bold: 'BebasNeue-Regular.ttf' },
+  'bodoni moda': { regular: 'BodoniModa-Regular.ttf', bold: 'BodoniModa-Bold.ttf' },
+  'bricolage grotesque': { regular: 'BricolageGrotesque-Bold.ttf', bold: 'BricolageGrotesque-Bold.ttf' },
+  'libre baskerville': {
+    regular: 'LibreBaskerville-Regular.ttf',
+    bold: 'LibreBaskerville-Bold.ttf',
+    italic: 'LibreBaskerville-Italic.ttf',
+  },
+  'shippori mincho': { regular: 'ShipporiMincho-Regular.ttf', bold: 'ShipporiMincho-Bold.ttf' },
+  syne: { regular: 'Syne-Bold.ttf', bold: 'Syne-Bold.ttf' },
 };
 
 const SYSTEM_FALLBACK_PATHS = {
@@ -1395,9 +1421,19 @@ export async function exportBlurbPdfs(
   const frontStartIn = spineStartIn + coverDims.spineWidthIn;
   const frontFlapStartIn = frontStartIn + coverDims.frontWidthIn;
 
+  const studioCfg = project.cover.coverMode !== 'manual' ? project.cover.studio : undefined;
+  const effFrontPhotoId = studioCfg?.photoId ?? project.cover.frontPhotoId;
+  const effBackPhotoId = studioCfg?.backPhotoId ?? project.cover.backPhotoId;
+  const effBackBlurb = studioCfg?.backBlurbOverride ?? project.cover.backBlurb;
+  const effFrontFlap = studioCfg?.frontFlapOverride ?? project.cover.frontFlapText;
+  const effBackFlap = studioCfg?.backFlapOverride ?? project.cover.backFlapText;
+  const effSpineRaw = studioCfg?.spineOverride || project.cover.spineText || project.title;
+  const effSpineAllCaps = Boolean(studioCfg?.spineAllCaps ?? project.cover.spineAllCaps);
+  const effCoverHeadingFont = studioCfg?.headlineFontOverride || headingFontName;
+
   // Back Cover Photo (if set, at 35% opacity matching canvas)
-  if (project.cover.backPhotoId) {
-    const diskPath = await getPhotoDiskPath(project.cover.backPhotoId);
+  if (effBackPhotoId) {
+    const diskPath = await getPhotoDiskPath(effBackPhotoId);
     if (diskPath) {
       await drawPhotoOnPage(
         coverDoc,
@@ -1412,8 +1448,8 @@ export async function exportBlurbPdfs(
   }
 
   // Front Cover Photo
-  if (project.cover.frontPhotoId) {
-    const diskPath = await getPhotoDiskPath(project.cover.frontPhotoId);
+  if (effFrontPhotoId) {
+    const diskPath = await getPhotoDiskPath(effFrontPhotoId);
     if (diskPath) {
       await drawPhotoOnPage(
         coverDoc,
@@ -1428,7 +1464,7 @@ export async function exportBlurbPdfs(
   }
 
   const { font: titleFont, isUnicode: titleUnicode } = await coverFonts.getFont(
-    headingFontName,
+    effCoverHeadingFont,
     true,
     false
   );
@@ -1472,9 +1508,9 @@ export async function exportBlurbPdfs(
   }
 
   // Back Cover Blurb
-  if (project.cover.backBlurb) {
+  if (effBackBlurb) {
     const maxW = (coverDims.backWidthIn - 2) * PT_PER_IN;
-    const lines = wrapTextLines(project.cover.backBlurb, bodyFont, bodyUnicode, 11, maxW);
+    const lines = wrapTextLines(effBackBlurb, bodyFont, bodyUnicode, 11, maxW);
     let y = coverHPt * 0.58;
     for (const line of lines) {
       const lw = safeMeasureWidth(bodyFont, line, 11);
@@ -1494,8 +1530,8 @@ export async function exportBlurbPdfs(
     const flapPadPt = 0.45 * PT_PER_IN;
     const flapMaxW = (coverDims.flapWidthIn - 0.9) * PT_PER_IN;
 
-    if (project.cover.backFlapText?.trim()) {
-      const lines = wrapTextLines(project.cover.backFlapText, bodyFont, bodyUnicode, 9.5, flapMaxW);
+    if (effBackFlap?.trim()) {
+      const lines = wrapTextLines(effBackFlap, bodyFont, bodyUnicode, 9.5, flapMaxW);
       let y = coverHPt - 0.85 * PT_PER_IN;
       for (const line of lines) {
         if (y < 0.7 * PT_PER_IN) break;
@@ -1510,8 +1546,8 @@ export async function exportBlurbPdfs(
       }
     }
 
-    if (project.cover.frontFlapText?.trim()) {
-      const lines = wrapTextLines(project.cover.frontFlapText, bodyFont, bodyUnicode, 9.5, flapMaxW);
+    if (effFrontFlap?.trim()) {
+      const lines = wrapTextLines(effFrontFlap, bodyFont, bodyUnicode, 9.5, flapMaxW);
       let y = coverHPt - 0.85 * PT_PER_IN;
       for (const line of lines) {
         if (y < 0.7 * PT_PER_IN) break;
@@ -1528,8 +1564,8 @@ export async function exportBlurbPdfs(
   }
 
   // Spine Title (rotated vertically when wide enough)
-  const rawSpine = sanitizeForFont(project.cover.spineText || project.title, titleUnicode);
-  const spineText = project.cover.spineAllCaps ? rawSpine.toUpperCase() : rawSpine;
+  const rawSpine = sanitizeForFont(effSpineRaw, titleUnicode);
+  const spineText = effSpineAllCaps ? rawSpine.toUpperCase() : rawSpine;
   if (spineText && coverDims.spineWidthIn >= 0.2) {
     const spineSize = Math.max(7, Math.min(12, coverDims.spineWidthIn * PT_PER_IN * 0.45));
     const sw = safeMeasureWidth(titleFont, spineText, spineSize);

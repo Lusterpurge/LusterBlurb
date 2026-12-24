@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from 
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { APP_NAME, APP_VERSION } from '../shared/version';
+import { APP_NAME, APP_VERSION, formatDisplayVersion } from '../shared/version';
 import type { BookProject, BookSettings, PreviewQuality } from '../shared/types';
 import {
   PROJECT_FILENAME,
@@ -194,7 +194,7 @@ function registerIpcHandlers(): void {
       if (mainWindow && !mainWindow.isDestroyed()) {
         const titleSuffix = payload.title ? ` — ${payload.title}` : '';
         mainWindow.setTitle(
-          `${APP_NAME} ${APP_VERSION}${titleSuffix}${payload.dirty ? ' *' : ''}`
+          `${APP_NAME} ${formatDisplayVersion(APP_VERSION, false)}${titleSuffix}${payload.dirty ? ' *' : ''}`
         );
       }
     }
@@ -469,7 +469,9 @@ function registerIpcHandlers(): void {
       const parsed = new URL(rawUrl);
       if (
         parsed.protocol === 'https:' &&
-        (parsed.hostname === 'github.com' || parsed.hostname === 'www.blurb.com')
+        (parsed.hostname === 'github.com' ||
+          parsed.hostname === 'www.blurb.com' ||
+          parsed.hostname === 'blurb.com')
       ) {
         await shell.openExternal(parsed.toString());
         return true;
@@ -594,7 +596,7 @@ function createWindow(): void {
     height: 920,
     minWidth: 1080,
     minHeight: 700,
-    title: `${APP_NAME} ${APP_VERSION}`,
+    title: `${APP_NAME} ${formatDisplayVersion(APP_VERSION, false)}`,
     backgroundColor: '#f5f5f4',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
