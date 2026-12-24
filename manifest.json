@@ -3,7 +3,7 @@
   "codename": "LusterBlurb",
   "company": "LusterSoft",
   "folderName": "LusterBlurb",
-  "version": "0.4.9t",
+  "version": "0.5.0v",
   "description": "Cross-platform desktop photo book studio exporting print-ready 300 DPI PDFs for Blurb.",
   "platforms": ["win32", "darwin"]
 }

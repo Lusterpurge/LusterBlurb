@@ -1,8 +1,8 @@
 {
   "name": "lusterblurb",
   "productName": "BookSmith",
-  "version": "0.4.9-t",
-  "lusterVersion": "0.4.9t",
+  "version": "0.5.0-v",
+  "lusterVersion": "0.5.0v",
   "description": "Cross-platform desktop photo book studio by LusterSoft for Blurb PDF-to-Book printing.",
   "author": "LusterSoft",
   "license": "MIT",

@@ -1,5 +1,9 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.5.0v] - 2026-12-24
+### Re-versioning (Christmas Release)
+- Promoted BookSmith to **`v0.5.0v`** (displayed as **`v0.5.0`** to standard users) for the inaugural cross-platform Windows & macOS GitHub Release.
+
 ## [0.4.9t] - 2026-12-24
 ### Fixed
 - **Windows CI Temp Path URL-Encoding Test Fix (`tests/manualSaveRecovery.test.ts`, `tests/versionHistory.test.ts`):**
