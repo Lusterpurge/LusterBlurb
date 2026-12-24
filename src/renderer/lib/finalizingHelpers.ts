@@ -125,7 +125,7 @@ export function collectProofreadEntries(book: BookProject): ProofreadEntry[] {
     const spreadIdx = findSpreadIndexForPage(book.pages, page.id);
     let boxIdx = 0;
     for (const el of page.elements) {
-      if (el.type !== 'text') continue;
+      if (el.type !== 'text' || !el.content.trim()) continue;
       boxIdx += 1;
       const roleLabel = el.role
         ? el.role.charAt(0).toUpperCase() + el.role.slice(1)

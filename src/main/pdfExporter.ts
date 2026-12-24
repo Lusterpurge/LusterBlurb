@@ -157,6 +157,7 @@ export interface PdfExportProject {
     frontFlapText?: string;
     backFlapText?: string;
     spineText?: string;
+    spineAllCaps?: boolean;
     backgroundColor?: string;
     textColor?: string;
   };
@@ -1527,7 +1528,8 @@ export async function exportBlurbPdfs(
   }
 
   // Spine Title (rotated vertically when wide enough)
-  const spineText = sanitizeForFont(project.cover.spineText || project.title, titleUnicode);
+  const rawSpine = sanitizeForFont(project.cover.spineText || project.title, titleUnicode);
+  const spineText = project.cover.spineAllCaps ? rawSpine.toUpperCase() : rawSpine;
   if (spineText && coverDims.spineWidthIn >= 0.2) {
     const spineSize = Math.max(7, Math.min(12, coverDims.spineWidthIn * PT_PER_IN * 0.45));
     const sw = safeMeasureWidth(titleFont, spineText, spineSize);

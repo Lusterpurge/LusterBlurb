@@ -96,7 +96,7 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
     sectionType: 'toc',
     photoCount: 0,
     hasCaptions: false,
-    description: 'Auto-populated list of subsections and live page numbers.',
+    description: 'Auto-populated list of chapter titles and live page numbers.',
     slots: [
       {
         id: 'toc-title',
@@ -117,7 +117,7 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
         ny: 0.26,
         nw: 0.8,
         nh: 0.64,
-        defaultText: '(Subsections will appear here automatically)',
+        defaultText: '(Chapter titles will appear here automatically)',
         align: 'left',
       },
     ],
@@ -149,7 +149,7 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
         ny: 0.26,
         nw: 0.46,
         nh: 0.64,
-        defaultText: '(Subsections will appear here automatically)',
+        defaultText: '(Chapter titles will appear here automatically)',
         align: 'left',
       },
       {

@@ -2,11 +2,16 @@ import { useEffect, useState } from 'react';
 import { useBookStore } from './store/bookStore';
 import { LibraryHome } from './components/LibraryHome';
 import { EditorWorkspace } from './components/EditorWorkspace';
+import { SetupWorkspace } from './components/SetupWorkspace';
 import { AboutModal } from './components/AboutModal';
 import { lusterClient } from './client/lusterClient';
 
 export default function App() {
   const view = useBookStore((s) => s.view);
+  const setupTab = useBookStore((s) => s.setupTab);
+  const activeSetupDraft = useBookStore((s) => s.activeSetupDraft);
+  const setSetupTab = useBookStore((s) => s.setSetupTab);
+  const cancelNewBookSetup = useBookStore((s) => s.cancelNewBookSetup);
   const loadLibrary = useBookStore((s) => s.loadLibrary);
   const openBook = useBookStore((s) => s.openBook);
   const setImportProgress = useBookStore((s) => s.setImportProgress);
@@ -72,7 +77,19 @@ export default function App() {
 
   return (
     <>
-      {view === 'editor' ? <EditorWorkspace /> : <LibraryHome />}
+      {view === 'editor' ? (
+        <EditorWorkspace />
+      ) : view === 'new-book-setup' ? (
+        <SetupWorkspace
+          mode="create"
+          initialDraft={activeSetupDraft}
+          activeTab={setupTab}
+          onSelectTab={setSetupTab}
+          onCancelCreate={cancelNewBookSetup}
+        />
+      ) : (
+        <LibraryHome />
+      )}
       {aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}
     </>
   );

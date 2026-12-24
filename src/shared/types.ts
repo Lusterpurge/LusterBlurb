@@ -17,11 +17,16 @@ export type PaperType =
 
 export type SectionType =
   | 'cover'
+  | 'title-page'
   | 'copyright'
+  | 'dedication'
+  | 'foreword'
   | 'about-author'
   | 'toc'
   | 'subsection'
   | 'body'
+  | 'colophon'
+  | 'index'
   | 'misc';
 
 export interface RectInches {
@@ -181,6 +186,7 @@ export interface CoverDesign {
   background: PageBackground;
   elements: PageElement[];
   spineText: string;
+  spineAllCaps?: boolean;
   spineFontFamily: string;
   spineFontSizePt: number;
   spineColor: string;

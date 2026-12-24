@@ -14,12 +14,16 @@ export type PaperType =
 
 export type SectionType =
   | 'cover'
+  | 'title-page'
   | 'copyright'
+  | 'dedication'
+  | 'foreword'
   | 'about-author'
   | 'toc'
-  | 'index'
   | 'subsection'
   | 'body'
+  | 'colophon'
+  | 'index'
   | 'misc';
 
 export type StudioPhase = 'creation' | 'editing' | 'finalizing';
@@ -109,7 +113,7 @@ export interface MarginSlotConfig {
 
 export type PageMarginSlots = Partial<Record<MarginPosition, MarginSlotConfig>>;
 
-export type ApplyScope = 'page' | 'spread' | 'section' | 'book';
+export type ApplyScope = 'page' | 'spread' | 'section' | 'chapter-titles' | 'book';
 
 export interface BookLockState {
   lockAllFrames: boolean; // Locks box positions & sizes (allows photo swap & text edit)
@@ -142,6 +146,8 @@ export interface TextBoxElement {
   type: 'text';
   rect: RectInches;
   content: string;
+  /** Non-printing, unselectable editing hint shown when `content` is empty (omitted from final draft/PDF). */
+  placeholder?: string;
   fontFamily: string;
   fontSizePt: number;
   bold: boolean;
@@ -222,6 +228,7 @@ export interface BookPage {
   section: Exclude<SectionType, 'cover'>;
   templateId: string;
   subsectionTitle?: string;
+  subsectionSubtitle?: string;
   tocAutoUpdate?: boolean;
   locked?: boolean;
   framesLocked?: boolean;
@@ -234,7 +241,80 @@ export interface BookPage {
   stashedPhotos?: StashedPhotoItem[];
 }
 
+export type CoverMode = 'studio' | 'manual';
+
+export type CoverRegion = 'european' | 'asian' | 'american';
+
+export type CoverArchetypeId =
+  | 'zurich-grid'
+  | 'paris-monograph'
+  | 'milanese-arch'
+  | 'gottingen-linen'
+  | 'kyoto-obi'
+  | 'tokyo-vertical'
+  | 'seoul-overlook'
+  | 'silk-road-folio'
+  | 'pacific-highway'
+  | 'mid-century-poster'
+  | 'magnum-reportage'
+  | 'phaidon-split'
+  | 'patagonia-panorama'
+  | 'nordic-frieze';
+
+export type CoverPaletteMode = 'preferred' | 'alternative' | 'book-theme' | 'custom';
+
+export interface CoverStudioConfig {
+  archetypeId: CoverArchetypeId;
+  showTitle: boolean;
+  showSubtitle: boolean;
+  showAuthor: boolean;
+  showEdition: boolean;
+  titleOverride?: string;
+  subtitleOverride?: string;
+  authorOverride?: string;
+  editionLabel?: string;
+  photoId: string | null;
+  usePhoto: boolean;
+  photoZoom: number; // 1.0 to 2.5
+  photoPanX: number; // -50 to 50
+  photoPanY: number; // -50 to 50
+  /** Full-wrap Back, Spine & Dust-Jacket Flap controls */
+  showSpine?: boolean;
+  spineOverride?: string;
+  spineAllCaps?: boolean;
+  showBackBlurb?: boolean;
+  backBlurbOverride?: string;
+  showBackPhoto?: boolean;
+  backPhotoId?: string | null;
+  showFlaps?: boolean;
+  frontFlapOverride?: string;
+  backFlapOverride?: string;
+  /** Movable/resizable overlay photo & text boxes placed on top of the full cover wrap in Overlay Mode */
+  overlayElements?: PageElement[];
+  paletteMode: CoverPaletteMode;
+  paletteVariantId?: string;
+  customBoardColor?: string;
+  customInkColor?: string;
+  customMutedColor?: string;
+  customAccentColor?: string;
+  headlineFontOverride?: string | null;
+}
+
+export interface CoverManualCanvasState {
+  templateId: string;
+  frontElements: PageElement[];
+  /** Full-wrap editable elements produced when converting a Studio cover to movable elements (inches in 0..totalCoverWidthIn) */
+  wrapElements?: PageElement[];
+  /** Fixed decorative graphic backdrop preserved from a converted Cover Designer Studio archetype */
+  backdropStudio?: CoverStudioConfig | null;
+  backgroundColor?: string;
+  textColor?: string;
+}
+
 export interface CoverPanelContent {
+  coverMode?: CoverMode;
+  studio?: CoverStudioConfig;
+  manual?: CoverManualCanvasState;
   frontPhotoId: string | null;
   frontZoom: number;
   frontPanX: number;
@@ -244,6 +324,7 @@ export interface CoverPanelContent {
   frontFlapText: string;
   backFlapText: string;
   spineText: string;
+  spineAllCaps?: boolean;
   backgroundColor?: string;
   textColor?: string;
 }
@@ -311,6 +392,13 @@ export interface BookDiskSizeEstimate {
   usesCopyOnWriteHint: boolean;
 }
 
+export interface SetupDraftMeta {
+  lastTab: CreationDialogTab;
+  targetPageCount: number;
+  includedSections: Array<Exclude<SectionType, 'cover'>>;
+  featuredPhotoId: string | null;
+}
+
 export interface BookProject {
   id: string;
   title: string;
@@ -321,6 +409,8 @@ export interface BookProject {
   paperType: PaperType;
   themeId: ThemeId;
   themeSelection?: BookThemeSelection;
+  isSetupDraft?: boolean;
+  setupDraft?: SetupDraftMeta;
   locks?: BookLockState;
   defaultMarginSlots?: PageMarginSlots;
   /** When true (default), single-page templates mirror for Left pages and page elements mirror when shifting Left <-> Right */
@@ -349,6 +439,9 @@ export interface BookSummary {
   coverType: CoverType;
   paperType: PaperType;
   themeId: ThemeId;
+  themeSelection?: BookThemeSelection;
+  isSetupDraft?: boolean;
+  setupDraftTab?: CreationDialogTab;
   pageCount: number;
   photoCount: number;
   latestEditionNumber?: number;

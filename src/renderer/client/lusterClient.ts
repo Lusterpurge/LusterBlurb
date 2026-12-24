@@ -31,8 +31,23 @@ export interface UpdateCheckResult {
   message: string;
   checkedAtIso: string;
 }
-import { BLURB_FORMATS, computeCoverDimensions, syncAutoTocPages } from '../lib/blurbSpecs';
-import { BOOK_THEMES, createElementId, PAGE_TEMPLATES } from '../lib/themesAndTemplates';
+import {
+  BLURB_FORMATS,
+  computeCoverDimensions,
+  PAPER_TYPE_SPECS,
+  syncAutoTocPages,
+} from '../lib/blurbSpecs';
+import {
+  BOOK_THEMES,
+  closestLegacyThemeId,
+  createElementId,
+  getEffectiveBookTheme,
+  PAGE_TEMPLATES,
+} from '../lib/themesAndTemplates';
+import {
+  hydrateSectionSmartText,
+  type SectionSmartTextContext,
+} from '../lib/templateRegistry';
 import {
   createSamplePhotoAssets,
   SAMPLE_PHOTO_PACKS,
@@ -877,6 +892,7 @@ function createDemoBookKitchenTable(): BookProject {
 }
 
 export interface CreateBookInput {
+  draftId?: string;
   title: string;
   subtitle: string;
   author: string;
@@ -889,12 +905,13 @@ export interface CreateBookInput {
   targetPageCount?: number;
   includedSections?: Array<Exclude<SectionType, 'cover'>>;
   initialPhotos?: PhotoAsset[];
+  virtualFolders?: string[];
+  featuredCoverPhotoId?: string | null;
   autoPopulate?: boolean;
 }
 
 export function buildNewBookProject(input: CreateBookInput): BookProject {
   const format = BLURB_FORMATS[input.formatId];
-  const theme = BOOK_THEMES[input.themeId];
   const w = format.trimWidthIn;
   const h = format.trimHeightIn;
 
@@ -907,19 +924,18 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
   const now = new Date().toISOString();
   const themeSelection = input.themeSelection ?? legacyThemeIdToSelection(input.themeId);
   const resolved = resolveBookTheme(themeSelection, input.themeId);
-  const effectiveTheme = {
-    ...theme,
-    pageBg: resolved.pageBg,
-    coverBg: resolved.coverBg,
-    coverText: resolved.coverText,
-    textPrimary: resolved.textPrimary,
-    textMuted: resolved.textMuted,
-    accent: resolved.accent,
-    headingFont: resolved.headingFont,
-    bodyFont: resolved.bodyFont,
-    captionFont: resolved.captionFont,
-    borderDefault: resolved.borderDefault,
-  };
+  const syncedThemeId = input.themeSelection
+    ? closestLegacyThemeId(themeSelection)
+    : input.themeId;
+  const effectiveTheme = getEffectiveBookTheme({
+    themeId: syncedThemeId,
+    themeSelection,
+  });
+  const isModernStyle = themeSelection.templateFamilyId === 'modern';
+  const defaultPhotoBorderW = isModernStyle ? Math.max(0.08, resolved.defaultBorderWidthIn || 0.1) : 0;
+  const defaultPhotoBorderColor = isModernStyle
+    ? resolved.textPrimary
+    : resolved.borderDefault;
 
   const included = new Set<Exclude<SectionType, 'cover'>>(
     input.includedSections && input.includedSections.length > 0
@@ -927,7 +943,35 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
       : ['copyright', 'toc', 'subsection', 'body']
   );
 
+  const smartTextCtx: SectionSmartTextContext = {
+    title: input.title.trim() || 'Untitled Photo Book',
+    subtitle: input.subtitle.trim(),
+    author: input.author.trim(),
+    formatLabel: format.label,
+    paperLabel: PAPER_TYPE_SPECS[input.paperType]?.label ?? input.paperType,
+    headingFont: effectiveTheme.headingFont,
+    bodyFont: effectiveTheme.bodyFont,
+    subsectionTitle: 'Photos',
+    subsectionSubtitle: '',
+  };
+
   const builtPages: BookPage[] = [];
+  if (included.has('title-page')) {
+    const titleTpl = PAGE_TEMPLATES.find((t) => t.id === 'title-page-classic') ?? body1Tpl;
+    builtPages.push({
+      id: createElementId('pg'),
+      section: 'title-page',
+      templateId: titleTpl.id,
+      background: { mode: 'theme-default' },
+      pageNumber: { visible: false, pinOnTop: false },
+      strips: defaultStrips(),
+      elements: hydrateSectionSmartText(
+        titleTpl.buildElements(w, h, effectiveTheme),
+        'title-page',
+        smartTextCtx
+      ),
+    });
+  }
   if (included.has('copyright')) {
     builtPages.push({
       id: createElementId('pg'),
@@ -936,18 +980,47 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
       background: { mode: 'theme-default' },
       pageNumber: { visible: false, pinOnTop: false },
       strips: defaultStrips(),
-      elements: copyTpl.buildElements(w, h, effectiveTheme).map((el) =>
-        el.type === 'text' && el.role === 'copyright'
-          ? {
-              ...el,
-              content: `Copyright © ${new Date().getFullYear()} ${input.author || 'The Author'}. All rights reserved.\n\nFormatted for Blurb ${format.label} PDF-to-Book.`,
-            }
-          : el
+      elements: hydrateSectionSmartText(
+        copyTpl.buildElements(w, h, effectiveTheme),
+        'copyright',
+        smartTextCtx
+      ),
+    });
+  }
+  if (included.has('dedication')) {
+    const dedTpl = PAGE_TEMPLATES.find((t) => t.id === 'dedication-centered') ?? body1Tpl;
+    builtPages.push({
+      id: createElementId('pg'),
+      section: 'dedication',
+      templateId: dedTpl.id,
+      background: { mode: 'theme-default' },
+      pageNumber: { visible: false, pinOnTop: false },
+      strips: defaultStrips(),
+      elements: hydrateSectionSmartText(
+        dedTpl.buildElements(w, h, effectiveTheme),
+        'dedication',
+        smartTextCtx
+      ),
+    });
+  }
+  if (included.has('foreword')) {
+    const fwdTpl = PAGE_TEMPLATES.find((t) => t.id === 'foreword-essay') ?? body1Tpl;
+    builtPages.push({
+      id: createElementId('pg'),
+      section: 'foreword',
+      templateId: fwdTpl.id,
+      background: { mode: 'theme-default' },
+      pageNumber: { visible: false, pinOnTop: false },
+      strips: defaultStrips(),
+      elements: hydrateSectionSmartText(
+        fwdTpl.buildElements(w, h, effectiveTheme),
+        'foreword',
+        smartTextCtx
       ),
     });
   }
   if (included.has('about-author')) {
-    const aboutTpl = PAGE_TEMPLATES.find((t) => t.sections.includes('about-author')) ?? body1Tpl;
+    const aboutTpl = PAGE_TEMPLATES.find((t) => t.id === 'about-author-portrait') ?? body1Tpl;
     builtPages.push({
       id: createElementId('pg'),
       section: 'about-author',
@@ -955,7 +1028,11 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
       background: { mode: 'theme-default' },
       pageNumber: { visible: false, pinOnTop: false },
       strips: defaultStrips(),
-      elements: aboutTpl.buildElements(w, h, effectiveTheme),
+      elements: hydrateSectionSmartText(
+        aboutTpl.buildElements(w, h, effectiveTheme),
+        'about-author',
+        smartTextCtx
+      ),
     });
   }
   if (included.has('toc')) {
@@ -967,7 +1044,11 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
       background: { mode: 'theme-default' },
       pageNumber: { visible: false, pinOnTop: false },
       strips: defaultStrips(),
-      elements: tocTpl.buildElements(w, h, effectiveTheme),
+      elements: hydrateSectionSmartText(
+        tocTpl.buildElements(w, h, effectiveTheme),
+        'toc',
+        smartTextCtx
+      ),
     });
   }
   if (included.has('subsection')) {
@@ -975,27 +1056,37 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
       id: createElementId('pg'),
       section: 'subsection',
       templateId: subTpl.id,
-      subsectionTitle: 'Chapter One',
+      subsectionTitle: 'Photos',
+      subsectionSubtitle: '',
       background: { mode: 'theme-default' },
       pageNumber: { visible: true, pinOnTop: false },
       strips: defaultStrips(),
-      elements: subTpl.buildElements(w, h, effectiveTheme),
+      elements: hydrateSectionSmartText(
+        subTpl.buildElements(w, h, effectiveTheme),
+        'subsection',
+        smartTextCtx
+      ),
     });
   }
 
-  const photosList: PhotoAsset[] =
-    input.initialPhotos && input.initialPhotos.length > 0
-      ? input.initialPhotos
-      : createSamplePhotoAssets('coastal-alpine').added;
+  const photosList: PhotoAsset[] = input.initialPhotos ? [...input.initialPhotos] : [];
 
   const targetTotal = Math.max(4, input.targetPageCount ?? 6);
-  const reserveTail = included.has('index') ? 1 : 0;
+  const reserveTail = (included.has('colophon') ? 1 : 0) + (included.has('index') ? 1 : 0);
   let bodyPhotoCursor = 0;
 
   while (builtPages.length + reserveTail < targetTotal) {
     const useTwo = builtPages.length % 2 === 1;
     const tpl = useTwo ? body2Tpl : body1Tpl;
-    const els = tpl.buildElements(w, h, effectiveTheme);
+    const els = tpl.buildElements(w, h, effectiveTheme).map((el) =>
+      el.type === 'photo'
+        ? {
+            ...el,
+            borderWidthIn: defaultPhotoBorderW,
+            borderColor: defaultPhotoBorderColor,
+          }
+        : el
+    );
     if (input.autoPopulate && bodyPhotoCursor < photosList.length) {
       for (const el of els) {
         if (el.type === 'photo' && bodyPhotoCursor < photosList.length) {
@@ -1014,20 +1105,36 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
     });
   }
 
+  if (included.has('colophon')) {
+    const colTpl = PAGE_TEMPLATES.find((t) => t.id === 'colophon-gear-notes') ?? body1Tpl;
+    builtPages.push({
+      id: createElementId('pg'),
+      section: 'colophon',
+      templateId: colTpl.id,
+      background: { mode: 'theme-default' },
+      pageNumber: { visible: false, pinOnTop: false },
+      strips: defaultStrips(),
+      elements: hydrateSectionSmartText(
+        colTpl.buildElements(w, h, effectiveTheme),
+        'colophon',
+        smartTextCtx
+      ),
+    });
+  }
+
   if (included.has('index')) {
+    const indexTpl = PAGE_TEMPLATES.find((t) => t.id === 'index-columns') ?? tocTpl;
     builtPages.push({
       id: createElementId('pg'),
       section: 'index',
-      templateId: tocTpl.id,
+      templateId: indexTpl.id,
       background: { mode: 'theme-default' },
       pageNumber: { visible: true, pinOnTop: false },
       strips: defaultStrips(),
-      elements: tocTpl.buildElements(w, h, effectiveTheme).map((el) =>
-        el.type === 'text' && el.role === 'title'
-          ? { ...el, content: 'Index' }
-          : el.type === 'text' && el.role === 'toc-entry'
-          ? { ...el, role: 'body' as const, content: 'Add index entries, dates, or photo locations here…' }
-          : el
+      elements: hydrateSectionSmartText(
+        indexTpl.buildElements(w, h, effectiveTheme),
+        'index',
+        smartTextCtx
       ),
     });
   }
@@ -1035,29 +1142,34 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
   const pages = syncAutoTocPages(builtPages);
 
   return {
-    id: createElementId('book'),
-    title: input.title.trim(),
+    id: input.draftId || createElementId('book'),
+    title: input.title.trim() || 'Untitled Photo Book',
     subtitle: input.subtitle.trim(),
     author: input.author.trim(),
     formatId: input.formatId,
     coverType: input.coverType,
     paperType: input.paperType,
-    themeId: input.themeId,
+    themeId: syncedThemeId,
     themeSelection,
     previewQuality: input.previewQuality ?? 'balanced',
+    isSetupDraft: undefined,
+    setupDraft: undefined,
     createdAt: now,
     updatedAt: now,
     photos: photosList,
+    virtualFolders: input.virtualFolders ? [...input.virtualFolders] : [],
     cover: {
-      frontPhotoId: null,
+      frontPhotoId: input.featuredCoverPhotoId ?? null,
       frontZoom: 1,
       frontPanX: 0,
       frontPanY: 0,
       backPhotoId: null,
       backBlurb: input.subtitle || 'A handcrafted photo book created with BookSmith.',
-      frontFlapText: `${input.title.toUpperCase()}\n\nAdd your front flap jacket synopsis here.`,
+      frontFlapText: `${(input.title.trim() || 'UNTITLED PHOTO BOOK').toUpperCase()}\n\nAdd your front flap jacket synopsis here.`,
       backFlapText: `ABOUT THE AUTHOR\n${input.author || 'Add an author biography here.'}`,
-      spineText: input.author ? `${input.title.toUpperCase()}  ·  ${input.author.toUpperCase()}` : input.title.toUpperCase(),
+      spineText: input.author
+        ? `${(input.title.trim() || 'UNTITLED').toUpperCase()}  ·  ${input.author.toUpperCase()}`
+        : (input.title.trim() || 'UNTITLED PHOTO BOOK').toUpperCase(),
     },
     coverOverride: { enabled: false },
     pages,
@@ -1068,33 +1180,47 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
 }
 
 function toSummary(book: BookProject): BookSummary {
-  const coverPhoto = book.cover.frontPhotoId
-    ? book.photos.find((p) => p.id === book.cover.frontPhotoId)
+  const preferredCoverId =
+    book.cover.frontPhotoId ?? book.setupDraft?.featuredPhotoId ?? null;
+  const coverPhoto = preferredCoverId
+    ? book.photos.find((p) => p.id === preferredCoverId) ?? book.photos[0]
     : book.photos[0];
   return {
     id: book.id,
-    title: book.title,
+    title: book.title || 'Untitled Book Setup',
     subtitle: book.subtitle,
     author: book.author,
     formatId: book.formatId,
     coverType: book.coverType,
     paperType: book.paperType,
     themeId: book.themeId,
-    pageCount: book.pages.length,
+    themeSelection: book.themeSelection,
+    pageCount: book.isSetupDraft
+      ? book.setupDraft?.targetPageCount ?? Math.max(20, book.pages.length)
+      : book.pages.length,
     photoCount: book.photos.length,
     latestEditionNumber: book.latestEditionNumber ?? 0,
     hasPendingRecovery: Boolean(book.pendingRecovery),
+    isSetupDraft: Boolean(book.isSetupDraft),
+    setupDraftTab: book.setupDraft?.lastTab,
     updatedAt: book.updatedAt,
     coverThumbnailSrc: coverPhoto?.thumbnailSrc ?? null,
   };
 }
 
+// In-memory session cache protects large local photo arrays / blob URLs from localStorage quota limits
+let sessionBooksCache: BookProject[] | null = null;
+
 function readAllBooks(): BookProject[] {
+  if (sessionBooksCache) {
+    return sessionBooksCache;
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as BookProject[];
       if (Array.isArray(parsed) && parsed.length > 0) {
+        sessionBooksCache = parsed;
         return parsed;
       }
     }
@@ -1102,6 +1228,7 @@ function readAllBooks(): BookProject[] {
     // Fall back to fresh seeded demo books if storage is unavailable
   }
   const seeded = [createDemoBookPacificLight(), createDemoBookKitchenTable()];
+  sessionBooksCache = seeded;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
   } catch {
@@ -1111,11 +1238,136 @@ function readAllBooks(): BookProject[] {
 }
 
 function writeAllBooks(books: BookProject[]): void {
+  sessionBooksCache = books;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(books));
   } catch {
-    // Ignore storage quota errors in restricted sandboxes
+    // Fallback: persist metadata + non-oversized entries so drafts still survive reloads
+    try {
+      const compact = books.map((b) => ({
+        ...b,
+        photos: b.photos.map((p) => ({
+          ...p,
+          src: p.src.startsWith('data:') && p.src.length > 12000 ? '' : p.src,
+          previewSrc:
+            p.previewSrc && p.previewSrc.startsWith('data:') && p.previewSrc.length > 12000
+              ? ''
+              : p.previewSrc,
+          thumbnailSrc:
+            p.thumbnailSrc.startsWith('data:') && p.thumbnailSrc.length > 12000
+              ? ''
+              : p.thumbnailSrc,
+        })),
+      }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+    } catch {
+      // Ignore storage quota errors in restricted sandboxes
+    }
   }
+}
+
+export interface LocalPhotoImportOptions {
+  previewQuality?: PreviewQuality;
+  signal?: AbortSignal;
+  onProgress?: (progress: PhotoBatchProgress) => void;
+  onBatch?: (batch: PhotoAsset[]) => void;
+}
+
+function previewMaxEdgeForQuality(quality: PreviewQuality): number {
+  if (quality === 'high') return 2200;
+  if (quality === 'performance') return 1024;
+  return 1600;
+}
+
+async function renderCanvasBlobUrl(
+  bitmap: ImageBitmap,
+  maxEdge: number,
+  jpegQuality: number
+): Promise<string | null> {
+  const longest = Math.max(bitmap.width, bitmap.height);
+  const scale = longest > maxEdge ? maxEdge / longest : 1;
+  const targetW = Math.max(1, Math.round(bitmap.width * scale));
+  const targetH = Math.max(1, Math.round(bitmap.height * scale));
+  try {
+    if (typeof OffscreenCanvas !== 'undefined') {
+      const offscreen = new OffscreenCanvas(targetW, targetH);
+      const ctx = offscreen.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+        const blob = await offscreen.convertToBlob({
+          type: 'image/jpeg',
+          quality: jpegQuality,
+        });
+        return URL.createObjectURL(blob);
+      }
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', jpegQuality)
+    );
+    return blob ? URL.createObjectURL(blob) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function processSingleBrowserPhotoFile(
+  file: File,
+  previewQuality: PreviewQuality
+): Promise<PhotoAsset> {
+  const objectUrl = URL.createObjectURL(file);
+  let widthPx = 2400;
+  let heightPx = 1800;
+  let thumbnailSrc = objectUrl;
+  let previewSrc = objectUrl;
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      widthPx = bitmap.width || 2400;
+      heightPx = bitmap.height || 1800;
+      const thumbUrl = await renderCanvasBlobUrl(bitmap, 320, 0.78);
+      if (thumbUrl) thumbnailSrc = thumbUrl;
+      const maxPreviewEdge = previewMaxEdgeForQuality(previewQuality);
+      if (Math.max(widthPx, heightPx) > maxPreviewEdge) {
+        const prevUrl = await renderCanvasBlobUrl(bitmap, maxPreviewEdge, 0.85);
+        if (prevUrl) previewSrc = prevUrl;
+      }
+      bitmap.close();
+    } catch {
+      const dims = await readImageDimensions(objectUrl);
+      widthPx = dims.width;
+      heightPx = dims.height;
+    }
+  } else {
+    const dims = await readImageDimensions(objectUrl);
+    widthPx = dims.width;
+    heightPx = dims.height;
+  }
+
+  const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath ?? '';
+  const slashIdx = relPath.lastIndexOf('/');
+  const relativeFolder = slashIdx > 0 ? relPath.slice(0, slashIdx) : undefined;
+  const hash = `local-${file.name.toLowerCase()}-${file.size}-${widthPx}x${heightPx}`;
+
+  return {
+    id: createElementId('ph-local'),
+    filename: file.name,
+    src: objectUrl,
+    previewSrc,
+    thumbnailSrc,
+    widthPx,
+    heightPx,
+    takenAt: new Date(file.lastModified || Date.now()).toISOString(),
+    fileHash: hash,
+    sizeBytes: file.size,
+    relativeFolder,
+  };
 }
 
 function readImageDimensions(url: string): Promise<{ width: number; height: number }> {
@@ -1584,6 +1836,33 @@ export const lusterClient = {
     return performImmediateSave(book, forceBackup);
   },
 
+  async saveSetupDraft(draft: BookProject): Promise<BookProject> {
+    const updated: BookProject = {
+      ...draft,
+      isSetupDraft: true,
+      updatedAt: new Date().toISOString(),
+    };
+    const bridge = getDesktopBridge();
+    if (bridge?.saveRawBook) {
+      await bridge.saveRawBook(
+        updated.id,
+        updated.title || 'Untitled Book Setup',
+        updated as unknown as Record<string, unknown>,
+        false
+      );
+      return updated;
+    }
+    const books = readAllBooks();
+    const idx = books.findIndex((b) => b.id === updated.id);
+    if (idx >= 0) {
+      books[idx] = updated;
+    } else {
+      books.unshift(updated);
+    }
+    writeAllBooks(books);
+    return updated;
+  },
+
   async createBook(input: CreateBookInput): Promise<BookProject> {
     const book = buildNewBookProject(input);
     return performImmediateSave(book, true);
@@ -2050,37 +2329,107 @@ export const lusterClient = {
 
   async importLocalPhotos(
     files: FileList | File[],
-    onProgress?: (processed: number, total: number, currentFile: string) => void
+    optionsOrCallback?:
+      | LocalPhotoImportOptions
+      | ((processed: number, total: number, currentFile: string) => void)
   ): Promise<PhotoAsset[]> {
     const fileArray = Array.from(files).filter((f) =>
       f.type.startsWith('image/') || /\.(jpe?g|png|webp|avif)$/i.test(f.name)
     );
-    const results: PhotoAsset[] = [];
+    const total = fileArray.length;
+    if (total === 0) return [];
 
-    for (let i = 0; i < fileArray.length; i++) {
-      const file = fileArray[i];
-      onProgress?.(i, fileArray.length, file.name);
-      const objectUrl = URL.createObjectURL(file);
-      const dims = await readImageDimensions(objectUrl);
-      const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath ?? '';
-      const slashIdx = relPath.lastIndexOf('/');
-      const relativeFolder = slashIdx > 0 ? relPath.slice(0, slashIdx) : undefined;
-      const hash = `local-${file.name.toLowerCase()}-${file.size}-${dims.width}x${dims.height}`;
-      results.push({
-        id: createElementId('ph-local'),
-        filename: file.name,
-        src: objectUrl,
-        previewSrc: objectUrl,
-        thumbnailSrc: objectUrl,
-        widthPx: dims.width,
-        heightPx: dims.height,
-        takenAt: new Date(file.lastModified || Date.now()).toISOString(),
-        fileHash: hash,
-        sizeBytes: file.size,
-        relativeFolder,
-      });
-      onProgress?.(i + 1, fileArray.length, file.name);
+    const legacyCallback =
+      typeof optionsOrCallback === 'function' ? optionsOrCallback : undefined;
+    const opts: LocalPhotoImportOptions =
+      typeof optionsOrCallback === 'object' && optionsOrCallback
+        ? optionsOrCallback
+        : {};
+    const previewQuality: PreviewQuality = opts.previewQuality ?? 'balanced';
+    const signal = opts.signal;
+
+    const results: PhotoAsset[] = [];
+    const CONCURRENCY = 4;
+    const startedAt = performance.now();
+    let processed = 0;
+    let succeeded = 0;
+    let failed = 0;
+
+    opts.onProgress?.({
+      processed: 0,
+      total,
+      succeeded: 0,
+      failed: 0,
+      currentFile: fileArray[0]?.name ?? '',
+      etaSeconds: null,
+      phase: 'importing',
+    });
+
+    for (let start = 0; start < total; start += CONCURRENCY) {
+      if (signal?.aborted) {
+        opts.onProgress?.({
+          processed,
+          total,
+          succeeded,
+          failed,
+          currentFile: '',
+          etaSeconds: 0,
+          phase: 'cancelled',
+        });
+        return results;
+      }
+
+      const slice = fileArray.slice(start, start + CONCURRENCY);
+      const chunkResults: PhotoAsset[] = [];
+
+      await Promise.all(
+        slice.map(async (file) => {
+          if (signal?.aborted) return;
+          legacyCallback?.(processed, total, file.name);
+          try {
+            const asset = await processSingleBrowserPhotoFile(file, previewQuality);
+            chunkResults.push(asset);
+            results.push(asset);
+            succeeded += 1;
+          } catch {
+            failed += 1;
+          } finally {
+            processed += 1;
+            const elapsedSec = (performance.now() - startedAt) / 1000;
+            const rate = processed > 0 && elapsedSec > 0.15 ? processed / elapsedSec : 0;
+            const remaining = total - processed;
+            const etaSeconds = rate > 0 ? Math.max(1, Math.round(remaining / rate)) : null;
+            legacyCallback?.(processed, total, file.name);
+            opts.onProgress?.({
+              processed,
+              total,
+              succeeded,
+              failed,
+              currentFile: file.name,
+              etaSeconds,
+              phase: processed >= total ? 'complete' : 'importing',
+            });
+          }
+        })
+      );
+
+      if (chunkResults.length > 0) {
+        opts.onBatch?.(chunkResults);
+      }
+
+      // Yield a frame so the browser paints progress and keeps UI responsive on 300-500+ photo batches
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
+
+    opts.onProgress?.({
+      processed,
+      total,
+      succeeded,
+      failed,
+      currentFile: '',
+      etaSeconds: 0,
+      phase: signal?.aborted ? 'cancelled' : 'complete',
+    });
 
     return results;
   },

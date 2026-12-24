@@ -1,6 +1,7 @@
 import type {
   BookPage,
   BookTheme,
+  BookThemeSelection,
   PageTemplate,
   PhotoAsset,
   PhotoBoxElement,
@@ -8,6 +9,10 @@ import type {
   TextBoxElement,
   ThemeId,
 } from '../uiTypes';
+import {
+  getAllColorPalettes,
+  resolveBookTheme,
+} from '@shared/themePacks';
 import { BLURB_FORMATS } from './blurbSpecs';
 import { getPageSide, type PageSide } from './pageMirroring';
 import {
@@ -95,11 +100,74 @@ export const BOOK_THEMES: Record<ThemeId, BookTheme> = {
   },
 };
 
+export function closestLegacyThemeId(selection?: BookThemeSelection): ThemeId {
+  if (!selection) return 'modern-gallery';
+  switch (selection.colorPaletteId) {
+    case 'warm-ivory':
+    case 'blush-keepsake':
+    case 'autumn-gold':
+      return 'warm-heirloom';
+    case 'nordic-slate':
+    case 'coastal-navy':
+      return 'nordic-minimal';
+    case 'terracotta-sun':
+    case 'sage-botanical':
+    case 'forest-cabin':
+      return 'travel-journal';
+    case 'midnight-charcoal':
+      return 'midnight-studio';
+    case 'gallery-white':
+    default:
+      return 'modern-gallery';
+  }
+}
+
+export function getEffectiveBookThemeFromSelection(
+  selection?: BookThemeSelection,
+  legacyThemeId: ThemeId = 'modern-gallery'
+): BookTheme {
+  const base = BOOK_THEMES[legacyThemeId] ?? BOOK_THEMES['modern-gallery'];
+  if (!selection) return base;
+  const resolved = resolveBookTheme(selection, legacyThemeId);
+  const palette = getAllColorPalettes().find((p) => p.id === resolved.colorPaletteId);
+  return {
+    id: closestLegacyThemeId(selection),
+    name: palette?.name ?? base.name,
+    description: base.description,
+    pageBg: resolved.pageBg,
+    coverBg: resolved.coverBg,
+    coverText: resolved.coverText,
+    textPrimary: resolved.textPrimary,
+    textMuted: resolved.textMuted,
+    accent: resolved.accent,
+    headingFont: resolved.headingFont,
+    bodyFont: resolved.bodyFont,
+    captionFont: resolved.captionFont,
+    borderDefault: resolved.borderDefault,
+  };
+}
+
+export function getEffectiveBookTheme(book: {
+  themeId: ThemeId;
+  themeSelection?: BookThemeSelection;
+}): BookTheme {
+  return getEffectiveBookThemeFromSelection(book.themeSelection, book.themeId);
+}
+
 export const CURATED_FONTS = [
   { name: 'Fraunces', category: 'Editorial Serif' },
   { name: 'Playfair Display', category: 'Classic Serif' },
   { name: 'Cormorant Garamond', category: 'Monograph Serif' },
+  { name: 'Bodoni Moda', category: 'Italian Didone Display' },
+  { name: 'Shippori Mincho', category: 'Kyoto Editorial Mincho' },
+  { name: 'Libre Baskerville', category: 'Americana Literary Serif' },
+  { name: 'Abril Fatface', category: 'Poster Fatface Display' },
   { name: 'Lora', category: 'Book Serif' },
+  { name: 'Archivo Black', category: 'Swiss Display Sans' },
+  { name: 'Bricolage Grotesque', category: 'Contemporary Grotesque' },
+  { name: 'Antonio', category: 'Condensed Display' },
+  { name: 'Bebas Neue', category: 'Monumental Poster Sans' },
+  { name: 'Syne', category: 'Editorial Reportage Sans' },
   { name: 'Plus Jakarta Sans', category: 'Clean Sans' },
   { name: 'DM Sans', category: 'Geometric Sans' },
   { name: 'Caveat', category: 'Handwritten Script' },

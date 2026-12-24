@@ -12,15 +12,28 @@ import {
   ImageOff,
   Folder,
   Tag,
+  ArrowUpRight,
 } from 'lucide-react';
 import { useBookStore } from '../store/bookStore';
-import { computePhotoUsageStats } from '../lib/blurbSpecs';
+import {
+  computePhotoUsageStats,
+  getPhotoPlacementTargets,
+  type PhotoPlacementTarget,
+} from '../lib/blurbSpecs';
 import { lusterClient } from '../client/lusterClient';
 
 export const LightboxModal: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
   const lightboxPhotoId = useBookStore((s) => s.lightboxPhotoId);
   const setLightboxPhoto = useBookStore((s) => s.setLightboxPhoto);
+  const setPhotoLibraryModalOpen = useBookStore((s) => s.setPhotoLibraryModalOpen);
+  const openCreationDialog = useBookStore((s) => s.openCreationDialog);
+  const setStudioPhase = useBookStore((s) => s.setStudioPhase);
+  const setActiveSpread = useBookStore((s) => s.setActiveSpread);
+  const setActivePage = useBookStore((s) => s.setActivePage);
+  const selectElement = useBookStore((s) => s.selectElement);
+  const selectSpanned = useBookStore((s) => s.selectSpanned);
+  const selectCoverElement = useBookStore((s) => s.selectCoverElement);
   const deletePhotoFromLibrary = useBookStore((s) => s.deletePhotoFromLibrary);
   const replacePhotoAsset = useBookStore((s) => s.replacePhotoAsset);
 
@@ -47,11 +60,42 @@ export const LightboxModal: React.FC = () => {
   if (!photo) return null;
 
   const stats = computePhotoUsageStats(activeBook);
-  const usageCount = stats.countByPhotoId[photo.id] ?? 0;
+  const placements = getPhotoPlacementTargets(activeBook, photo.id);
+  const usageCount = placements.length || (stats.countByPhotoId[photo.id] ?? 0);
   const isDup = stats.duplicatePhotoIds.has(photo.id);
   const isLowRes = stats.lowResPhotoIds.has(photo.id);
   const isBroken = Boolean(photo.broken);
   const folderLabel = photo.virtualFolder ?? photo.relativeFolder;
+
+  const handleJumpToPlacement = (target: PhotoPlacementTarget) => {
+    setLightboxPhoto(null);
+    setPhotoLibraryModalOpen(false);
+    openCreationDialog(null);
+    setStudioPhase('editing');
+
+    if (target.kind === 'cover') {
+      setActiveSpread(-1);
+      if (target.coverElementId) {
+        selectCoverElement(target.coverElementId);
+      }
+      return;
+    }
+
+    if (target.kind === 'spanned' && target.spannedId) {
+      setActiveSpread(target.spreadIndex, target.pageId);
+      selectSpanned(target.spannedId);
+      return;
+    }
+
+    if (target.pageId) {
+      setActiveSpread(target.spreadIndex, target.pageId);
+      if (target.elementId) {
+        selectElement(target.pageId, target.elementId);
+      } else {
+        setActivePage(target.pageId, 'page');
+      }
+    }
+  };
 
   const formattedDate = (() => {
     try {
@@ -268,20 +312,51 @@ export const LightboxModal: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             {usageCount > 0 ? (
-              <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Placed {usageCount} {usageCount === 1 ? 'time' : 'times'}
-              </span>
+              <div
+                data-testid="lightbox-placed-pages"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <span
+                  className={`inline-flex items-center gap-1 font-medium ${
+                    usageCount > 1 ? 'text-amber-400' : 'text-emerald-400'
+                  }`}
+                >
+                  {usageCount > 1 ? (
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                  ) : (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  )}
+                  Placed {usageCount} {usageCount === 1 ? 'time' : 'times'}:
+                </span>
+                {placements.map((target, idx) => {
+                  const sameLabelCount = placements.filter((p) => p.label === target.label).length;
+                  const occurrenceIndex =
+                    sameLabelCount > 1
+                      ? placements
+                          .slice(0, idx + 1)
+                          .filter((p) => p.label === target.label).length
+                      : 0;
+                  const buttonLabel =
+                    sameLabelCount > 1 ? `${target.label} (#${occurrenceIndex})` : target.label;
+                  return (
+                    <button
+                      key={target.key}
+                      type="button"
+                      data-testid={`lightbox-jump-${target.key}`}
+                      onClick={() => handleJumpToPlacement(target)}
+                      title={`Jump to ${target.label} in Editing`}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-stone-700 bg-stone-800 hover:bg-amber-700 hover:border-amber-600 text-stone-100 hover:text-white text-[11px] font-medium font-mono-tabular transition-colors cursor-pointer"
+                    >
+                      <span>{buttonLabel}</span>
+                      <ArrowUpRight className="w-3 h-3 opacity-80" />
+                    </button>
+                  );
+                })}
+              </div>
             ) : (
               <span className="text-stone-400">Not placed yet</span>
-            )}
-            {usageCount > 1 && (
-              <span className="inline-flex items-center gap-1 text-amber-400 font-medium">
-                <AlertTriangle className="w-3.5 h-3.5" />
-                Placed {usageCount}× in book
-              </span>
             )}
             {isDup && (
               <span className="inline-flex items-center gap-1 text-violet-400 font-medium">

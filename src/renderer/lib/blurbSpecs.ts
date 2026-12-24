@@ -135,12 +135,16 @@ export const PAPER_TYPE_SPECS: Record<
 };
 
 export const SECTION_LABELS: Record<Exclude<BookPage['section'], 'cover'>, string> = {
+  'title-page': 'Title Page',
   copyright: 'Copyright',
+  dedication: 'Dedication',
+  foreword: 'Foreword',
   'about-author': 'About Author',
   toc: 'Table of Contents',
+  subsection: 'Chapter Title',
+  body: 'Photo Pages',
+  colophon: 'Colophon & Notes',
   index: 'Index',
-  subsection: 'Subsection Divider',
-  body: 'Main Body',
   misc: 'Miscellaneous',
 };
 
@@ -307,7 +311,7 @@ export function computeTocEntries(pages: BookPage[]): TocEntry[] {
 
 export function formatTocText(entries: TocEntry[]): string {
   if (entries.length === 0) {
-    return 'No subsection dividers yet.\nAdd a Subsection Divider page to populate your contents automatically.';
+    return 'No chapter titles yet.\nAdd a Chapter Title page to populate your contents automatically.';
   }
   return entries
     .map((entry) => `${entry.title}  · · · · · ·  ${entry.pageNumber}`)
@@ -356,6 +360,168 @@ export interface PhotoUsageStats {
   duplicatePhotoIds: Set<string>;
 }
 
+export interface PhotoPlacementTarget {
+  key: string;
+  kind: 'cover' | 'page' | 'page-bg' | 'spanned';
+  label: string;
+  spreadIndex: number;
+  pageNumber?: number;
+  pageId?: string;
+  elementId?: string;
+  spannedId?: string;
+  coverElementId?: string;
+}
+
+/**
+ * Lists every placement location for a given photo across Cover (front, back, overlays, manual wrap),
+ * interior pages (photo boxes and full-page backgrounds), and 2-page spanned spreads,
+ * ordered with Cover first and then by ascending page number.
+ */
+export function getPhotoPlacementTargets(
+  book: Pick<BookProject, 'cover' | 'pages' | 'spannedPhotos'>,
+  photoId: string
+): PhotoPlacementTarget[] {
+  if (!photoId) return [];
+
+  const targets: PhotoPlacementTarget[] = [];
+  const spreads = buildSpreads(book.pages);
+  const spreadIndexByPageId = new Map<string, number>();
+  for (const spread of spreads) {
+    if (spread.leftPage) spreadIndexByPageId.set(spread.leftPage.id, spread.index);
+    if (spread.rightPage) spreadIndexByPageId.set(spread.rightPage.id, spread.index);
+  }
+
+  // 1. Cover placements
+  const coverMode = book.cover.coverMode ?? 'studio';
+  if (coverMode === 'studio' && book.cover.studio) {
+    const studio = book.cover.studio;
+    if (studio.usePhoto && studio.photoId === photoId) {
+      targets.push({
+        key: 'cover-front',
+        kind: 'cover',
+        label: 'Cover',
+        spreadIndex: -1,
+      });
+    }
+    const studioBackPhotoId =
+      studio.backPhotoId !== undefined ? studio.backPhotoId : book.cover.backPhotoId;
+    if (studio.showBackPhoto && studioBackPhotoId === photoId) {
+      targets.push({
+        key: 'cover-back',
+        kind: 'cover',
+        label: 'Back Cover',
+        spreadIndex: -1,
+      });
+    }
+    for (const el of studio.overlayElements ?? []) {
+      if (el.type === 'photo' && el.photoId === photoId) {
+        targets.push({
+          key: `cover-overlay-${el.id}`,
+          kind: 'cover',
+          label: 'Cover',
+          spreadIndex: -1,
+          coverElementId: el.id,
+        });
+      }
+    }
+  } else if (coverMode === 'manual' && book.cover.manual?.wrapElements) {
+    for (const el of book.cover.manual.wrapElements) {
+      if (el.type === 'photo' && el.photoId === photoId) {
+        targets.push({
+          key: `cover-wrap-${el.id}`,
+          kind: 'cover',
+          label: 'Cover',
+          spreadIndex: -1,
+          coverElementId: el.id,
+        });
+      }
+    }
+  } else {
+    if (book.cover.manual?.frontElements) {
+      for (const el of book.cover.manual.frontElements) {
+        if (el.type === 'photo' && el.photoId === photoId) {
+          targets.push({
+            key: `cover-manual-${el.id}`,
+            kind: 'cover',
+            label: 'Cover',
+            spreadIndex: -1,
+            coverElementId: el.id,
+          });
+        }
+      }
+    } else if (book.cover.frontPhotoId === photoId) {
+      targets.push({
+        key: 'cover-front',
+        kind: 'cover',
+        label: 'Cover',
+        spreadIndex: -1,
+      });
+    }
+    if (book.cover.backPhotoId === photoId) {
+      targets.push({
+        key: 'cover-back',
+        kind: 'cover',
+        label: 'Back Cover',
+        spreadIndex: -1,
+      });
+    }
+  }
+
+  // 2. Interior pages
+  const interiorTargets: PhotoPlacementTarget[] = [];
+  book.pages.forEach((page, idx) => {
+    const pageNumber = idx + 1;
+    const spreadIndex = spreadIndexByPageId.get(page.id) ?? 0;
+
+    if (page.background.mode === 'photo' && page.background.photoId === photoId) {
+      interiorTargets.push({
+        key: `page-bg-${page.id}`,
+        kind: 'page-bg',
+        label: `Page ${pageNumber}`,
+        pageNumber,
+        pageId: page.id,
+        spreadIndex,
+      });
+    }
+
+    for (const el of page.elements) {
+      if (el.type === 'photo' && el.photoId === photoId) {
+        interiorTargets.push({
+          key: `page-el-${page.id}-${el.id}`,
+          kind: 'page',
+          label: `Page ${pageNumber}`,
+          pageNumber,
+          pageId: page.id,
+          spreadIndex,
+          elementId: el.id,
+        });
+      }
+    }
+  });
+
+  // 3. Spanned 2-page spreads
+  for (const span of book.spannedPhotos) {
+    if (span.photoId === photoId) {
+      const leftIdx = book.pages.findIndex((p) => p.id === span.leftPageId);
+      const leftPageNumber = leftIdx >= 0 ? leftIdx + 1 : 2;
+      const rightPageNumber = leftPageNumber + 1;
+      const spreadIndex = spreadIndexByPageId.get(span.leftPageId) ?? 1;
+      interiorTargets.push({
+        key: `spanned-${span.id}`,
+        kind: 'spanned',
+        label: `Pages ${leftPageNumber}–${rightPageNumber}`,
+        pageNumber: leftPageNumber,
+        pageId: span.leftPageId,
+        spreadIndex,
+        spannedId: span.id,
+      });
+    }
+  }
+
+  interiorTargets.sort((a, b) => (a.pageNumber ?? 0) - (b.pageNumber ?? 0));
+  return [...targets, ...interiorTargets];
+}
+
 export function computePhotoUsageStats(book: BookProject): PhotoUsageStats {
   const photoMap = new Map<string, PhotoAsset>(book.photos.map((p) => [p.id, p]));
   const countByPhotoId: Record<string, number> = {};
@@ -390,22 +556,51 @@ export function computePhotoUsageStats(book: BookProject): PhotoUsageStats {
   };
 
   const format = BLURB_FORMATS[book.formatId];
-  recordUsage(book.cover.frontPhotoId, {
+  const fullFrontRect: RectInches = {
     x: 0,
     y: 0,
     width: format.trimWidthIn,
     height: format.trimHeightIn,
-  }, book.cover.frontZoom);
-  recordUsage(book.cover.backPhotoId);
+  };
+
+  const coverMode = book.cover.coverMode ?? 'studio';
+  if (coverMode === 'studio' && book.cover.studio) {
+    const studio = book.cover.studio;
+    if (studio.usePhoto && studio.photoId) {
+      recordUsage(studio.photoId, fullFrontRect, studio.photoZoom || 1);
+    }
+    const studioBackPhotoId =
+      studio.backPhotoId !== undefined ? studio.backPhotoId : book.cover.backPhotoId;
+    if (studio.showBackPhoto && studioBackPhotoId) {
+      recordUsage(studioBackPhotoId);
+    }
+    for (const el of studio.overlayElements ?? []) {
+      if (el.type === 'photo' && el.photoId) {
+        recordUsage(el.photoId, el.rect, el.zoom, el.rotation);
+      }
+    }
+  } else if (coverMode === 'manual' && book.cover.manual?.wrapElements) {
+    for (const el of book.cover.manual.wrapElements) {
+      if (el.type === 'photo' && el.photoId) {
+        recordUsage(el.photoId, el.rect, el.zoom, el.rotation);
+      }
+    }
+  } else {
+    if (book.cover.manual?.frontElements) {
+      for (const el of book.cover.manual.frontElements) {
+        if (el.type === 'photo' && el.photoId) {
+          recordUsage(el.photoId, el.rect, el.zoom, el.rotation);
+        }
+      }
+    } else {
+      recordUsage(book.cover.frontPhotoId, fullFrontRect, book.cover.frontZoom);
+    }
+    recordUsage(book.cover.backPhotoId);
+  }
 
   for (const page of book.pages) {
     if (page.background.mode === 'photo' && page.background.photoId) {
-      recordUsage(page.background.photoId, {
-        x: 0,
-        y: 0,
-        width: format.trimWidthIn,
-        height: format.trimHeightIn,
-      });
+      recordUsage(page.background.photoId, fullFrontRect);
     }
     for (const el of page.elements) {
       if (el.type === 'photo' && el.photoId) {

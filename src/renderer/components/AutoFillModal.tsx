@@ -59,7 +59,7 @@ export const AutoFillModal: React.FC<AutoFillModalProps> = ({ onClose }) => {
               Smart Auto-Fill
             </h2>
             <p className="text-xs text-stone-500 mt-0.5">
-              Automatically build balanced Main Body pages from your Photo Tray.
+              Automatically build balanced Photo Pages from your Photo Tray.
             </p>
           </div>
           <button

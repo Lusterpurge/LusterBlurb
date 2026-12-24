@@ -10,6 +10,9 @@ import {
   Lock,
   ChevronLeft,
   ChevronRight,
+  Sparkles,
+  Sliders,
+  Layers,
 } from 'lucide-react';
 import type {
   BookPage,
@@ -43,8 +46,21 @@ import {
   isPhotoContentLocked,
   isTextContentLocked,
 } from '../lib/editingHelpers';
-import { BOOK_THEMES } from '../lib/themesAndTemplates';
+import { getEffectiveBookTheme } from '../lib/themesAndTemplates';
 import { classifySpreadPhotoRect } from '../lib/pageMirroring';
+import { resolvePageSectionContextMap } from '../lib/chapterSections';
+import {
+  computeAutoSpineFontSizePx,
+  getCoverArchetypeById,
+  getEffectiveCoverMode,
+  getEffectiveCoverStudioConfig,
+  resolveCoverFontStack,
+  resolveCoverStudioPalette,
+  resolveReadableWrapInk,
+} from '../lib/coverStudioEngine';
+import { CoverStudioFullWrapRenderer } from './CoverStudioFullWrapRenderer';
+import { CoverManualFrontPanel } from './CoverManualFrontPanel';
+import { useDevLayoutPrefs } from '../lib/devLayoutPrefs';
 import { useBookStore } from '../store/bookStore';
 
 type CornerHandle = 'nw' | 'ne' | 'sw' | 'se';
@@ -93,6 +109,21 @@ export const SpreadCanvas: React.FC = () => {
   const commitPhotoBoxSpreadRect = useBookStore((s) => s.commitPhotoBoxSpreadRect);
   const updateSpanned = useBookStore((s) => s.updateSpanned);
   const updateCover = useBookStore((s) => s.updateCover);
+  const selectedCoverElementId = useBookStore((s) => s.selectedCoverElementId);
+  const setCoverMode = useBookStore((s) => s.setCoverMode);
+  const setCoverStudioOpen = useBookStore((s) => s.setCoverStudioOpen);
+  const applyCoverStudio = useBookStore((s) => s.applyCoverStudio);
+  const addCoverStudioOverlayPhotoBox = useBookStore((s) => s.addCoverStudioOverlayPhotoBox);
+  const addCoverStudioOverlayTextBox = useBookStore((s) => s.addCoverStudioOverlayTextBox);
+  const updateCoverStudioOverlayElement = useBookStore((s) => s.updateCoverStudioOverlayElement);
+  const placePhotoInCoverStudioOverlayBox = useBookStore((s) => s.placePhotoInCoverStudioOverlayBox);
+  const convertCoverStudioToEditable = useBookStore((s) => s.convertCoverStudioToEditable);
+  const clearCoverManualBackdrop = useBookStore((s) => s.clearCoverManualBackdrop);
+  const selectCoverElement = useBookStore((s) => s.selectCoverElement);
+  const addCoverManualPhotoBox = useBookStore((s) => s.addCoverManualPhotoBox);
+  const addCoverManualTextBox = useBookStore((s) => s.addCoverManualTextBox);
+  const updateCoverManualElement = useBookStore((s) => s.updateCoverManualElement);
+  const placePhotoInCoverManualBox = useBookStore((s) => s.placePhotoInCoverManualBox);
 
   const stageWrapperRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -102,7 +133,16 @@ export const SpreadCanvas: React.FC = () => {
   const zoomPillTimerRef = useRef<number | null>(null);
   const zoomInitRef = useRef(true);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [devLayoutPrefs] = useDevLayoutPrefs();
+  const wasTextSelectedBeforeDownRef = useRef<string | null>(null);
+  const dragMovedRef = useRef(false);
   const [dragHoverTarget, setDragHoverTarget] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (editingTextId && selectedElementId !== editingTextId) {
+      setEditingTextId(null);
+    }
+  }, [selectedElementId, editingTextId]);
   const swapDragRef = useRef<{
     source:
       | { kind: 'page'; pageId: string; elementId: string }
@@ -228,6 +268,11 @@ export const SpreadCanvas: React.FC = () => {
     [activeBook]
   );
 
+  const pageSectionContexts = useMemo(
+    () => (activeBook ? resolvePageSectionContextMap(activeBook.pages) : new Map()),
+    [activeBook]
+  );
+
   // Compute physical-to-screen pixelsPerInch * zoom
   const format = activeBook ? BLURB_FORMATS[activeBook.formatId] : BLURB_FORMATS['10x8'];
   const coverDims = activeBook ? computeCoverDimensions(activeBook) : null;
@@ -330,6 +375,9 @@ export const SpreadCanvas: React.FC = () => {
       if (!drag || !activeBook) return;
       const dxPx = e.clientX - drag.startClientX;
       const dyPx = e.clientY - drag.startClientY;
+      if (Math.hypot(dxPx, dyPx) > 4) {
+        dragMovedRef.current = true;
+      }
 
       if (drag.kind === 'pan') {
         const boxWPx = Math.max(20, drag.startRect.width * effectivePpi);
@@ -656,30 +704,34 @@ export const SpreadCanvas: React.FC = () => {
         liveRectRef.current = nextLiveRect;
         setLiveRect(nextLiveRect);
       } else if (drag.kind === 'resize' && drag.corner) {
-        const minSize = 0.6;
+        const draggedEl = activeBook.pages
+          .find((p) => p.id === drag.pageId)
+          ?.elements.find((item) => item.id === drag.elementId);
+        const minWidth = 0.6;
+        const minHeight = draggedEl?.type === 'text' ? 0.32 : 0.6;
         let { x, y, width, height } = drag.startRect;
         let guideX: number | null = null;
         let guideY: number | null = null;
 
         if (drag.corner.includes('e')) {
-          const rightSnap = snapValueIn(x + Math.max(minSize, width + dxIn), snapTargetsX);
-          width = Math.max(minSize, rightSnap.value - x);
+          const rightSnap = snapValueIn(x + Math.max(minWidth, width + dxIn), snapTargetsX);
+          width = Math.max(minWidth, rightSnap.value - x);
           if (rightSnap.snappedTo !== null) guideX = rightSnap.snappedTo;
         }
         if (drag.corner.includes('w')) {
-          const newX = Math.min(x + width - minSize, x + dxIn);
+          const newX = Math.min(x + width - minWidth, x + dxIn);
           const leftSnap = snapValueIn(newX, snapTargetsX);
           width = width + (x - leftSnap.value);
           x = leftSnap.value;
           if (leftSnap.snappedTo !== null) guideX = leftSnap.snappedTo;
         }
         if (drag.corner.includes('s')) {
-          const bottomSnap = snapValueIn(y + Math.max(minSize, height + dyIn), snapTargetsY);
-          height = Math.max(minSize, bottomSnap.value - y);
+          const bottomSnap = snapValueIn(y + Math.max(minHeight, height + dyIn), snapTargetsY);
+          height = Math.max(minHeight, bottomSnap.value - y);
           if (bottomSnap.snappedTo !== null) guideY = bottomSnap.snappedTo;
         }
         if (drag.corner.includes('n')) {
-          const newY = Math.min(y + height - minSize, y + dyIn);
+          const newY = Math.min(y + height - minHeight, y + dyIn);
           const topSnap = snapValueIn(newY, snapTargetsY);
           height = height + (y - topSnap.value);
           y = topSnap.value;
@@ -696,8 +748,8 @@ export const SpreadCanvas: React.FC = () => {
           rect: {
             x: Number(x.toFixed(3)),
             y: Number(y.toFixed(3)),
-            width: Number(Math.max(minSize, width).toFixed(3)),
-            height: Number(Math.max(minSize, height).toFixed(3)),
+            width: Number(Math.max(minWidth, width).toFixed(3)),
+            height: Number(Math.max(minHeight, height).toFixed(3)),
           },
         };
         liveRectRef.current = nextLiveRect;
@@ -785,7 +837,7 @@ export const SpreadCanvas: React.FC = () => {
   ]);
 
   if (!activeBook || !currentSpread) return null;
-  const theme = BOOK_THEMES[activeBook.themeId];
+  const theme = getEffectiveBookTheme(activeBook);
 
   const targetPageForAdd =
     (currentSpread.leftPage?.id === activePageId
@@ -1251,10 +1303,16 @@ export const SpreadCanvas: React.FC = () => {
       side
     );
 
+    const isAutoToc =
+      page.section === 'toc' && page.tocAutoUpdate !== false && el.role === 'toc-entry';
+    const canType = !textLocked && !isAutoToc;
+    const isSingleClickMode = devLayoutPrefs.textBoxEditMode === 'single-click';
+
     return (
       <div
         key={el.id}
         data-testid={`text-box-${el.id}`}
+        data-editing={isEditing ? 'true' : 'false'}
         style={{
           left: leftPx,
           top: topPx,
@@ -1269,19 +1327,40 @@ export const SpreadCanvas: React.FC = () => {
             e.stopPropagation();
             return;
           }
+          wasTextSelectedBeforeDownRef.current = isSelected ? el.id : null;
+          dragMovedRef.current = false;
+          // In single-click-to-type mode, never initiate drag on an unselected click to prevent accidental movement
+          if (isSingleClickMode && !isSelected) {
+            e.stopPropagation();
+            return;
+          }
           startBoxDrag(e, 'move');
         }}
         onClick={(e) => {
           e.stopPropagation();
+          const wasMoved = dragMovedRef.current;
+          dragMovedRef.current = false;
+          const wasAlreadySelected = wasTextSelectedBeforeDownRef.current === el.id;
+          wasTextSelectedBeforeDownRef.current = null;
           selectElement(page.id, el.id);
-          if (
-            !textLocked &&
-            !(page.section === 'toc' && page.tocAutoUpdate !== false && el.role === 'toc-entry')
-          ) {
+          if (wasMoved || !canType) return;
+          if (isSingleClickMode || wasAlreadySelected) {
             setEditingTextId(el.id);
           }
         }}
-        className={`absolute transition-shadow ${textLocked ? 'cursor-default' : 'cursor-text'} ${
+        className={`absolute transition-shadow ${
+          isEditing
+            ? 'cursor-text'
+            : frameLocked
+            ? canType
+              ? 'cursor-text'
+              : 'cursor-default'
+            : isSelected
+            ? 'cursor-move'
+            : isSingleClickMode && canType
+            ? 'cursor-text'
+            : 'cursor-pointer'
+        } ${
           isSelected
             ? 'ring-2 ring-amber-600 bg-amber-50/15 z-20'
             : isLinkedPartner
@@ -1326,62 +1405,163 @@ export const SpreadCanvas: React.FC = () => {
           </div>
         )}
 
-        {isEditing ? (
-          <textarea
-            aria-label="Edit text box content"
-            autoFocus
-            spellCheck={true}
-            value={el.content}
-            onBlur={() => setEditingTextId(null)}
-            onChange={(e) =>
-              updateElement(
-                page.id,
-                el.id,
-                (item) => (item.type === 'text' ? { ...item, content: e.target.value } : item),
-                false
-              )
-            }
-            style={{
-              fontFamily: el.fontFamily,
-              fontSize: `${fontSizePx}px`,
-              fontWeight: el.bold ? 700 : 400,
-              fontStyle: el.italic ? 'italic' : 'normal',
-              textDecoration: el.underline ? 'underline' : 'none',
-              textAlign: el.align,
-              color: el.color,
-              lineHeight: 1.45,
-              padding: `${Math.max(2, textPaddingPx)}px`,
-            }}
-            className="relative z-10 w-full h-full bg-white/85 resize-none outline-none rounded-[2px]"
-          />
-        ) : (
+        {(() => {
+          const ghostPlaceholder =
+            el.placeholder ||
+            (page.section === 'subsection' && el.role === 'subtitle'
+              ? 'Optional subtitle…'
+              : el.role === 'caption'
+              ? 'Write a caption for this photograph…'
+              : 'Write text…');
+
+          return isEditing ? (
+            <textarea
+              aria-label="Edit text box content"
+              autoFocus
+              spellCheck={true}
+              value={el.content}
+              placeholder={ghostPlaceholder}
+              onBlur={() => setEditingTextId(null)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setEditingTextId(null);
+                }
+              }}
+              onChange={(e) =>
+                updateElement(
+                  page.id,
+                  el.id,
+                  (item) => (item.type === 'text' ? { ...item, content: e.target.value } : item),
+                  false
+                )
+              }
+              style={{
+                fontFamily: el.fontFamily,
+                fontSize: `${fontSizePx}px`,
+                fontWeight: el.bold ? 700 : 400,
+                fontStyle: el.italic ? 'italic' : 'normal',
+                textDecoration: el.underline ? 'underline' : 'none',
+                textAlign: el.align,
+                color: el.color,
+                lineHeight: 1.45,
+                padding: `${Math.max(2, textPaddingPx)}px`,
+              }}
+              className="relative z-10 w-full h-full bg-white/85 resize-none outline-none rounded-[2px] placeholder:italic placeholder:opacity-45"
+            />
+          ) : (
+            <div
+              style={{
+                fontFamily: el.fontFamily,
+                fontSize: `${fontSizePx}px`,
+                fontWeight: el.bold ? 700 : 400,
+                fontStyle: el.italic ? 'italic' : 'normal',
+                textDecoration: el.underline ? 'underline' : 'none',
+                textAlign: el.align,
+                color: el.color,
+                lineHeight: 1.45,
+                padding: `${Math.max(2, textPaddingPx)}px`,
+              }}
+              className="relative z-10 w-full h-full whitespace-pre-wrap break-words overflow-hidden"
+            >
+              {el.content ? (
+                el.content
+              ) : (
+                <span className="opacity-45 italic select-none pointer-events-none">
+                  {ghostPlaceholder}
+                </span>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Non-printing tip inside the text box guiding typing entry */}
+        {isSelected && !isEditing && canType && (
           <div
-            style={{
-              fontFamily: el.fontFamily,
-              fontSize: `${fontSizePx}px`,
-              fontWeight: el.bold ? 700 : 400,
-              fontStyle: el.italic ? 'italic' : 'normal',
-              textDecoration: el.underline ? 'underline' : 'none',
-              textAlign: el.align,
-              color: el.color,
-              lineHeight: 1.45,
-              padding: `${Math.max(2, textPaddingPx)}px`,
-            }}
-            className="relative z-10 w-full h-full whitespace-pre-wrap break-words overflow-hidden"
+            data-testid="textbox-click-to-type-tip"
+            className="absolute bottom-1 right-1 z-20 max-w-[calc(100%-8px)] truncate px-1.5 py-0.5 rounded bg-amber-900/80 text-amber-50 text-[9px] font-medium tracking-wide pointer-events-none select-none shadow-xs"
           >
-            {el.content || (
-              <span className="opacity-45 italic">Click to edit text…</span>
-            )}
+            {isSingleClickMode ? 'Click to type' : 'Click again to type'}
           </div>
+        )}
+
+        {/* Dev single-click mode: quick icon button to switch from typing to move/resize controls */}
+        {isSelected && isEditing && isSingleClickMode && !frameLocked && (
+          <button
+            type="button"
+            data-testid="textbox-switch-move-resize"
+            aria-label="Switch to move and resize controls"
+            title="Switch to move & resize controls (or press Esc)"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setEditingTextId(null);
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              setEditingTextId(null);
+            }}
+            className="absolute -top-6 right-0 z-40 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-700 hover:bg-amber-800 text-white text-[10px] font-medium shadow-sm cursor-pointer"
+          >
+            <Move className="w-3 h-3" />
+            Move / Resize
+          </button>
         )}
 
         {isSelected && !isEditing && !frameLocked && (
           <>
+            {/* 4 draggable border hit strips for effortless border-dragging */}
+            <div
+              aria-hidden="true"
+              onPointerDown={(e) => {
+                wasTextSelectedBeforeDownRef.current = null;
+                dragMovedRef.current = false;
+                startBoxDrag(e, 'move');
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute -top-1 left-2 right-2 h-2 z-25 cursor-move"
+            />
+            <div
+              aria-hidden="true"
+              onPointerDown={(e) => {
+                wasTextSelectedBeforeDownRef.current = null;
+                dragMovedRef.current = false;
+                startBoxDrag(e, 'move');
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute -bottom-1 left-2 right-2 h-2 z-25 cursor-move"
+            />
+            <div
+              aria-hidden="true"
+              onPointerDown={(e) => {
+                wasTextSelectedBeforeDownRef.current = null;
+                dragMovedRef.current = false;
+                startBoxDrag(e, 'move');
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute top-2 bottom-2 -left-1 w-2 z-25 cursor-move"
+            />
+            <div
+              aria-hidden="true"
+              onPointerDown={(e) => {
+                wasTextSelectedBeforeDownRef.current = null;
+                dragMovedRef.current = false;
+                startBoxDrag(e, 'move');
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute top-2 bottom-2 -right-1 w-2 z-25 cursor-move"
+            />
+
             <button
               type="button"
               aria-label="Drag to move text box"
-              onPointerDown={(e) => startBoxDrag(e, 'move')}
-              className="absolute -top-6 right-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-700 text-white text-[10px] font-medium shadow-sm cursor-move"
+              onPointerDown={(e) => {
+                wasTextSelectedBeforeDownRef.current = null;
+                dragMovedRef.current = false;
+                startBoxDrag(e, 'move');
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute -top-6 right-0 z-30 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-700 text-white text-[10px] font-medium shadow-sm cursor-move"
             >
               <GripHorizontal className="w-3 h-3" />
               Move
@@ -1391,15 +1571,20 @@ export const SpreadCanvas: React.FC = () => {
                 key={corner}
                 type="button"
                 aria-label={`Resize text box ${corner}`}
-                onPointerDown={(e) => startBoxDrag(e, 'resize', corner)}
-                className={`absolute w-2.5 h-2.5 rounded-full bg-white border-2 border-amber-700 ${
+                onPointerDown={(e) => {
+                  wasTextSelectedBeforeDownRef.current = null;
+                  dragMovedRef.current = false;
+                  startBoxDrag(e, 'resize', corner);
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className={`absolute w-3 h-3 rounded-full bg-white border-2 border-amber-700 z-30 shadow-xs hover:scale-125 transition-transform ${
                   corner === 'nw'
-                    ? '-top-1 -left-1 cursor-nwse-resize'
+                    ? '-top-1.5 -left-1.5 cursor-nwse-resize'
                     : corner === 'ne'
-                    ? '-top-1 -right-1 cursor-nesw-resize'
+                    ? '-top-1.5 -right-1.5 cursor-nesw-resize'
                     : corner === 'sw'
-                    ? '-bottom-1 -left-1 cursor-nesw-resize'
-                    : '-bottom-1 -right-1 cursor-nwse-resize'
+                    ? '-bottom-1.5 -left-1.5 cursor-nesw-resize'
+                    : '-bottom-1.5 -right-1.5 cursor-nwse-resize'
                 }`}
               />
             ))}
@@ -1440,7 +1625,7 @@ export const SpreadCanvas: React.FC = () => {
         onClick={(e) => {
           e.stopPropagation();
           setEditingTextId(null);
-          setActivePage(page.id);
+          setActivePage(page.id, 'layout');
         }}
         className={`relative overflow-hidden transition-shadow ${
           isFocusedPage ? 'ring-2 ring-amber-600/70 ring-inset' : ''
@@ -1497,7 +1682,9 @@ export const SpreadCanvas: React.FC = () => {
             }}
           >
             <span className="tracking-wider opacity-75">
-              {page.strips.siderText || SECTION_LABELS[page.section]}
+              {page.strips.siderText ||
+                pageSectionContexts.get(page.id)?.displayLabel ||
+                SECTION_LABELS[page.section]}
             </span>
           </div>
         )}
@@ -1673,198 +1860,395 @@ export const SpreadCanvas: React.FC = () => {
 
   const renderCoverView = (book: BookProject, activeTheme: BookTheme) => {
     if (!coverDims) return null;
-    const flapW = coverDims.flapWidthIn * effectivePpi;
+    const flapW = coverDims.hasFlaps ? coverDims.flapWidthIn * effectivePpi : 0;
     const panelW = coverDims.frontWidthIn * effectivePpi;
     const spineW = Math.max(24, coverDims.spineWidthIn * effectivePpi);
+    const totalWrapW = (coverDims.hasFlaps ? flapW * 2 : 0) + panelW * 2 + spineW;
     const hPx = coverDims.heightIn * effectivePpi;
-    const frontPhoto = book.cover.frontPhotoId ? photoMap.get(book.cover.frontPhotoId) : null;
-    const backPhoto = book.cover.backPhotoId ? photoMap.get(book.cover.backPhotoId) : null;
-    const coverBg = book.cover.backgroundColor || activeTheme.coverBg;
-    const coverText = book.cover.textColor || activeTheme.coverText;
+
+    const coverMode = getEffectiveCoverMode(book);
+    const studioConfig = getEffectiveCoverStudioConfig(book);
+    const activeArchetype = getCoverArchetypeById(studioConfig.archetypeId);
+    const studioPalette = resolveCoverStudioPalette(activeArchetype, studioConfig, activeTheme);
+    const studioPhoto = studioConfig.photoId ? photoMap.get(studioConfig.photoId) ?? null : null;
+    const effectiveBackPhotoId =
+      studioConfig.backPhotoId !== undefined ? studioConfig.backPhotoId : book.cover.backPhotoId;
+    const backPhoto = effectiveBackPhotoId ? photoMap.get(effectiveBackPhotoId) ?? null : null;
+
+    const isConvertedWrapManual =
+      coverMode === 'manual' && Boolean(book.cover.manual?.wrapElements);
+    const manualBackdropStudio = book.cover.manual?.backdropStudio ?? null;
+
+    const coverBg =
+      book.cover.backgroundColor ||
+      (coverMode === 'studio' ? studioPalette.boardColor : activeTheme.coverBg);
+    const preferredWrapInk =
+      book.cover.textColor ||
+      (coverMode === 'studio' ? studioPalette.wrapInkColor : activeTheme.coverText);
+    const coverText = book.cover.textColor
+      ? book.cover.textColor
+      : resolveReadableWrapInk(
+          coverBg,
+          preferredWrapInk,
+          coverMode === 'studio' ? studioPalette.bandColor : undefined
+        );
+    const spineFontCss =
+      coverMode === 'studio'
+        ? resolveCoverFontStack(
+            studioConfig.headlineFontOverride || activeArchetype.headlineFont,
+            activeTheme.headingFont
+          )
+        : activeTheme.headingFont;
 
     const flapFontPx = Math.max(7.5, Math.min(10.5, effectivePpi * 0.25));
     const backFontPx = Math.max(8.5, Math.min(11.5, effectivePpi * 0.29));
 
     return (
       <div className="flex flex-col items-center gap-3">
-        <div
-          data-testid="cover-spread-surface"
-          className="relative flex book-spread-shadow rounded-[3px] overflow-hidden"
-          style={{ height: hPx, backgroundColor: coverBg, color: coverText }}
-        >
-          {/* Back Flap (Dust Jacket Only) */}
-          {coverDims.hasFlaps && (
-            <div
-              style={{ width: flapW, height: hPx }}
-              className="relative p-2.5 border-r border-dashed border-white/25 flex flex-col justify-between bg-black/15"
-            >
-              <span className="text-[8px] tracking-wider opacity-60 font-mono-tabular whitespace-nowrap">
-                BACK FLAP ({coverDims.flapWidthIn}")
-              </span>
-              <textarea
-                aria-label="Back flap text"
-                value={book.cover.backFlapText}
-                onChange={(e) => updateCover({ backFlapText: e.target.value })}
-                className="w-full flex-1 mt-2 bg-transparent resize-none outline-none leading-snug opacity-90 overflow-hidden"
-                style={{ fontFamily: activeTheme.bodyFont, color: coverText, fontSize: `${flapFontPx}px` }}
-              />
-            </div>
-          )}
-
-          {/* Back Cover */}
+        {coverMode === 'studio' ? (
           <div
-            style={{ width: panelW, height: hPx }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragHoverTarget('cover-back');
-            }}
-            onDragLeave={() => setDragHoverTarget(null)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragHoverTarget(null);
-              const pid = e.dataTransfer.getData('application/x-luster-photo-id') || e.dataTransfer.getData('text/plain');
-              if (pid && photoMap.has(pid)) updateCover({ backPhotoId: pid });
-            }}
-            className={`relative p-4 flex flex-col justify-between border-r border-white/15 ${
-              dragHoverTarget === 'cover-back' ? 'ring-3 ring-amber-400 ring-inset' : ''
-            }`}
+            data-testid="cover-spread-surface"
+            className="relative flex book-spread-shadow rounded-[3px] overflow-hidden"
+            style={{ width: totalWrapW, height: hPx, backgroundColor: coverBg, color: coverText }}
           >
-            <span className="text-[9px] tracking-wider opacity-60 font-mono-tabular">
-              BACK COVER ({coverDims.backWidthIn}")
-            </span>
-
-            {backPhoto && (
-              <div className="my-1.5 w-3/5 aspect-[4/3] mx-auto rounded-xs overflow-hidden shadow-md border border-white/15 shrink-0">
-                <img
-                  src={backPhoto.previewSrc || backPhoto.src}
-                  alt="Back cover artwork"
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-            )}
-
-            <textarea
-              aria-label="Back cover blurb"
-              value={book.cover.backBlurb}
-              onChange={(e) => updateCover({ backBlurb: e.target.value })}
-              rows={4}
-              className="w-full flex-1 min-h-0 bg-transparent resize-none outline-none leading-snug opacity-90 text-center overflow-hidden"
-              style={{ fontFamily: activeTheme.bodyFont, color: coverText, fontSize: `${backFontPx}px` }}
-            />
-
-            <div className="flex justify-center pt-1 shrink-0">
-              <div className="px-2.5 py-0.5 bg-white/90 text-stone-800 text-[8px] font-mono-tabular rounded-xs">
-                ISBN / BLURB BARCODE ZONE
-              </div>
-            </div>
-          </div>
-
-          {/* Spine */}
-          <div
-            style={{ width: spineW, height: hPx }}
-            className="relative flex items-center justify-center bg-black/20 border-r border-white/15 px-1"
-          >
-            <input
-              type="text"
-              aria-label="Spine text"
-              value={book.cover.spineText}
-              onChange={(e) => updateCover({ spineText: e.target.value })}
-              style={{
-                writingMode: 'vertical-rl',
-                fontFamily: activeTheme.headingFont,
-                color: coverText,
+            <CoverStudioFullWrapRenderer
+              config={studioConfig}
+              formatId={book.formatId}
+              coverType={book.coverType}
+              bookMeta={{
+                title: book.title,
+                subtitle: book.subtitle,
+                author: book.author,
               }}
-              className="h-[82%] bg-transparent text-center text-[10px] tracking-widest outline-none"
+              bookCover={{
+                spineText: book.cover.spineText,
+                spineAllCaps: book.cover.spineAllCaps,
+                backBlurb: book.cover.backBlurb,
+                frontFlapText: book.cover.frontFlapText,
+                backFlapText: book.cover.backFlapText,
+                backPhotoId: book.cover.backPhotoId,
+              }}
+              bookTheme={activeTheme}
+              frontPhoto={studioPhoto}
+              backPhoto={backPhoto}
+              flapWidthPx={flapW}
+              panelWidthPx={panelW}
+              spineWidthPx={spineW}
+              heightPx={hPx}
+              hasFlaps={coverDims.hasFlaps}
+              panelLabels={{
+                flapWidthIn: coverDims.flapWidthIn,
+                backWidthIn: coverDims.backWidthIn,
+              }}
+              interactive
+              showBindingCues
+              showSafeGuides={showPrintGuides}
+              showBarcodeHint
+              dragHoverTarget={dragHoverTarget}
+              onDragHoverChange={setDragHoverTarget}
+              onEditSpine={(val) => {
+                updateCover({
+                  spineText: val,
+                  studio: { ...studioConfig, spineOverride: val },
+                });
+              }}
+              onEditBackBlurb={(val) => {
+                updateCover({
+                  backBlurb: val,
+                  studio: { ...studioConfig, backBlurbOverride: val },
+                });
+              }}
+              onEditFrontFlap={(val) => {
+                updateCover({
+                  frontFlapText: val,
+                  studio: { ...studioConfig, frontFlapOverride: val },
+                });
+              }}
+              onEditBackFlap={(val) => {
+                updateCover({
+                  backFlapText: val,
+                  studio: { ...studioConfig, backFlapOverride: val },
+                });
+              }}
+              onDropFrontPhoto={(pid) => {
+                if (photoMap.has(pid)) {
+                  applyCoverStudio({
+                    ...studioConfig,
+                    photoId: pid,
+                    usePhoto: true,
+                    photoZoom: 1,
+                    photoPanX: 0,
+                    photoPanY: 0,
+                  });
+                }
+              }}
+              onDropBackPhoto={(pid) => {
+                if (photoMap.has(pid)) {
+                  if (activeArchetype.wrapSpanning) {
+                    applyCoverStudio({
+                      ...studioConfig,
+                      photoId: pid,
+                      usePhoto: true,
+                      photoZoom: 1,
+                      photoPanX: 0,
+                      photoPanY: 0,
+                    });
+                  } else {
+                    updateCover({
+                      backPhotoId: pid,
+                      studio: { ...studioConfig, backPhotoId: pid, showBackPhoto: true },
+                    });
+                  }
+                }
+              }}
+              onDoubleClickFront={() => setCoverStudioOpen(true)}
             />
-          </div>
 
-          {/* Front Cover */}
+            {/* Full-Wrap Interactive Overlay Elements Layer (Front, Back & Flaps) */}
+            {(studioConfig.overlayElements?.length ?? 0) > 0 && (
+              <CoverManualFrontPanel
+                elements={studioConfig.overlayElements ?? []}
+                trimWidthIn={coverDims.totalWidthIn}
+                trimHeightIn={coverDims.heightIn}
+                widthPx={totalWrapW}
+                heightPx={hPx}
+                backgroundColor="transparent"
+                textColor={coverText}
+                photoMap={photoMap}
+                interactive
+                overlayMode
+                testId="cover-wrap-overlay-layer"
+                selectedElementId={selectedCoverElementId}
+                onSelectElement={selectCoverElement}
+                onUpdateElement={updateCoverStudioOverlayElement}
+                onDropPhoto={placePhotoInCoverStudioOverlayBox}
+              />
+            )}
+          </div>
+        ) : isConvertedWrapManual ? (
           <div
-            style={{ width: panelW, height: hPx }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragHoverTarget('cover-front');
+            data-testid="cover-spread-surface"
+            className="relative flex book-spread-shadow rounded-[3px] overflow-hidden"
+            style={{
+              width: totalWrapW,
+              height: hPx,
+              backgroundColor: book.cover.manual?.backgroundColor || coverBg,
+              color: book.cover.manual?.textColor || coverText,
             }}
-            onDragLeave={() => setDragHoverTarget(null)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragHoverTarget(null);
-              const pid = e.dataTransfer.getData('application/x-luster-photo-id') || e.dataTransfer.getData('text/plain');
-              if (pid && photoMap.has(pid)) updateCover({ frontPhotoId: pid });
-            }}
-            className={`relative overflow-hidden flex flex-col justify-between p-5 ${
-              dragHoverTarget === 'cover-front' ? 'ring-3 ring-amber-400 ring-inset' : ''
-            }`}
           >
-            {frontPhoto ? (
-              <>
-                <img
-                  src={frontPhoto.previewSrc || frontPhoto.src}
-                  alt="Front cover photograph"
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+            {/* Fixed decorative graphic backdrop preserved from converted Studio archetype */}
+            {manualBackdropStudio && (
+              <CoverStudioFullWrapRenderer
+                config={manualBackdropStudio}
+                formatId={book.formatId}
+                coverType={book.coverType}
+                bookMeta={{
+                  title: book.title,
+                  subtitle: book.subtitle,
+                  author: book.author,
+                }}
+                bookCover={{
+                  spineText: book.cover.spineText,
+                  spineAllCaps: book.cover.spineAllCaps,
+                  backBlurb: book.cover.backBlurb,
+                  frontFlapText: book.cover.frontFlapText,
+                  backFlapText: book.cover.backFlapText,
+                  backPhotoId: book.cover.backPhotoId,
+                }}
+                bookTheme={activeTheme}
+                frontPhoto={null}
+                backPhoto={null}
+                flapWidthPx={flapW}
+                panelWidthPx={panelW}
+                spineWidthPx={spineW}
+                heightPx={hPx}
+                hasFlaps={coverDims.hasFlaps}
+                showBindingCues
+                showSafeGuides={showPrintGuides}
+                backdropOnly
+              />
+            )}
+
+            {/* Movable & Resizable Full-Wrap Elements Layer */}
+            <CoverManualFrontPanel
+              elements={book.cover.manual?.wrapElements ?? []}
+              trimWidthIn={coverDims.totalWidthIn}
+              trimHeightIn={coverDims.heightIn}
+              widthPx={totalWrapW}
+              heightPx={hPx}
+              backgroundColor={
+                manualBackdropStudio
+                  ? 'transparent'
+                  : book.cover.manual?.backgroundColor || coverBg
+              }
+              textColor={book.cover.manual?.textColor || coverText}
+              photoMap={photoMap}
+              interactive
+              overlayMode={Boolean(manualBackdropStudio)}
+              testId="cover-converted-wrap-layer"
+              selectedElementId={selectedCoverElementId}
+              onSelectElement={selectCoverElement}
+              onUpdateElement={updateCoverManualElement}
+              onDropPhoto={placePhotoInCoverManualBox}
+            />
+
+            {showPrintGuides && !manualBackdropStudio && (
+              <div className="absolute inset-0 pointer-events-none border-2 border-dashed border-red-500/80 z-30">
+                <div className="absolute inset-2 border border-dashed border-sky-400/80" />
+              </div>
+            )}
+          </div>
+        ) : (
+          <div
+            data-testid="cover-spread-surface"
+            className="relative flex book-spread-shadow rounded-[3px] overflow-hidden"
+            style={{ height: hPx, backgroundColor: coverBg, color: coverText }}
+          >
+            {/* Back Flap (Dust Jacket Only) */}
+            {coverDims.hasFlaps && (
+              <div
+                style={{ width: flapW, height: hPx }}
+                className="relative p-2.5 border-r border-dashed border-white/25 flex flex-col justify-between bg-black/10"
+              >
+                <span className="text-[8px] tracking-wider opacity-60 font-mono-tabular whitespace-nowrap">
+                  BACK FLAP ({coverDims.flapWidthIn}")
+                </span>
+                <textarea
+                  aria-label="Back flap text"
+                  value={book.cover.backFlapText}
+                  onChange={(e) => updateCover({ backFlapText: e.target.value })}
+                  className="w-full flex-1 mt-2 bg-transparent resize-none outline-none leading-snug opacity-90 overflow-hidden"
+                  style={{ fontFamily: activeTheme.bodyFont, color: coverText, fontSize: `${flapFontPx}px` }}
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-black/15 pointer-events-none" />
-              </>
-            ) : (
-              <div className="absolute inset-4 border border-dashed border-white/30 rounded flex items-center justify-center pointer-events-none">
-                <span className="text-xs opacity-70">Drop cover photograph here</span>
               </div>
             )}
 
-            <span className="relative z-10 text-[9px] tracking-wider opacity-75 font-mono-tabular text-white">
-              FRONT COVER ({coverDims.frontWidthIn}")
-            </span>
-
-            <div className="relative z-10 mt-auto space-y-1 text-white">
-              <p
-                className="text-xl font-semibold leading-tight drop-shadow-xs"
-                style={{ fontFamily: activeTheme.headingFont }}
-              >
-                {book.title}
-              </p>
-              {book.subtitle && (
-                <p className="text-[11px] text-stone-100/90" style={{ fontFamily: activeTheme.bodyFont }}>
-                  {book.subtitle}
-                </p>
-              )}
-              {book.author && (
-                <p className="text-[10px] text-stone-200/85 pt-0.5" style={{ fontFamily: activeTheme.bodyFont }}>
-                  {book.author}
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* Front Flap (Dust Jacket Only) */}
-          {coverDims.hasFlaps && (
+            {/* Back Cover */}
             <div
-              style={{ width: flapW, height: hPx }}
-              className="relative p-2.5 border-l border-dashed border-white/25 flex flex-col justify-between bg-black/15"
+              style={{ width: panelW, height: hPx }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragHoverTarget('cover-back');
+              }}
+              onDragLeave={() => setDragHoverTarget(null)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragHoverTarget(null);
+                const pid = e.dataTransfer.getData('application/x-luster-photo-id') || e.dataTransfer.getData('text/plain');
+                if (pid && photoMap.has(pid)) updateCover({ backPhotoId: pid });
+              }}
+              className={`relative p-4 flex flex-col justify-between border-r border-black/15 ${
+                dragHoverTarget === 'cover-back' ? 'ring-3 ring-amber-400 ring-inset' : ''
+              }`}
             >
-              <span className="text-[8px] tracking-wider opacity-60 font-mono-tabular whitespace-nowrap">
-                FRONT FLAP ({coverDims.flapWidthIn}")
+              <span className="text-[9px] tracking-wider opacity-60 font-mono-tabular">
+                BACK COVER ({coverDims.backWidthIn}")
               </span>
+
+              {backPhoto && (
+                <div className="my-1.5 w-3/5 aspect-[4/3] mx-auto rounded-xs overflow-hidden shadow-md border border-white/15 shrink-0">
+                  <img
+                    src={backPhoto.previewSrc || backPhoto.src}
+                    alt="Back cover artwork"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              )}
+
               <textarea
-                aria-label="Front flap text"
-                value={book.cover.frontFlapText}
-                onChange={(e) => updateCover({ frontFlapText: e.target.value })}
-                className="w-full flex-1 mt-2 bg-transparent resize-none outline-none leading-snug opacity-90 overflow-hidden"
-                style={{ fontFamily: activeTheme.bodyFont, color: coverText, fontSize: `${flapFontPx}px` }}
+                aria-label="Back cover blurb"
+                value={book.cover.backBlurb}
+                onChange={(e) => updateCover({ backBlurb: e.target.value })}
+                rows={4}
+                className="w-full flex-1 min-h-0 bg-transparent resize-none outline-none leading-snug opacity-90 text-center overflow-hidden"
+                style={{ fontFamily: activeTheme.bodyFont, color: coverText, fontSize: `${backFontPx}px` }}
+              />
+
+              <div className="flex justify-center pt-1 shrink-0">
+                <div className="px-2.5 py-0.5 bg-white/90 text-stone-800 text-[8px] font-mono-tabular rounded-xs">
+                  ISBN / BLURB BARCODE ZONE
+                </div>
+              </div>
+            </div>
+
+            {/* Spine */}
+            <div
+              data-testid="cover-spine-panel"
+              style={{ width: spineW, height: hPx, color: coverText }}
+              className="relative flex items-center justify-center bg-black/10 border-r border-current/20 px-1 overflow-hidden"
+            >
+              <input
+                type="text"
+                aria-label="Spine text"
+                value={book.cover.spineText}
+                placeholder={book.title || 'Book Title'}
+                onChange={(e) => updateCover({ spineText: e.target.value })}
+                style={{
+                  writingMode: 'vertical-rl',
+                  fontFamily: spineFontCss,
+                  color: coverText,
+                  lineHeight: 1.35,
+                  textTransform: book.cover.spineAllCaps ? 'uppercase' : 'none',
+                  fontSize: `${computeAutoSpineFontSizePx({
+                    text: book.cover.spineAllCaps
+                      ? (book.cover.spineText || book.title || 'Book Title').toUpperCase()
+                      : book.cover.spineText || book.title || 'Book Title',
+                    availableHeightPx: hPx * 0.84,
+                    spineWidthPx: spineW,
+                    unit: Math.max(0.25, Math.min(panelW, hPx) / 360),
+                    letterSpacingEm: 0.1,
+                  })}px`,
+                }}
+                className="h-[84%] w-full bg-transparent text-center font-medium tracking-widest outline-none placeholder:opacity-75"
               />
             </div>
-          )}
 
-          {/* Cover Print Guides */}
-          {showPrintGuides && (
-            <div className="absolute inset-0 pointer-events-none border-2 border-dashed border-red-500/80 z-30">
-              <div className="absolute inset-2 border border-dashed border-sky-400/80" />
-            </div>
-          )}
-        </div>
+            {/* Classic Manual Front Cover */}
+            <CoverManualFrontPanel
+              elements={book.cover.manual?.frontElements ?? []}
+              trimWidthIn={coverDims.frontWidthIn}
+              trimHeightIn={coverDims.heightIn}
+              widthPx={panelW}
+              heightPx={hPx}
+              backgroundColor={book.cover.manual?.backgroundColor || coverBg}
+              textColor={book.cover.manual?.textColor || coverText}
+              photoMap={photoMap}
+              interactive
+              selectedElementId={selectedCoverElementId}
+              onSelectElement={selectCoverElement}
+              onUpdateElement={updateCoverManualElement}
+              onDropPhoto={placePhotoInCoverManualBox}
+            />
+
+            {/* Front Flap (Dust Jacket Only) */}
+            {coverDims.hasFlaps && (
+              <div
+                style={{ width: flapW, height: hPx }}
+                className="relative p-2.5 border-l border-dashed border-white/25 flex flex-col justify-between bg-black/10"
+              >
+                <span className="text-[8px] tracking-wider opacity-60 font-mono-tabular whitespace-nowrap">
+                  FRONT FLAP ({coverDims.flapWidthIn}")
+                </span>
+                <textarea
+                  aria-label="Front flap text"
+                  value={book.cover.frontFlapText}
+                  onChange={(e) => updateCover({ frontFlapText: e.target.value })}
+                  className="w-full flex-1 mt-2 bg-transparent resize-none outline-none leading-snug opacity-90 overflow-hidden"
+                  style={{ fontFamily: activeTheme.bodyFont, color: coverText, fontSize: `${flapFontPx}px` }}
+                />
+              </div>
+            )}
+
+            {/* Cover Print Guides */}
+            {showPrintGuides && (
+              <div className="absolute inset-0 pointer-events-none border-2 border-dashed border-red-500/80 z-30">
+                <div className="absolute inset-2 border border-dashed border-sky-400/80" />
+              </div>
+            )}
+          </div>
+        )}
 
         <p className="text-xs text-stone-500 font-mono-tabular">
           {COVER_TYPE_LABELS[book.coverType].label} · Full Flat Cover {coverDims.totalWidthIn.toFixed(3)}" × {coverDims.heightIn.toFixed(3)}" · Spine {coverDims.spineWidthIn.toFixed(3)}"
@@ -1878,54 +2262,201 @@ export const SpreadCanvas: React.FC = () => {
       aria-label="Spread Canvas"
       className="flex-1 bg-stone-100 flex flex-col min-w-0 h-full overflow-hidden relative"
     >
-      {/* Floating Quick-Action Bar Above Canvas */}
-      <div className="pt-3 px-4 flex items-center justify-between gap-4 shrink-0">
-        <div className="text-xs text-stone-500 font-medium truncate">
+      {/* Floating Quick-Action Bar Above Canvas (fixed 3-column grid keeps center pill stationary) */}
+      <div className="pt-3 px-4 grid grid-cols-[1fr_auto_1fr] items-center gap-4 shrink-0">
+        <div className="text-xs text-stone-500 font-medium truncate justify-self-start min-w-0 max-w-full">
           {isCoverView
             ? `Cover Spread · ${COVER_TYPE_LABELS[activeBook.coverType].label}`
             : currentSpread.kind === 'single-right'
-            ? `Page 1 · ${SECTION_LABELS[currentSpread.rightPage!.section]}`
+            ? `Page 1 · ${
+                pageSectionContexts.get(currentSpread.rightPage!.id)?.displayLabel ??
+                SECTION_LABELS[currentSpread.rightPage!.section]
+              }`
             : currentSpread.kind === 'single-left'
-            ? `Page ${currentSpread.leftPageNumber} · ${SECTION_LABELS[currentSpread.leftPage!.section]}`
+            ? `Page ${currentSpread.leftPageNumber} · ${
+                pageSectionContexts.get(currentSpread.leftPage!.id)?.displayLabel ??
+                SECTION_LABELS[currentSpread.leftPage!.section]
+              }`
             : `Pages ${currentSpread.leftPageNumber}–${currentSpread.rightPageNumber} · ${format.shortLabel}`}
         </div>
 
-        {!isCoverView && targetPageForAdd && (
-          <div className="inline-flex items-center gap-1.5 bg-white border border-stone-200 rounded-lg px-2 py-1 shadow-xs">
-            <button
-              type="button"
-              onClick={() => addPhotoBoxToPage(targetPageForAdd.id)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ImagePlus className="w-3.5 h-3.5 text-amber-700" />
-              + Photo Box
-            </button>
-            <span aria-hidden="true" className="w-px h-4 bg-stone-200" />
-            <button
-              type="button"
-              onClick={() => addTextBoxToPage(targetPageForAdd.id)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Type className="w-3.5 h-3.5 text-amber-700" />
-              + Text Box
-            </button>
-            {currentSpread.kind === 'spread' && (
-              <>
+        <div className="justify-self-center">
+          {isCoverView ? (
+            (() => {
+              const coverMode = getEffectiveCoverMode(activeBook);
+              const coverEditPref = devLayoutPrefs.coverStudioEditMode;
+              return (
+                <div
+                  data-testid="cover-canvas-top-pill"
+                  className="inline-flex items-center gap-1.5 bg-white border border-stone-200 rounded-lg px-2 py-1 shadow-xs"
+                >
+                  <div
+                    role="group"
+                    aria-label="Cover editing mode"
+                    className="inline-flex items-center p-0.5 rounded-md bg-stone-100 border border-stone-200/80"
+                  >
+                    <button
+                      type="button"
+                      data-testid="cover-mode-studio-btn"
+                      onClick={() => setCoverMode('studio')}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        coverMode === 'studio'
+                          ? 'bg-white text-stone-900 shadow-xs'
+                          : 'text-stone-600 hover:text-stone-900'
+                      }`}
+                    >
+                      <Sparkles className="w-3 h-3 text-amber-700" />
+                      Cover Studio
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="cover-mode-manual-btn"
+                      onClick={() => setCoverMode('manual')}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        coverMode === 'manual'
+                          ? 'bg-white text-stone-900 shadow-xs'
+                          : 'text-stone-600 hover:text-stone-900'
+                      }`}
+                    >
+                      <Sliders className="w-3 h-3 text-amber-700" />
+                      Manual Canvas
+                    </button>
+                  </div>
+
+                  <span aria-hidden="true" className="w-px h-4 bg-stone-200" />
+
+                  {coverMode === 'studio' ? (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="top-pill-open-cover-studio"
+                        onClick={() => setCoverStudioOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Open Cover Designer Studio
+                      </button>
+
+                      {coverEditPref === 'overlay' ? (
+                        <>
+                          <span aria-hidden="true" className="w-px h-4 bg-stone-200" />
+                          <button
+                            type="button"
+                            data-testid="cover-overlay-add-photo"
+                            onClick={addCoverStudioOverlayPhotoBox}
+                            title="Add a movable photo overlay box anywhere on the cover wrap"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <ImagePlus className="w-3.5 h-3.5 text-amber-700" />
+                            + Photo Box
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="cover-overlay-add-text"
+                            onClick={addCoverStudioOverlayTextBox}
+                            title="Add a movable text overlay box anywhere on the cover wrap"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <Type className="w-3.5 h-3.5 text-amber-700" />
+                            + Text Box
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <span aria-hidden="true" className="w-px h-4 bg-stone-200" />
+                          <button
+                            type="button"
+                            data-testid="cover-convert-to-editable"
+                            onClick={convertCoverStudioToEditable}
+                            title="Convert this Designer Studio cover into movable photo and text boxes while keeping its decorative bands as a backdrop"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <Layers className="w-3.5 h-3.5 text-amber-700" />
+                            Convert to Editable
+                          </button>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={addCoverManualPhotoBox}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <ImagePlus className="w-3.5 h-3.5 text-amber-700" />
+                        + Photo Box
+                      </button>
+                      <span aria-hidden="true" className="w-px h-4 bg-stone-200" />
+                      <button
+                        type="button"
+                        onClick={addCoverManualTextBox}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Type className="w-3.5 h-3.5 text-amber-700" />
+                        + Text Box
+                      </button>
+                      {activeBook.cover.manual?.backdropStudio && (
+                        <>
+                          <span aria-hidden="true" className="w-px h-4 bg-stone-200" />
+                          <button
+                            type="button"
+                            data-testid="cover-clear-backdrop-btn"
+                            onClick={clearCoverManualBackdrop}
+                            title="Remove the preserved Studio decorative backdrop"
+                            className="px-2 py-1 rounded-md text-xs font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            Clear Backdrop
+                          </button>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })()
+          ) : (
+            targetPageForAdd && (
+              <div
+                data-testid="canvas-quick-add-pill"
+                className="inline-flex items-center gap-1.5 bg-white border border-stone-200 rounded-lg px-2 py-1 shadow-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => addPhotoBoxToPage(targetPageForAdd.id)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <ImagePlus className="w-3.5 h-3.5 text-amber-700" />
+                  + Photo Box
+                </button>
                 <span aria-hidden="true" className="w-px h-4 bg-stone-200" />
                 <button
                   type="button"
-                  onClick={addSpannedPhotoToCurrentSpread}
+                  onClick={() => addTextBoxToPage(targetPageForAdd.id)}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Columns2 className="w-3.5 h-3.5 text-amber-700" />
-                  + Spanned 2-Page Photo
+                  <Type className="w-3.5 h-3.5 text-amber-700" />
+                  + Text Box
                 </button>
-              </>
-            )}
-          </div>
-        )}
+                {currentSpread.kind === 'spread' && (
+                  <>
+                    <span aria-hidden="true" className="w-px h-4 bg-stone-200" />
+                    <button
+                      type="button"
+                      onClick={addSpannedPhotoToCurrentSpread}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Columns2 className="w-3.5 h-3.5 text-amber-700" />
+                      + Spanned Photo Box
+                    </button>
+                  </>
+                )}
+              </div>
+            )
+          )}
+        </div>
 
-        <div className="text-[11px] text-stone-500 font-mono-tabular hidden xl:block whitespace-nowrap">
+        <div className="text-[11px] text-stone-500 font-mono-tabular hidden xl:block whitespace-nowrap justify-self-end">
           {showPrintGuides ? (
             <span>
               <span className="text-red-600">Bleed</span> · <span className="text-stone-800">Trim</span> ·{' '}
@@ -2000,7 +2531,7 @@ export const SpreadCanvas: React.FC = () => {
           }}
           onClick={() => {
             setEditingTextId(null);
-            clearSelection();
+            clearSelection(!isCoverView ? 'layout' : undefined);
           }}
           className="flex-1 overflow-auto studio-scroll flex p-8 pb-24"
         >
@@ -2504,7 +3035,10 @@ export const SpreadCanvas: React.FC = () => {
                           : 'bg-white/90 border-stone-200 text-stone-600 hover:text-stone-900 hover:bg-white'
                       }`}
                     >
-                      Left · Page {currentSpread.leftPageNumber} ({SECTION_LABELS[currentSpread.leftPage.section]})
+                      Left · Page {currentSpread.leftPageNumber} (
+                      {pageSectionContexts.get(currentSpread.leftPage.id)?.displayLabel ??
+                        SECTION_LABELS[currentSpread.leftPage.section]}
+                      )
                     </button>
                   ) : (
                     <span className="px-2.5 py-1 rounded-full border border-stone-200/80 bg-white/80 text-[11px] text-stone-400 whitespace-nowrap">
@@ -2559,7 +3093,10 @@ export const SpreadCanvas: React.FC = () => {
                           : 'bg-white/90 border-stone-200 text-stone-600 hover:text-stone-900 hover:bg-white'
                       }`}
                     >
-                      Right · Page {currentSpread.rightPageNumber} ({SECTION_LABELS[currentSpread.rightPage.section]})
+                      Right · Page {currentSpread.rightPageNumber} (
+                      {pageSectionContexts.get(currentSpread.rightPage.id)?.displayLabel ??
+                        SECTION_LABELS[currentSpread.rightPage.section]}
+                      )
                     </button>
                   ) : (
                     <span className="px-2.5 py-1 rounded-full border border-stone-200/80 bg-white/80 text-[11px] text-stone-400 whitespace-nowrap">

@@ -1,13 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
+  ChevronRight,
   Undo2,
   Redo2,
   ZoomIn,
   ZoomOut,
   Ruler,
-  Wand2,
-  LayoutGrid,
   FileOutput,
   CheckCircle2,
   Loader2,
@@ -26,9 +25,11 @@ import { OrganizePagesModal } from './OrganizePagesModal';
 import { PreflightModal } from './PreflightModal';
 import { LightboxModal } from './LightboxModal';
 import { VersionsModal } from './VersionsModal';
-import { CreationWizard } from './CreationWizard';
+import { SetupWorkspace } from './SetupWorkspace';
 import { MarginElementsModal } from './MarginElementsModal';
 import { FinalizingWorkspace } from './FinalizingWorkspace';
+import { DevLayoutMenu } from './DevLayoutMenu';
+import { CoverDesignerStudioModal } from './CoverDesignerStudioModal';
 
 export const EditorWorkspace: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
@@ -40,8 +41,9 @@ export const EditorWorkspace: React.FC = () => {
   const scrollWheelMode = useBookStore((s) => s.scrollWheelMode);
   const setScrollWheelMode = useBookStore((s) => s.setScrollWheelMode);
   const studioPhase = useBookStore((s) => s.studioPhase);
-  const creationDialogTab = useBookStore((s) => s.creationDialogTab);
+  const setupTab = useBookStore((s) => s.setupTab);
   const setStudioPhase = useBookStore((s) => s.setStudioPhase);
+  const setSetupTab = useBookStore((s) => s.setSetupTab);
   const openCreationDialog = useBookStore((s) => s.openCreationDialog);
   const isDirty = useBookStore((s) => s.isDirty);
   const saveStatus = useBookStore((s) => s.saveStatus);
@@ -72,6 +74,16 @@ export const EditorWorkspace: React.FC = () => {
   const [marginModalPageId, setMarginModalPageId] = useState<string | null>(null);
   const [confirmExitOpen, setConfirmExitOpen] = useState(false);
   const [titleDraft, setTitleDraft] = useState(activeBook?.title ?? '');
+  const backToEditingRef = useRef<(() => void) | null>(null);
+  const jumpToExportRef = useRef<(() => void) | null>(null);
+
+  const handleEnterEditing = () => {
+    if (studioPhase === 'finalizing' && backToEditingRef.current) {
+      backToEditingRef.current();
+    } else {
+      setStudioPhase('editing');
+    }
+  };
 
   useEffect(() => {
     setTitleDraft(activeBook?.title ?? '');
@@ -101,27 +113,41 @@ export const EditorWorkspace: React.FC = () => {
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-stone-100 text-stone-900 flex flex-col">
-      {/* Studio Top Toolbar */}
-      <header className="h-14 shrink-0 bg-white border-b border-stone-200 px-3 lg:px-4 flex items-center justify-between gap-3 z-20">
-        {/* Left: Back to My Books + Editable Book Title */}
-        <div className="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={() => {
-              if (isDirty) setConfirmExitOpen(true);
-              else void closeToLibrary();
-            }}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-stone-600 hover:text-stone-900 hover:bg-stone-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <ChevronLeft className="w-4 h-4" />
-            My Books
-          </button>
+      {/* Unified Studio Top Bar (matching My Bookshelf header structure) */}
+      <header className="h-16 shrink-0 bg-stone-50/95 backdrop-blur border-b border-stone-200 px-4 lg:px-6 grid grid-cols-[1fr_auto_1fr] items-center gap-4 z-20">
+        {/* Left: Back Navigation (< Back to Editing in Review, < My Bookshelf otherwise) + Active Book Title */}
+        <div className="flex items-center gap-2 min-w-0 justify-self-start">
+          {studioPhase === 'finalizing' ? (
+            <button
+              type="button"
+              onClick={handleEnterEditing}
+              title="Return to Editing studio"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-stone-600 hover:text-stone-900 hover:bg-stone-200/70 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              <span className="hidden sm:inline">Back to Editing</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (isDirty) setConfirmExitOpen(true);
+                else void closeToLibrary();
+              }}
+              title="Return to My Bookshelf"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-stone-600 hover:text-stone-900 hover:bg-stone-200/70 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              <span className="hidden sm:inline">My Bookshelf</span>
+            </button>
+          )}
 
           <span aria-hidden="true" className="w-px h-5 bg-stone-200 shrink-0" />
 
           <input
             type="text"
             aria-label="Book Title"
+            size={Math.max(8, Math.min(24, titleDraft.length + 1))}
             value={titleDraft}
             onChange={(e) => setTitleDraft(e.target.value)}
             onBlur={() => {
@@ -136,259 +162,286 @@ export const EditorWorkspace: React.FC = () => {
                 e.currentTarget.blur();
               }
             }}
-            className="font-display text-base font-semibold text-stone-900 bg-transparent hover:bg-stone-50 focus:bg-stone-50 px-2 py-1 rounded-md border border-transparent focus:border-amber-500 outline-none truncate max-w-[180px] xl:max-w-[260px]"
+            className="font-display text-lg xl:text-xl font-semibold tracking-tight text-stone-900 bg-transparent hover:bg-stone-200/50 focus:bg-white px-2 py-1 rounded-md border border-transparent focus:border-amber-600 outline-none truncate max-w-[180px] lg:max-w-[260px] xl:max-w-[320px]"
           />
-
-          <button
-            type="button"
-            onClick={() => void manualSave()}
-            disabled={saveStatus === 'saving'}
-            title="Save your book manually (Ctrl/Cmd+S). Temporary autosaves do not overwrite your saved .booksmith file."
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-              saveFlashVisible
-                ? 'bg-emerald-600 border-emerald-700 text-white shadow-xs'
-                : saveStatus === 'error'
-                ? 'bg-red-50 text-red-700 border-red-200'
-                : saveStatus === 'saving'
-                ? 'bg-amber-50 text-amber-800 border-amber-200'
-                : isDirty
-                ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
-                : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
-            }`}
-          >
-            {saveStatus === 'saving' ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : saveFlashVisible ? (
-              <CheckCircle2 className="w-3.5 h-3.5" />
-            ) : saveStatus === 'error' ? (
-              <AlertCircle className="w-3.5 h-3.5" />
-            ) : (
-              <Save className="w-3.5 h-3.5" />
-            )}
-            <span>
-              {saveFlashVisible
-                ? 'Saved!'
-                : saveStatus === 'saving'
-                ? 'Saving…'
-                : saveStatus === 'error'
-                ? 'Save Failed — Retry'
-                : (() => {
-                    const timeStr = lastSavedAt
-                      ? new Intl.DateTimeFormat('en-US', {
-                          hour: 'numeric',
-                          minute: '2-digit',
-                        }).format(new Date(lastSavedAt))
-                      : '';
-                    const kindLabel =
-                      lastSaveKind === 'auto'
-                        ? 'Auto'
-                        : lastSaveKind === 'manual'
-                        ? 'Manual'
-                        : '';
-                    if (isDirty) {
-                      return `Save*${kindLabel && timeStr ? ` · ${kindLabel} ${timeStr}` : ''}`;
-                    }
-                    return `Saved${kindLabel && timeStr ? ` · ${kindLabel} ${timeStr}` : ''}`;
-                  })()}
-            </span>
-          </button>
         </div>
 
-        {/* Center: Undo/Redo + Zoom Controls + Print Guides */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <div className="inline-flex items-center bg-stone-100 rounded-lg p-0.5">
-            <button
-              type="button"
-              onClick={undo}
-              disabled={pastCount === 0}
-              aria-label="Undo"
-              title="Undo (Ctrl+Z)"
-              className="p-1.5 rounded-md text-stone-700 hover:bg-white disabled:opacity-35 transition-colors cursor-pointer"
-            >
-              <Undo2 className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={redo}
-              disabled={futureCount === 0}
-              aria-label="Redo"
-              title="Redo (Ctrl+Shift+Z)"
-              className="p-1.5 rounded-md text-stone-700 hover:bg-white disabled:opacity-35 transition-colors cursor-pointer"
-            >
-              <Redo2 className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="inline-flex items-center bg-stone-100 rounded-lg p-0.5">
-            <button
-              type="button"
-              onClick={setZoomFit}
-              className={`px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                zoomMode === 'fit'
-                  ? 'bg-white text-stone-900 shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              Fit
-            </button>
-            <button
-              type="button"
-              onClick={() => stepZoom(-15)}
-              aria-label="Zoom out"
-              className="p-1.5 rounded-md text-stone-700 hover:bg-white transition-colors cursor-pointer"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <span className="px-1.5 text-xs font-mono-tabular text-stone-700 min-w-[44px] text-center">
-              {zoomPercent}%
-            </span>
-            <button
-              type="button"
-              onClick={() => stepZoom(15)}
-              aria-label="Zoom in"
-              className="p-1.5 rounded-md text-stone-700 hover:bg-white transition-colors cursor-pointer"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
+        {/* Center: 3 Studio Phases (Plan | Editing | Review) */}
+        <nav aria-label="Studio phases" className="flex items-center h-full gap-6 text-sm justify-self-center">
           <button
             type="button"
-            aria-pressed={showPrintGuides}
-            onClick={togglePrintGuides}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-              showPrintGuides
-                ? 'border-amber-600 bg-amber-50 text-amber-900'
-                : 'border-stone-200 bg-white hover:bg-stone-50 text-stone-700'
+            data-studio-phase-tab="setup"
+            onClick={() => openCreationDialog(setupTab)}
+            title="Open book plan (Specs, Sections, Theme, Import)"
+            className={`h-full inline-flex items-center border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+              studioPhase === 'creation'
+                ? 'border-amber-700 text-stone-900 font-semibold'
+                : 'border-transparent text-stone-500 hover:text-stone-900 font-medium'
             }`}
           >
-            <Ruler className="w-3.5 h-3.5 text-amber-700" />
-            Print Guides
+            Plan
           </button>
-
-          <select
-            aria-label="Scroll wheel behavior"
-            title="Scroll wheel action on canvas (hold Ctrl/Cmd for alternate)"
-            value={scrollWheelMode}
-            onChange={(e) =>
-              setScrollWheelMode(e.target.value as 'zoom' | 'flip' | 'scroll')
-            }
-            className="hidden xl:block px-2 py-1.5 rounded-lg border border-stone-200 bg-white text-[11px] font-medium text-stone-700 cursor-pointer focus:outline-none focus:border-amber-600"
-          >
-            <option value="zoom">Wheel: Zoom (Ctrl: Flip)</option>
-            <option value="flip">Wheel: Flip Pages (Ctrl: Zoom)</option>
-            <option value="scroll">Wheel: Scroll (Ctrl: Zoom)</option>
-          </select>
-        </div>
-
-        {/* Right: Smart Auto-Fill, Organize Pages, Versions, Preflight & Export PDF */}
-        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setVersionsOpen(true)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-xs font-medium text-stone-700 transition-colors cursor-pointer whitespace-nowrap"
-            title="Manage Editions, Alternate Versions, and Backups"
+            onClick={handleEnterEditing}
+            className={`h-full inline-flex items-center border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+              studioPhase === 'editing'
+                ? 'border-amber-700 text-stone-900 font-semibold'
+                : 'border-transparent text-stone-500 hover:text-stone-900 font-medium'
+            }`}
           >
-            <History className="w-3.5 h-3.5 text-amber-700" />
-            <span>
-              {activeBook.latestEditionNumber && activeBook.latestEditionNumber > 0
-                ? `Ed. ${activeBook.latestEditionNumber + 1} (Draft)`
-                : 'Versions'}
-            </span>
+            Editing
           </button>
-
           <button
             type="button"
-            onClick={() => setAutoFillOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-xs font-medium text-stone-700 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Wand2 className="w-3.5 h-3.5 text-amber-700" />
-            Smart Auto-Fill
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setOrganizeOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-xs font-medium text-stone-700 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <LayoutGrid className="w-3.5 h-3.5 text-stone-600" />
-            Organize Pages
-          </button>
-
-          <button
-            type="button"
+            data-studio-phase-tab="review"
             onClick={() => setStudioPhase('finalizing')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-medium transition-colors shadow-xs cursor-pointer whitespace-nowrap"
+            className={`h-full inline-flex items-center border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+              studioPhase === 'finalizing'
+                ? 'border-amber-700 text-stone-900 font-semibold'
+                : 'border-transparent text-stone-500 hover:text-stone-900 font-medium'
+            }`}
           >
-            <FileOutput className="w-3.5 h-3.5" />
-            Finalize &amp; Export
+            Review
           </button>
+        </nav>
+
+        {/* Right: Dev Controls (Dev Mode only) + Dynamic Phase Action Buttons */}
+        <div className="flex items-center gap-2 shrink-0 justify-self-end">
+          <DevLayoutMenu
+            context={
+              studioPhase === 'creation'
+                ? 'setup'
+                : studioPhase === 'finalizing'
+                ? 'review'
+                : 'editing'
+            }
+          />
+          {studioPhase === 'creation' ? (
+            <button
+              type="button"
+              onClick={handleEnterEditing}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 text-stone-700 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Back to Editing
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          ) : studioPhase === 'finalizing' ? (
+            <button
+              type="button"
+              onClick={() => jumpToExportRef.current?.()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs sm:text-sm font-medium transition-colors shadow-xs cursor-pointer whitespace-nowrap"
+            >
+              <FileOutput className="w-4 h-4" />
+              Finalize and Export
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setStudioPhase('finalizing')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs sm:text-sm font-medium transition-colors shadow-xs cursor-pointer whitespace-nowrap"
+            >
+              <FileOutput className="w-4 h-4" />
+              Preview Book &amp; Export
+            </button>
+          )}
         </div>
       </header>
 
-      {/* 3-Phase Studio Navigation Bar (Creation -> Editing -> Finalizing) */}
-      <div className="h-9 shrink-0 bg-stone-50 border-b border-stone-200 px-4 flex items-center justify-between text-xs z-10">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => openCreationDialog('specs')}
-            className="px-2.5 py-1 rounded-md text-stone-600 hover:text-stone-900 hover:bg-stone-200/70 font-medium transition-colors cursor-pointer"
-            title="Re-open Creation settings (Specs, Theme Studio, Import, Sections)"
-          >
-            1. Creation Setup…
-          </button>
-          <span className="text-stone-300">▸</span>
-          <button
-            type="button"
-            onClick={() => setStudioPhase('editing')}
-            className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
-              studioPhase === 'editing'
-                ? 'bg-amber-100 text-amber-950'
-                : 'text-stone-600 hover:text-stone-900 hover:bg-stone-200/70'
-            }`}
-          >
-            2. Editing
-          </button>
-          <span className="text-stone-300">▸</span>
-          <button
-            type="button"
-            onClick={() => setStudioPhase('finalizing')}
-            className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
-              studioPhase === 'finalizing'
-                ? 'bg-amber-100 text-amber-950'
-                : 'text-stone-600 hover:text-stone-900 hover:bg-stone-200/70'
-            }`}
-          >
-            3. Finalizing &amp; Export
-          </button>
-        </div>
+      {/* Secondary Toolbar (Editing Phase Only): Save/Versions/Undo-Redo on Left, Wheel/Zoom/Print Guides Centered, Setup Shortcuts on Right */}
+      {studioPhase === 'editing' && (
+        <div
+          aria-label="Editing toolbar"
+          className="h-10 shrink-0 bg-white border-b border-stone-200 px-3 lg:px-4 grid grid-cols-[1fr_auto_1fr] items-center gap-3 text-xs z-10 overflow-x-auto"
+        >
+          {/* Left: Save, Versions, Undo/Redo */}
+          <div className="flex items-center gap-1.5 shrink-0 justify-self-start">
+            <button
+              type="button"
+              onClick={() => void manualSave()}
+              disabled={saveStatus === 'saving'}
+              title="Save your book manually (Ctrl/Cmd+S). Temporary autosaves do not overwrite your saved .booksmith file."
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-all cursor-pointer shrink-0 whitespace-nowrap ${
+                saveFlashVisible
+                  ? 'bg-emerald-600 border-emerald-700 text-white shadow-xs'
+                  : saveStatus === 'error'
+                  ? 'bg-red-50 text-red-700 border-red-200'
+                  : saveStatus === 'saving'
+                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                  : isDirty
+                  ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                  : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+              }`}
+            >
+              {saveStatus === 'saving' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : saveFlashVisible ? (
+                <CheckCircle2 className="w-3.5 h-3.5" />
+              ) : saveStatus === 'error' ? (
+                <AlertCircle className="w-3.5 h-3.5" />
+              ) : (
+                <Save className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {saveFlashVisible
+                  ? 'Saved!'
+                  : saveStatus === 'saving'
+                  ? 'Saving…'
+                  : saveStatus === 'error'
+                  ? 'Save Failed — Retry'
+                  : (() => {
+                      const timeStr = lastSavedAt
+                        ? new Intl.DateTimeFormat('en-US', {
+                            hour: 'numeric',
+                            minute: '2-digit',
+                          }).format(new Date(lastSavedAt))
+                        : '';
+                      const kindLabel =
+                        lastSaveKind === 'auto'
+                          ? 'Auto'
+                          : lastSaveKind === 'manual'
+                          ? 'Manual'
+                          : '';
+                      if (isDirty) {
+                        return `Save*${kindLabel && timeStr ? ` · ${kindLabel} ${timeStr}` : ''}`;
+                      }
+                      return `Saved${kindLabel && timeStr ? ` · ${kindLabel} ${timeStr}` : ''}`;
+                    })()}
+              </span>
+            </button>
 
-        <div className="hidden md:flex items-center gap-2 text-[11px] text-stone-500">
-          <button
-            type="button"
-            onClick={() => openCreationDialog('theme')}
-            className="hover:text-amber-800 cursor-pointer"
-          >
-            Theme Studio
-          </button>
-          <span>·</span>
-          <button
-            type="button"
-            onClick={() => openCreationDialog('import')}
-            className="hover:text-amber-800 cursor-pointer"
-          >
-            Import Folder
-          </button>
-          <span>·</span>
-          <button
-            type="button"
-            onClick={() => openCreationDialog('sections')}
-            className="hover:text-amber-800 cursor-pointer"
-          >
-            Sections
-          </button>
+            <button
+              type="button"
+              onClick={() => setVersionsOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-stone-200 bg-stone-50 hover:bg-stone-100 text-[11px] font-medium text-stone-700 transition-colors cursor-pointer whitespace-nowrap"
+              title="Manage Editions, Alternate Versions, and Backups"
+            >
+              <History className="w-3.5 h-3.5 text-amber-700" />
+              <span>
+                {activeBook.latestEditionNumber && activeBook.latestEditionNumber > 0
+                  ? `Ed. ${activeBook.latestEditionNumber + 1} (Draft)`
+                  : 'Versions'}
+              </span>
+            </button>
+
+            <div className="inline-flex items-center bg-stone-100 rounded-lg p-0.5">
+              <button
+                type="button"
+                onClick={undo}
+                disabled={pastCount === 0}
+                aria-label="Undo"
+                title="Undo (Ctrl+Z)"
+                className="p-1 rounded-md text-stone-700 hover:bg-white disabled:opacity-35 transition-colors cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={redo}
+                disabled={futureCount === 0}
+                aria-label="Redo"
+                title="Redo (Ctrl+Shift+Z)"
+                className="p-1 rounded-md text-stone-700 hover:bg-white disabled:opacity-35 transition-colors cursor-pointer"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Center: Wheel Function, Zoom Controls, Print Guidelines */}
+          <div className="flex items-center gap-1.5 shrink-0 justify-self-center">
+            <select
+              aria-label="Scroll wheel behavior"
+              title="Scroll wheel action on canvas (hold Ctrl/Cmd for alternate)"
+              value={scrollWheelMode}
+              onChange={(e) =>
+                setScrollWheelMode(e.target.value as 'zoom' | 'flip' | 'scroll')
+              }
+              className="hidden lg:block px-2 py-1 rounded-lg border border-stone-200 bg-white text-[11px] font-medium text-stone-700 cursor-pointer focus:outline-none focus:border-amber-600"
+            >
+              <option value="zoom">Wheel: Zoom (Ctrl: Flip)</option>
+              <option value="flip">Wheel: Flip Pages (Ctrl: Zoom)</option>
+              <option value="scroll">Wheel: Scroll (Ctrl: Zoom)</option>
+            </select>
+
+            <div className="inline-flex items-center bg-stone-100 rounded-lg p-0.5">
+              <button
+                type="button"
+                onClick={setZoomFit}
+                className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  zoomMode === 'fit'
+                    ? 'bg-white text-stone-900 shadow-xs'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                Fit
+              </button>
+              <button
+                type="button"
+                onClick={() => stepZoom(-15)}
+                aria-label="Zoom out"
+                className="p-1 rounded-md text-stone-700 hover:bg-white transition-colors cursor-pointer"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span className="px-1.5 text-[11px] font-mono-tabular text-stone-700 min-w-[40px] text-center">
+                {zoomPercent}%
+              </span>
+              <button
+                type="button"
+                onClick={() => stepZoom(15)}
+                aria-label="Zoom in"
+                className="p-1 rounded-md text-stone-700 hover:bg-white transition-colors cursor-pointer"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              aria-pressed={showPrintGuides}
+              onClick={togglePrintGuides}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                showPrintGuides
+                  ? 'border-amber-600 bg-amber-50 text-amber-900'
+                  : 'border-stone-200 bg-white hover:bg-stone-50 text-stone-700'
+              }`}
+            >
+              <Ruler className="w-3.5 h-3.5 text-amber-700" />
+              Print Guides
+            </button>
+          </div>
+
+          {/* Right: Theme Studio | Import | Sections */}
+          <div className="flex items-center gap-2 shrink-0 justify-self-end">
+            <div className="hidden md:flex items-center gap-2 text-[11px] text-stone-500">
+              <button
+                type="button"
+                onClick={() => openCreationDialog('theme')}
+                className="hover:text-amber-800 cursor-pointer whitespace-nowrap"
+              >
+                Theme Studio
+              </button>
+              <span aria-hidden="true" className="text-stone-300">|</span>
+              <button
+                type="button"
+                onClick={() => openCreationDialog('import')}
+                className="hover:text-amber-800 cursor-pointer whitespace-nowrap"
+              >
+                Import
+              </button>
+              <span aria-hidden="true" className="text-stone-300">|</span>
+              <button
+                type="button"
+                onClick={() => openCreationDialog('sections')}
+                className="hover:text-amber-800 cursor-pointer whitespace-nowrap"
+              >
+                Sections
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
 
       {pendingAutosaveRecovery && (
         <div className="bg-sky-50 border-b border-sky-200 px-4 py-2 flex items-center justify-between gap-3 text-xs text-sky-950 shrink-0">
@@ -462,17 +515,31 @@ export const EditorWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* Active Phase Workspace: Editing 3-Panel + Filmstrip OR Full-Screen Finalizing Studio */}
-      {studioPhase === 'finalizing' ? (
-        <FinalizingWorkspace />
+      {/* Active Phase Workspace: Full-Window Setup, Editing 3-Panel + Filmstrip, or Review Studio */}
+      {studioPhase === 'creation' ? (
+        <SetupWorkspace
+          mode="edit"
+          activeTab={setupTab}
+          onSelectTab={setSetupTab}
+          onBackToEditing={handleEnterEditing}
+        />
+      ) : studioPhase === 'finalizing' ? (
+        <FinalizingWorkspace
+          onRegisterBackToEditing={(fn) => {
+            backToEditingRef.current = fn;
+          }}
+          onRegisterJumpToExport={(fn) => {
+            jumpToExportRef.current = fn;
+          }}
+        />
       ) : (
         <>
           <div className="flex-1 flex min-h-0 overflow-hidden">
-            <PhotoTray />
+            <PhotoTray onOpenAutoFill={() => setAutoFillOpen(true)} />
             <SpreadCanvas />
             <InspectorPanel onOpenMarginElements={(pid) => setMarginModalPageId(pid)} />
           </div>
-          <PageFilmstrip />
+          <PageFilmstrip onOpenOrganizePages={() => setOrganizeOpen(true)} />
         </>
       )}
 
@@ -480,13 +547,6 @@ export const EditorWorkspace: React.FC = () => {
       {autoFillOpen && <AutoFillModal onClose={() => setAutoFillOpen(false)} />}
       {organizeOpen && <OrganizePagesModal onClose={() => setOrganizeOpen(false)} />}
       {preflightOpen && <PreflightModal onClose={() => setPreflightOpen(false)} />}
-      {creationDialogTab && (
-        <CreationWizard
-          mode="edit-dialog"
-          initialTab={creationDialogTab}
-          onClose={() => openCreationDialog(null)}
-        />
-      )}
       {marginModalPageId && (
         <MarginElementsModal
           pageId={marginModalPageId}
@@ -550,6 +610,7 @@ export const EditorWorkspace: React.FC = () => {
         </div>
       )}
       <LightboxModal />
+      <CoverDesignerStudioModal />
     </div>
   );
 };

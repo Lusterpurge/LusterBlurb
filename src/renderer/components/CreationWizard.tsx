@@ -73,11 +73,15 @@ const SELECTABLE_SECTIONS: Array<{
   label: string;
   desc: string;
 }> = [
-  { id: 'copyright', label: 'Copyright / Edition', desc: 'Colophon, edition & dedication' },
+  { id: 'title-page', label: 'Title Page / Half-Title', desc: 'Opening title leaf & frontispiece' },
+  { id: 'copyright', label: 'Copyright / Edition', desc: 'Edition notice & publication details' },
+  { id: 'dedication', label: 'Dedication / Epigraph', desc: 'Short personal dedication or quote' },
+  { id: 'foreword', label: 'Foreword / Introduction', desc: 'Opening essay or travel note' },
   { id: 'about-author', label: 'About the Author', desc: 'Portrait & short biography' },
   { id: 'toc', label: 'Table of Contents', desc: 'Auto-updating chapter page list' },
-  { id: 'subsection', label: 'Subsection Dividers', desc: 'Chapter opener pages' },
-  { id: 'body', label: 'Main Body', desc: 'Photo spreads & story pages' },
+  { id: 'subsection', label: 'Chapter Titles', desc: 'Chapter opener pages' },
+  { id: 'body', label: 'Photo Pages', desc: 'Photo spreads & story pages' },
+  { id: 'colophon', label: 'Colophon / Gear & Notes', desc: 'Camera gear, route & paper notes' },
   { id: 'index', label: 'Index', desc: 'Closing dates, places, or photo index' },
 ];
 
@@ -1140,7 +1144,7 @@ export const CreationWizard: React.FC<CreationWizardProps> = ({
                 <div className="space-y-1">
                   <div className="text-xs font-semibold text-stone-700 flex items-center gap-1.5">
                     <Sparkles className="w-4 h-4 text-stone-400" />
-                    Auto-Populate Main Body Pages
+                    Auto-Populate Photo Pages
                     <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-stone-200 text-stone-600">
                       Coming Soon
                     </span>

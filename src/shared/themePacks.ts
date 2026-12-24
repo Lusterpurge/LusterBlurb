@@ -1,6 +1,13 @@
 import defaultPackJson from '../../assets/theme-packs/default-pack.json';
 
-export type TemplateFamilyId = 'modern' | 'rounded' | 'cute' | 'text-heavy' | 'no-text' | (string & {});
+export type TemplateFamilyId =
+  | 'basic'
+  | 'modern'
+  | 'rounded'
+  | 'cute'
+  | 'text-heavy'
+  | 'no-text'
+  | (string & {});
 
 export interface FontPack {
   id: string;
@@ -152,11 +159,23 @@ export function resolveBookTheme(
   const fontPack = fonts.find((f) => f.id === sel.fontPackId) ?? fonts[0];
   const palette = palettes.find((c) => c.id === sel.colorPaletteId) ?? palettes[0];
   const family = families.find((t) => t.id === sel.templateFamilyId) ?? families[0];
+  const resolvedStyleId = sel.templateFamilyId || 'basic';
+
+  const defaultBorderWidthIn =
+    resolvedStyleId === 'basic'
+      ? 0
+      : resolvedStyleId === 'modern'
+      ? 0.1
+      : family.defaultBorderWidthIn;
+  const defaultCornerRadiusIn =
+    resolvedStyleId === 'basic' || resolvedStyleId === 'modern'
+      ? 0
+      : family.defaultCornerRadiusIn;
 
   return {
     fontPackId: fontPack.id,
     colorPaletteId: palette.id,
-    templateFamilyId: family.id,
+    templateFamilyId: resolvedStyleId,
     headingFont: sel.customFonts?.headingFont || fontPack.headingFont,
     bodyFont: sel.customFonts?.bodyFont || fontPack.bodyFont,
     captionFont: sel.customFonts?.captionFont || fontPack.captionFont,
@@ -167,8 +186,8 @@ export function resolveBookTheme(
     textMuted: sel.customColors?.textMuted || palette.textMuted,
     accent: sel.customColors?.accent || palette.accent,
     borderDefault: sel.customColors?.borderDefault || palette.borderDefault,
-    defaultCornerRadiusIn: family.defaultCornerRadiusIn,
-    defaultBorderWidthIn: family.defaultBorderWidthIn,
+    defaultCornerRadiusIn,
+    defaultBorderWidthIn,
     defaultIncludeCaptions: family.defaultIncludeCaptions,
     recommendedTemplateIds: family.recommendedTemplateIds,
   };

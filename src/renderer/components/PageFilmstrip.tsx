@@ -1,13 +1,39 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, BookOpen, Copy, Trash2, MoreVertical } from 'lucide-react';
+import {
+  Plus,
+  BookOpen,
+  Copy,
+  Trash2,
+  MoreVertical,
+  LayoutGrid,
+  ArrowLeftRight,
+} from 'lucide-react';
 import type { BookPage, PhotoAsset } from '../uiTypes';
 import { BLURB_FORMATS, buildSpreads } from '../lib/blurbSpecs';
-import { BOOK_THEMES } from '../lib/themesAndTemplates';
+import { resolvePageSectionContexts } from '../lib/chapterSections';
+import { computeDeletePlan } from '../lib/pageDeletion';
+import { getEffectiveBookTheme } from '../lib/themesAndTemplates';
 import { useBookStore } from '../store/bookStore';
 
 const SPREAD_OVERSCAN = 10; // Generous overscan left & right so scrolling across 200+ pages stays smooth
 
-export const PageFilmstrip: React.FC = () => {
+interface PageFilmstripProps {
+  onOpenOrganizePages?: () => void;
+}
+
+interface PendingDeleteConfirm {
+  kind: 'page' | 'spread';
+  basePageIds: string[];
+}
+
+interface DraggedSpreadPage {
+  spreadIndex: number;
+  side: 'left' | 'right';
+  leftPageId: string;
+  rightPageId: string;
+}
+
+export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePages }) => {
   const activeBook = useBookStore((s) => s.activeBook);
   const activeSpreadIndex = useBookStore((s) => s.activeSpreadIndex);
   const activePageId = useBookStore((s) => s.activePageId);
@@ -16,12 +42,17 @@ export const PageFilmstrip: React.FC = () => {
   const addSpread = useBookStore((s) => s.addSpread);
   const duplicatePage = useBookStore((s) => s.duplicatePage);
   const duplicateSpread = useBookStore((s) => s.duplicateSpread);
-  const deletePage = useBookStore((s) => s.deletePage);
-  const deleteSpread = useBookStore((s) => s.deleteSpread);
+  const deletePages = useBookStore((s) => s.deletePages);
+  const swapSpreadPages = useBookStore((s) => s.swapSpreadPages);
 
   const [pageActionMode, setPageActionMode] = useState<'add' | 'duplicate' | 'delete'>('add');
   const [pageActionTarget, setPageActionTarget] = useState<'page' | 'spread'>('page');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<PendingDeleteConfirm | null>(null);
+  const [includeAllBlankOnDelete, setIncludeAllBlankOnDelete] = useState(false);
+  const [draggedPage, setDraggedPage] = useState<DraggedSpreadPage | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ spreadIndex: number; side: 'left' | 'right' } | null>(null);
+
   const stripRef = useRef<HTMLDivElement>(null);
   const didInitialCenterRef = useRef(false);
   const [scrollLeft, setScrollLeft] = useState(0);
@@ -42,6 +73,11 @@ export const PageFilmstrip: React.FC = () => {
     [activeBook]
   );
 
+  const sectionContextsById = useMemo(() => {
+    if (!activeBook) return new Map<string, ReturnType<typeof resolvePageSectionContexts>[number]>();
+    return new Map(resolvePageSectionContexts(activeBook.pages).map((ctx) => [ctx.pageId, ctx]));
+  }, [activeBook]);
+
   const photoMap = useMemo(
     () =>
       new Map<string, PhotoAsset>(
@@ -50,12 +86,15 @@ export const PageFilmstrip: React.FC = () => {
     [activeBook]
   );
 
+  const showOrganizeInStrip = Boolean(onOpenOrganizePages);
+
   const formatForScroll = activeBook ? BLURB_FORMATS[activeBook.formatId] : null;
+  const thumbH = 60;
   const itemPitchForScroll = formatForScroll
-    ? Math.round((formatForScroll.trimWidthIn / formatForScroll.trimHeightIn) * 54) * 2 + 28
+    ? Math.round((formatForScroll.trimWidthIn / formatForScroll.trimHeightIn) * thumbH) * 2 + 28
     : 164;
 
-  // Automatically center the active spread in the bottom filmstrip (including when returning from Finalizing)
+  // Automatically center the active spread in the bottom filmstrip
   useEffect(() => {
     const el = stripRef.current;
     if (!el || spreads.length === 0) return;
@@ -76,10 +115,9 @@ export const PageFilmstrip: React.FC = () => {
   if (!activeBook) return null;
 
   const format = BLURB_FORMATS[activeBook.formatId];
-  const theme = BOOK_THEMES[activeBook.themeId];
-  const thumbH = 54;
+  const theme = getEffectiveBookTheme(activeBook);
   const thumbW = Math.round((format.trimWidthIn / format.trimHeightIn) * thumbH);
-  const itemPitchPx = thumbW * 2 + 28; // Spread card width + gap
+  const itemPitchPx = thumbW * 2 + 28;
 
   // Horizontal overscanned windowing for 200+ page books
   const useWindowing = spreads.length > 30;
@@ -94,7 +132,16 @@ export const PageFilmstrip: React.FC = () => {
   const leftSpacerPx = startIdx * itemPitchPx;
   const rightSpacerPx = Math.max(0, (spreads.length - endIdx) * itemPitchPx);
 
-  const renderMiniPage = (page: BookPage | null) => {
+  const renderMiniPage = (
+    page: BookPage | null,
+    swapProps?: {
+      spreadIndex: number;
+      side: 'left' | 'right';
+      leftPageId: string;
+      rightPageId: string;
+      pageNumber: number | null;
+    }
+  ) => {
     if (!page) {
       return (
         <div
@@ -104,8 +151,90 @@ export const PageFilmstrip: React.FC = () => {
       );
     }
 
+    const isSwappable = Boolean(swapProps);
+    const isDropOver =
+      Boolean(swapProps) &&
+      dropTarget?.spreadIndex === swapProps!.spreadIndex &&
+      dropTarget?.side === swapProps!.side &&
+      draggedPage?.spreadIndex === swapProps!.spreadIndex &&
+      draggedPage?.side !== swapProps!.side;
+    const isDraggingThis =
+      Boolean(swapProps) &&
+      draggedPage?.spreadIndex === swapProps!.spreadIndex &&
+      draggedPage?.side === swapProps!.side;
+
     return (
       <div
+        data-testid={`filmstrip-page-${page.id}`}
+        draggable={isSwappable}
+        title={
+          isSwappable
+            ? `Page ${swapProps!.pageNumber} — drag to the opposite side to swap pages`
+            : undefined
+        }
+        onDragStart={
+          swapProps
+            ? (e) => {
+                e.stopPropagation();
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('application/x-booksmith-spread-swap', page.id);
+                setDraggedPage({
+                  spreadIndex: swapProps.spreadIndex,
+                  side: swapProps.side,
+                  leftPageId: swapProps.leftPageId,
+                  rightPageId: swapProps.rightPageId,
+                });
+              }
+            : undefined
+        }
+        onDragOver={
+          swapProps
+            ? (e) => {
+                if (
+                  draggedPage &&
+                  draggedPage.spreadIndex === swapProps.spreadIndex &&
+                  draggedPage.side !== swapProps.side
+                ) {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  setDropTarget({ spreadIndex: swapProps.spreadIndex, side: swapProps.side });
+                }
+              }
+            : undefined
+        }
+        onDragLeave={
+          swapProps
+            ? () => {
+                if (
+                  dropTarget?.spreadIndex === swapProps.spreadIndex &&
+                  dropTarget?.side === swapProps.side
+                ) {
+                  setDropTarget(null);
+                }
+              }
+            : undefined
+        }
+        onDrop={
+          swapProps
+            ? (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (
+                  draggedPage &&
+                  draggedPage.spreadIndex === swapProps.spreadIndex &&
+                  draggedPage.side !== swapProps.side
+                ) {
+                  swapSpreadPages(swapProps.leftPageId, swapProps.rightPageId);
+                }
+                setDraggedPage(null);
+                setDropTarget(null);
+              }
+            : undefined
+        }
+        onDragEnd={() => {
+          setDraggedPage(null);
+          setDropTarget(null);
+        }}
         style={{
           width: thumbW,
           height: thumbH,
@@ -114,7 +243,13 @@ export const PageFilmstrip: React.FC = () => {
               ? page.background.color || theme.pageBg
               : theme.pageBg,
         }}
-        className="relative overflow-hidden border border-stone-300/70"
+        className={`relative overflow-hidden border transition-all ${
+          isDropOver
+            ? 'border-amber-600 ring-2 ring-amber-500 ring-inset z-10'
+            : 'border-stone-300/70'
+        } ${isDraggingThis ? 'opacity-45' : ''} ${
+          isSwappable ? 'cursor-grab active:cursor-grabbing' : ''
+        }`}
       >
         {page.elements.map((el) => {
           const style: React.CSSProperties = {
@@ -126,7 +261,7 @@ export const PageFilmstrip: React.FC = () => {
           if (el.type === 'photo') {
             const asset = el.photoId ? photoMap.get(el.photoId) : null;
             return (
-              <div key={el.id} style={style} className="absolute overflow-hidden bg-stone-200">
+              <div key={el.id} style={style} className="absolute overflow-hidden bg-stone-200 pointer-events-none">
                 {asset && (
                   <img
                     src={asset.thumbnailSrc}
@@ -134,6 +269,7 @@ export const PageFilmstrip: React.FC = () => {
                     loading="lazy"
                     decoding="async"
                     referrerPolicy="no-referrer"
+                    draggable={false}
                     className="w-full h-full object-cover"
                   />
                 )}
@@ -144,10 +280,18 @@ export const PageFilmstrip: React.FC = () => {
             <div
               key={el.id}
               style={style}
-              className="absolute bg-stone-400/35 rounded-[1px]"
+              className="absolute bg-stone-400/35 rounded-[1px] pointer-events-none"
             />
           );
         })}
+
+        {isDropOver && (
+          <div className="absolute inset-0 bg-amber-500/20 flex items-center justify-center pointer-events-none">
+            <span className="p-1 rounded-full bg-amber-700 text-white shadow-xs">
+              <ArrowLeftRight className="w-3 h-3" />
+            </span>
+          </div>
+        )}
       </div>
     );
   };
@@ -155,7 +299,7 @@ export const PageFilmstrip: React.FC = () => {
   return (
     <nav
       aria-label="Page Filmstrip"
-      className="h-28 shrink-0 bg-white border-t border-stone-200 px-4 flex items-center gap-3 relative"
+      className="h-32 shrink-0 bg-white border-t border-stone-200 px-4 flex items-center gap-3 relative"
     >
       <div
         ref={stripRef}
@@ -221,14 +365,19 @@ export const PageFilmstrip: React.FC = () => {
               ? `Page ${spread.leftPageNumber}`
               : `${spread.leftPageNumber}–${spread.rightPageNumber}`;
 
+          const leftCtx = spread.leftPage ? sectionContextsById.get(spread.leftPage.id) : null;
+          const rightCtx = spread.rightPage ? sectionContextsById.get(spread.rightPage.id) : null;
+
           const sectionBadge =
-            spread.leftPage?.section === 'subsection' || spread.rightPage?.section === 'subsection'
-              ? 'Subsection'
+            spread.leftPage?.section === 'subsection'
+              ? leftCtx?.chapterTitle || 'Chapter'
+              : spread.rightPage?.section === 'subsection'
+              ? rightCtx?.chapterTitle || 'Chapter'
               : spread.leftPage?.section === 'toc' || spread.rightPage?.section === 'toc'
               ? 'TOC'
               : spread.rightPage?.section === 'copyright'
               ? 'Copyright'
-              : null;
+              : leftCtx?.chapterTitle || rightCtx?.chapterTitle || null;
 
           const spannedOnThisSpread =
             spread.kind === 'spread' && spread.leftPage && spread.rightPage
@@ -242,11 +391,23 @@ export const PageFilmstrip: React.FC = () => {
             ? photoMap.get(spannedOnThisSpread.photoId)
             : null;
 
+          const isTwoPageSpread =
+            spread.kind === 'spread' && Boolean(spread.leftPage) && Boolean(spread.rightPage);
+
           return (
-            <button
+            <div
               key={`spread-${spread.index}`}
-              type="button"
+              role="button"
+              tabIndex={0}
+              aria-label={`Select spread ${label}`}
+              data-testid={`filmstrip-spread-${spread.index}`}
               onClick={() => setActiveSpread(spread.index)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setActiveSpread(spread.index);
+                }
+              }}
               className={`shrink-0 flex flex-col items-center gap-1 p-1.5 rounded-lg transition-colors cursor-pointer ${
                 isActive
                   ? 'bg-amber-50 ring-2 ring-amber-600'
@@ -254,8 +415,30 @@ export const PageFilmstrip: React.FC = () => {
               }`}
             >
               <div className="relative flex shadow-xs rounded-[2px] overflow-hidden">
-                {renderMiniPage(spread.leftPage)}
-                {renderMiniPage(spread.rightPage)}
+                {renderMiniPage(
+                  spread.leftPage,
+                  isTwoPageSpread && spread.leftPage && spread.rightPage
+                    ? {
+                        spreadIndex: spread.index,
+                        side: 'left',
+                        leftPageId: spread.leftPage.id,
+                        rightPageId: spread.rightPage.id,
+                        pageNumber: spread.leftPageNumber,
+                      }
+                    : undefined
+                )}
+                {renderMiniPage(
+                  spread.rightPage,
+                  isTwoPageSpread && spread.leftPage && spread.rightPage
+                    ? {
+                        spreadIndex: spread.index,
+                        side: 'right',
+                        leftPageId: spread.leftPage.id,
+                        rightPageId: spread.rightPage.id,
+                        pageNumber: spread.rightPageNumber,
+                      }
+                    : undefined
+                )}
                 {spannedPhoto && (
                   <img
                     src={spannedPhoto.thumbnailSrc}
@@ -263,21 +446,22 @@ export const PageFilmstrip: React.FC = () => {
                     loading="lazy"
                     decoding="async"
                     referrerPolicy="no-referrer"
-                    className="absolute inset-0 w-full h-full object-cover opacity-95"
+                    draggable={false}
+                    className="absolute inset-0 w-full h-full object-cover opacity-95 pointer-events-none"
                   />
                 )}
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 max-w-[152px]">
                 <span className="text-[11px] font-medium text-stone-700 font-mono-tabular whitespace-nowrap">
                   {label}
                 </span>
                 {sectionBadge && (
-                  <span className="text-[9px] font-semibold px-1 py-0.2 rounded bg-stone-200 text-stone-700">
+                  <span className="text-[9px] font-semibold px-1 py-0.2 rounded bg-stone-200 text-stone-700 truncate max-w-[74px]">
                     {sectionBadge}
                   </span>
                 )}
               </div>
-            </button>
+            </div>
           );
         })}
 
@@ -286,7 +470,7 @@ export const PageFilmstrip: React.FC = () => {
         )}
       </div>
 
-      {/* Vertical [Add | Dup | Del] [Page | Spread] + Execute Button */}
+      {/* Right-Edge Stacked Controls: Organize Pages (when in Filmstrip mode) + Page/Spread Action Split Button */}
       {(() => {
         const curSpread = spreads.find((s) => s.index === activeSpreadIndex);
         const isCover = !curSpread || curSpread.kind === 'cover';
@@ -306,7 +490,12 @@ export const PageFilmstrip: React.FC = () => {
             if (pageActionTarget === 'page') {
               addPage('body', activePageId ?? undefined, true);
             } else {
-              addSpread(activePageId ?? undefined);
+              // Always append new spread AFTER the active spread (never split between its left & right pages)
+              const afterSpreadPageId =
+                curSpread && curSpread.kind !== 'cover'
+                  ? curSpread.rightPage?.id ?? curSpread.leftPage?.id ?? undefined
+                  : undefined;
+              addSpread(afterSpreadPageId);
             }
           } else if (pageActionMode === 'duplicate') {
             if (pageActionTarget === 'page' && activePageId) {
@@ -316,9 +505,22 @@ export const PageFilmstrip: React.FC = () => {
             }
           } else if (pageActionMode === 'delete') {
             if (pageActionTarget === 'page' && activePageId) {
-              deletePage(activePageId);
+              setIncludeAllBlankOnDelete(false);
+              setPendingDelete({
+                kind: 'page',
+                basePageIds: [activePageId],
+              });
             } else if (curSpread && curSpread.kind !== 'cover') {
-              deleteSpread(curSpread.leftPage?.id ?? null, curSpread.rightPage?.id ?? null);
+              const ids = [curSpread.leftPage?.id, curSpread.rightPage?.id].filter(
+                (id): id is string => Boolean(id)
+              );
+              if (ids.length > 0) {
+                setIncludeAllBlankOnDelete(false);
+                setPendingDelete({
+                  kind: 'spread',
+                  basePageIds: ids,
+                });
+              }
             }
           }
         };
@@ -338,15 +540,26 @@ export const PageFilmstrip: React.FC = () => {
             : `Delete ${pageActionTarget === 'page' ? 'Page' : 'Spread'}`;
 
         return (
-          <div className="relative shrink-0 flex items-center pl-2 border-l border-stone-200">
+          <div className="relative shrink-0 flex flex-col justify-center gap-1.5 pl-3 border-l border-stone-200">
+            {showOrganizeInStrip && onOpenOrganizePages && (
+              <button
+                type="button"
+                onClick={onOpenOrganizePages}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 text-stone-700 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-stone-500" />
+                Organize Pages
+              </button>
+            )}
+
             <div className="inline-flex items-stretch rounded-xl overflow-hidden shadow-xs">
-              {/* Primary Action Button (updates dynamically with popup selection) */}
+              {/* Primary Action Button */}
               <button
                 type="button"
                 disabled={!canExecute}
                 onClick={handleExecute}
                 title={actionLabel}
-                className={`inline-flex items-center gap-1.5 px-3 py-2.5 border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed rounded-l-xl ${
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed rounded-l-xl ${
                   pageActionMode === 'delete'
                     ? 'border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700'
                     : 'border-amber-400 bg-amber-50/80 hover:bg-amber-100 text-amber-900'
@@ -457,6 +670,92 @@ export const PageFilmstrip: React.FC = () => {
                 </div>
               </>
             )}
+          </div>
+        );
+      })()}
+
+      {/* Delete Page / Spread Confirmation Dialog */}
+      {pendingDelete && (() => {
+        const plan = computeDeletePlan(
+          activeBook.pages,
+          activeBook.spannedPhotos,
+          pendingDelete.basePageIds,
+          includeAllBlankOnDelete
+        );
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-delete-page-title"
+            className="fixed inset-0 z-50 bg-stone-900/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          >
+            <div className="bg-white rounded-2xl border border-stone-200 shadow-2xl max-w-sm w-full p-5 space-y-4">
+              <div className="space-y-1">
+                <h3
+                  id="confirm-delete-page-title"
+                  className="font-display text-lg font-semibold text-stone-900"
+                >
+                  {plan.title}
+                </h3>
+                <p className="text-xs text-stone-600 leading-relaxed">
+                  This removes{' '}
+                  {plan.pageIdsToDelete.length === 1
+                    ? '1 page'
+                    : `${plan.pageIdsToDelete.length} pages`}{' '}
+                  from your book. You can restore anytime with Undo (Ctrl+Z).
+                </p>
+              </div>
+
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-stone-200 bg-stone-50/80 hover:bg-stone-100/70 transition-colors cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeAllBlankOnDelete}
+                  onChange={(e) => setIncludeAllBlankOnDelete(e.target.checked)}
+                  className="mt-0.5 rounded border-stone-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-stone-800">
+                    Delete all blank pages
+                    <span className="ml-1.5 font-mono-tabular text-[11px] text-stone-500">
+                      ({plan.allBlankPageIds.length} blank)
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-stone-500 leading-snug mt-0.5">
+                    Includes pages with no placed photos or text.
+                    {plan.clampedByMinPages && (
+                      <span className="block text-amber-800 mt-0.5">
+                        At least 2 interior pages must remain in the book.
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingDelete(null);
+                    setIncludeAllBlankOnDelete(false);
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 text-xs font-medium text-stone-700 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={plan.pageIdsToDelete.length === 0}
+                  onClick={() => {
+                    deletePages(plan.pageIdsToDelete);
+                    setPendingDelete(null);
+                    setIncludeAllBlankOnDelete(false);
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
           </div>
         );
       })()}

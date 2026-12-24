@@ -9,8 +9,15 @@ import {
   Sparkles,
   Info,
 } from 'lucide-react';
-import { APP_CODENAME, APP_NAME, APP_VERSION, COMPANY_NAME } from '@shared/version';
+import {
+  APP_CODENAME,
+  APP_NAME,
+  APP_VERSION,
+  COMPANY_NAME,
+  formatDisplayVersion,
+} from '@shared/version';
 import { lusterClient, UpdateCheckResult } from '../client/lusterClient';
+import { useDevMode } from '../lib/devMode';
 
 interface AboutModalProps {
   onClose: () => void;
@@ -20,6 +27,18 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
   const [showMacGuide, setShowMacGuide] = useState(false);
+  const [devMode, setDevMode] = useDevMode();
+  const [versionTapCount, setVersionTapCount] = useState(0);
+
+  const handleVersionTap = () => {
+    const next = versionTapCount + 1;
+    if (next >= 5) {
+      setDevMode(!devMode);
+      setVersionTapCount(0);
+    } else {
+      setVersionTapCount(next);
+    }
+  };
 
   const handleCheckUpdates = async () => {
     setChecking(true);
@@ -76,10 +95,34 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
         <div className="p-6 space-y-5">
           <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200">
             <span className="text-xs font-medium text-stone-600">Installed Version</span>
-            <span className="text-xs font-mono-tabular font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
-              v{APP_VERSION}
-            </span>
+            <button
+              type="button"
+              onClick={handleVersionTap}
+              className="text-xs font-mono-tabular font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 cursor-default select-none"
+            >
+              v{formatDisplayVersion(APP_VERSION, devMode)}
+            </button>
           </div>
+
+          {devMode && (
+            <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl border-2 border-dotted border-orange-500 bg-orange-50/90 text-xs text-orange-950">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-orange-500 text-white font-bold tracking-wider shrink-0">
+                  DEV
+                </span>
+                <span className="truncate">
+                  Developer Mode active <span className="text-orange-700/80">(Alt+Shift+D)</span>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDevMode(false)}
+                className="px-2 py-1 rounded-md bg-white border border-orange-300 text-[11px] font-medium text-orange-900 hover:bg-orange-100 transition-colors cursor-pointer shrink-0"
+              >
+                Hide DEV UI
+              </button>
+            </div>
+          )}
 
           <p className="text-xs text-stone-600 leading-relaxed">
             A calm, cross-platform desktop photo book studio inspired by Blurb&apos;s classic

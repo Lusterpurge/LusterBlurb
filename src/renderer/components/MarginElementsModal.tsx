@@ -20,8 +20,11 @@ import type {
 } from '../uiTypes';
 import { FLOURISH_LIBRARY, MARGIN_POSITIONS } from '../lib/editingHelpers';
 import { SECTION_LABELS } from '../lib/blurbSpecs';
-import { getSpreadPageIdsForPage } from '../lib/pageMirroring';
-import { BOOK_THEMES } from '../lib/themesAndTemplates';
+import {
+  getMatchingPageIdsForScope,
+  resolvePageSectionContext,
+} from '../lib/chapterSections';
+import { getEffectiveBookTheme } from '../lib/themesAndTemplates';
 import { ColorSwatchPicker } from './ColorSwatchPicker';
 
 interface MarginElementsModalProps {
@@ -49,19 +52,17 @@ export const MarginElementsModal: React.FC<MarginElementsModalProps> = ({
   const [selectedPos, setSelectedPos] = useState<MarginPosition>('bottom-center');
   const [scope, setScope] = useState<ApplyScope>('page');
 
-  const theme = activeBook ? BOOK_THEMES[activeBook.themeId] : null;
+  const theme = activeBook ? getEffectiveBookTheme(activeBook) : null;
   const activeSlot: MarginSlotConfig = slots[selectedPos] ?? DEFAULT_SLOT;
+
+  const sectionCtx = useMemo(
+    () => (activeBook && page ? resolvePageSectionContext(activeBook.pages, page.id) : null),
+    [activeBook, page]
+  );
 
   const affectedCount = useMemo(() => {
     if (!activeBook || !page) return 0;
-    if (scope === 'book') return activeBook.pages.length;
-    if (scope === 'section') {
-      return activeBook.pages.filter((p) => p.section === page.section).length;
-    }
-    if (scope === 'spread') {
-      return getSpreadPageIdsForPage(activeBook.pages, page.id).size;
-    }
-    return 1;
+    return getMatchingPageIdsForScope(activeBook.pages, page.id, scope).size;
   }, [activeBook, page, scope]);
 
   if (!activeBook || !page) return null;
@@ -364,20 +365,30 @@ export const MarginElementsModal: React.FC<MarginElementsModalProps> = ({
               <div className="text-[11px] font-semibold text-amber-900 uppercase tracking-wider mb-1.5">
                 Apply Margin Setup To
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 {(
                   [
-                    { id: 'page', label: 'This Page' },
-                    { id: 'spread', label: 'This Spread' },
-                    { id: 'section', label: SECTION_LABELS[page.section] },
-                    { id: 'book', label: 'Entire Book' },
-                  ] as const
+                    { id: 'page' as ApplyScope, label: 'This Page' },
+                    { id: 'spread' as ApplyScope, label: 'This Spread' },
+                    ...(sectionCtx?.allowChapterTitlesApply
+                      ? [{ id: 'chapter-titles' as ApplyScope, label: 'All Chapter Title Pages' }]
+                      : []),
+                    ...(sectionCtx?.allowSectionApply !== false
+                      ? [
+                          {
+                            id: 'section' as ApplyScope,
+                            label: sectionCtx?.sectionScopeLabel ?? SECTION_LABELS[page.section],
+                          },
+                        ]
+                      : []),
+                    { id: 'book' as ApplyScope, label: 'Entire Book' },
+                  ]
                 ).map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
                     onClick={() => setScope(opt.id)}
-                    className={`px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors truncate ${
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors truncate ${
                       scope === opt.id
                         ? 'bg-amber-800 text-white border-amber-800'
                         : 'bg-white text-stone-700 border-stone-200 hover:border-amber-400'
@@ -415,8 +426,10 @@ export const MarginElementsModal: React.FC<MarginElementsModalProps> = ({
               ? 'Page'
               : scope === 'spread'
               ? 'Spread'
+              : scope === 'chapter-titles'
+              ? 'Chapter Title Pages'
               : scope === 'section'
-              ? SECTION_LABELS[page.section]
+              ? sectionCtx?.sectionScopeLabel ?? SECTION_LABELS[page.section]
               : 'Book'}
           </button>
         </div>
