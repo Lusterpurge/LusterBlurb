@@ -1,5 +1,14 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.4.6a] - 2026-12-24
+### Added & Changed
+- **Clean Empty Bookshelf on New Installs (`lusterClient.ts`, `LibraryHome.tsx`):**
+  - Fresh installs now open to an empty bookshelf instead of auto-seeding demo books into `Documents/PhotoBooks/`.
+- **On-Demand Showcase Sample Books (`showcaseSampleBooks.ts`, `bookStore.ts`, `LibraryHome.tsx`):**
+  - Added a **Load Sample Books (2)** button on the empty bookshelf (and a subtle **Load Sample Books** button in the shelf bar when not yet loaded) that creates two updated showcase books built from BookSmith's bundled photography and v0.4 design features:
+    - **Pacific Light (Horizontal `10×8` · Hardcover Dust Jacket · ProLine Uncoated):** Features Cover Designer Studio (*Pacific Highway*), ALL CAPS spine, Title Page, auto-updating Table of Contents, Modern bordered spreads, a 2-page full-bleed spanned panorama, and Colophon.
+    - **Kyoto & Stillness (Vertical `8×10` · Hardcover ImageWrap · ProLine Pearl):** Features Cover Designer Studio (*Kyoto Obi* wraparound band), ALL CAPS spine, Title Page, Dedication, Foreword, portrait gallery spreads, a 2-page spanned mist spread, and Colophon.
+
 ## [0.4.5a] - 2026-12-24
 ### Added & Improved
 - **Spine All-Caps Option & Descender-Safe Vertical Spine Rendering (`coverStudioEngine.ts`, `CoverDesignerStudioModal.tsx`, `InspectorPanel.tsx`, `CoverStudioFullWrapRenderer.tsx`, `SpreadCanvas.tsx`, `FinalizingWorkspace.tsx`, `pdfExporter.ts`):**

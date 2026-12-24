@@ -54,6 +54,7 @@ import {
   type SamplePackId,
   type SamplePhotoPackMeta,
 } from '../lib/samplePhotoLibrary';
+import { createShowcaseSampleBooks } from '../lib/showcaseSampleBooks';
 
 const STORAGE_KEY = 'lusterblurb_books_v1';
 
@@ -74,7 +75,7 @@ const defaultStrips = () => ({
   siderText: '',
 });
 
-function createDemoBookPacificLight(): BookProject {
+export function createDemoBookPacificLight(): BookProject {
   const theme = BOOK_THEMES['modern-gallery'];
   const w = BLURB_FORMATS['10x8'].trimWidthIn;
   const h = BLURB_FORMATS['10x8'].trimHeightIn;
@@ -745,7 +746,7 @@ function createDemoBookPacificLight(): BookProject {
   };
 }
 
-function createDemoBookKitchenTable(): BookProject {
+export function createDemoBookKitchenTable(): BookProject {
   const theme = BOOK_THEMES['warm-heirloom'];
   const w = BLURB_FORMATS['8x10'].trimWidthIn;
   const h = BLURB_FORMATS['8x10'].trimHeightIn;
@@ -1219,22 +1220,16 @@ function readAllBooks(): BookProject[] {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as BookProject[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
+      if (Array.isArray(parsed)) {
         sessionBooksCache = parsed;
         return parsed;
       }
     }
   } catch {
-    // Fall back to fresh seeded demo books if storage is unavailable
+    // Fall back to empty shelf if storage is unavailable
   }
-  const seeded = [createDemoBookPacificLight(), createDemoBookKitchenTable()];
-  sessionBooksCache = seeded;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
-  } catch {
-    // Ignore quota errors
-  }
-  return seeded;
+  sessionBooksCache = [];
+  return [];
 }
 
 function writeAllBooks(books: BookProject[]): void {
@@ -1782,28 +1777,52 @@ export const lusterClient = {
 
   async listBooks(): Promise<BookSummary[]> {
     const bridge = getDesktopBridge();
-    if (bridge?.listBookSummaries && bridge.saveRawBook) {
+    if (bridge?.listBookSummaries) {
       const summaries = await bridge.listBookSummaries();
-      if (summaries.length === 0) {
-        const seeded = [createDemoBookPacificLight(), createDemoBookKitchenTable()];
-        for (const book of seeded) {
-          await bridge.saveRawBook(
-            book.id,
-            book.title,
-            book as unknown as Record<string, unknown>,
-            true
-          );
-        }
-        return seeded
-          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-          .map(toSummary);
-      }
       return summaries.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
     }
 
     return readAllBooks()
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map(toSummary);
+  },
+
+  async loadSampleBooks(): Promise<{ addedCount: number; books: BookSummary[] }> {
+    const samples = createShowcaseSampleBooks();
+    const bridge = getDesktopBridge();
+
+    if (bridge?.listBookSummaries && bridge.saveRawBook) {
+      const existing = await bridge.listBookSummaries();
+      const existingIds = new Set(existing.map((b) => b.id));
+      let addedCount = 0;
+      for (const sample of samples) {
+        if (existingIds.has(sample.id)) continue;
+        await bridge.saveRawBook(
+          sample.id,
+          sample.title,
+          sample as unknown as Record<string, unknown>,
+          true
+        );
+        addedCount += 1;
+      }
+      const updated = await bridge.listBookSummaries();
+      return {
+        addedCount,
+        books: updated.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')),
+      };
+    }
+
+    const current = readAllBooks();
+    const existingIds = new Set(current.map((b) => b.id));
+    const toAdd = samples.filter((s) => !existingIds.has(s.id));
+    if (toAdd.length > 0) {
+      writeAllBooks([...toAdd, ...current]);
+    }
+    const nextAll = readAllBooks();
+    return {
+      addedCount: toAdd.length,
+      books: nextAll.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(toSummary),
+    };
   },
 
   async loadBook(bookId: string): Promise<BookProject | null> {

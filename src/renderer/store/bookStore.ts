@@ -185,6 +185,7 @@ interface BookStudioState {
 
   // Lifecycle & Library actions
   loadLibrary: () => Promise<void>;
+  loadSampleBooks: () => Promise<number>;
   startNewBookSetup: () => void;
   resumeSetupDraft: (bookId: string) => Promise<void>;
   autosaveSetupDraft: (draft: BookProject) => Promise<void>;
@@ -480,6 +481,12 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     set({ loadingLibrary: true });
     const books = await lusterClient.listBooks();
     set({ books, loadingLibrary: false });
+  },
+
+  loadSampleBooks: async () => {
+    const { addedCount, books } = await lusterClient.loadSampleBooks();
+    set({ books });
+    return addedCount;
   },
 
   startNewBookSetup: () => {

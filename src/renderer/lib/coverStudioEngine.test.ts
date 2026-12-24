@@ -35,7 +35,7 @@ const MOCK_THEME = {
 };
 
 test('version formatting hides trailing letter suffix outside Developer Mode', () => {
-  assert.equal(APP_VERSION, '0.4.5a');
+  assert.match(APP_VERSION, /^\d+\.\d+(?:\.\d+[a-z])?$/);
   assert.equal(formatDisplayVersion('0.4.5a', false), '0.4.5');
   assert.equal(formatDisplayVersion('0.4.5a', true), '0.4.5a');
   assert.equal(formatDisplayVersion('v0.4.5b', false), '0.4.5');

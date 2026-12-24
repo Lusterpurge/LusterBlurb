@@ -13,12 +13,14 @@ import {
   X,
   RefreshCw,
   FileEdit,
+  Sparkles,
 } from 'lucide-react';
 import { useBookStore } from '../store/bookStore';
 import { lusterClient } from '../client/lusterClient';
 import { BLURB_FORMATS, COVER_TYPE_LABELS } from '../lib/blurbSpecs';
 import { getEffectiveBookTheme } from '../lib/themesAndTemplates';
 import { pickRandomTipIndex, STUDIO_TIPS } from '../lib/studioTips';
+import { SAMPLE_BOOK_IDS } from '../lib/showcaseSampleBooks';
 import {
   buildDevBooksList,
   DEV_BOOK_COUNT_OPTIONS,
@@ -57,11 +59,13 @@ export const LibraryHome: React.FC = () => {
   const deleteBook = useBookStore((s) => s.deleteBook);
   const importBookFile = useBookStore((s) => s.importBookFile);
   const startNewBookSetup = useBookStore((s) => s.startNewBookSetup);
+  const loadSampleBooks = useBookStore((s) => s.loadSampleBooks);
 
   const [aboutOpen, setAboutOpen] = useState(false);
   const [versionsTarget, setVersionsTarget] = useState<{ id: string; title: string } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [folderMessage, setFolderMessage] = useState<string | null>(null);
+  const [loadingSamples, setLoadingSamples] = useState(false);
   const [tipDismissed, setTipDismissed] = useState(false);
   const [tipIndex, setTipIndex] = useState<number>(() => pickRandomTipIndex());
   const [devMode] = useDevMode();
@@ -95,6 +99,27 @@ export const LibraryHome: React.FC = () => {
     const ok = await importBookFile(file);
     if (!ok) {
       setFolderMessage('Please select a valid BookSmith project file (.json).');
+    }
+  };
+
+  const hasAllSampleBooks =
+    books.some((b) => b.id === SAMPLE_BOOK_IDS.horizontal) &&
+    books.some((b) => b.id === SAMPLE_BOOK_IDS.vertical);
+
+  const handleLoadSampleBooks = async () => {
+    setLoadingSamples(true);
+    setFolderMessage(null);
+    try {
+      const added = await loadSampleBooks();
+      if (added > 0) {
+        setFolderMessage(
+          `Loaded ${added} sample ${added === 1 ? 'book' : 'books'} (Horizontal 10×8 & Vertical 8×10) with built-in photography.`
+        );
+      } else {
+        setFolderMessage('Both sample books are already on your bookshelf.');
+      }
+    } finally {
+      setLoadingSamples(false);
     }
   };
 
@@ -194,6 +219,18 @@ export const LibraryHome: React.FC = () => {
                 </select>
               </label>
             )}
+            {!hasAllSampleBooks && books.length > 0 && (
+              <button
+                type="button"
+                disabled={loadingSamples}
+                onClick={() => void handleLoadSampleBooks()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-stone-700 text-[11px] font-sans font-medium disabled:opacity-50 transition-colors cursor-pointer"
+                title="Load 2 example books (Horizontal 10×8 and Vertical 8×10)"
+              >
+                <Sparkles className="w-3 h-3 text-amber-700" />
+                {loadingSamples ? 'Loading…' : 'Load Sample Books'}
+              </button>
+            )}
             <span>{displayedBooks.length} {displayedBooks.length === 1 ? 'book' : 'books'} on shelf</span>
           </div>
         </div>
@@ -252,17 +289,28 @@ export const LibraryHome: React.FC = () => {
             <h2 className="font-display text-xl font-semibold text-stone-900">
               Your bookshelf is ready
             </h2>
-            <p className="text-sm text-stone-600 mt-2 mb-6">
-              Start a new Blurb photo book or open an existing project folder to begin designing spreads.
+            <p className="text-sm text-stone-600 mt-2 mb-6 leading-relaxed">
+              Start a new Blurb photo book, open an existing project folder, or load 2 sample books (one horizontal 10×8 and one vertical 8×10) to explore what BookSmith can build.
             </p>
-            <button
-              type="button"
-              onClick={startNewBookSetup}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-medium transition-colors cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Create New Book
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={startNewBookSetup}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-medium transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Create New Book
+              </button>
+              <button
+                type="button"
+                disabled={loadingSamples}
+                onClick={() => void handleLoadSampleBooks()}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-50 text-stone-800 text-sm font-medium transition-colors cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4 text-amber-700" />
+                {loadingSamples ? 'Loading Samples…' : 'Load Sample Books (2)'}
+              </button>
+            </div>
           </div>
         ) : (
           <section
