@@ -99,8 +99,10 @@ describe('.booksmith Format, Relative Paths & Manual Save / Temp Autosave Split'
     // Loading dynamically points luster-media:// to the current folderPath
     const loaded = await queue.loadBookSafe('book-port-1');
     const loadedPhoto = (loaded!.project.photos as Array<{ src: string }>)[0];
-    expect(loadedPhoto.src).toContain(encodeURIComponent(saved.folderPath));
-    expect(loadedPhoto.src).toContain('photos%2Fph_1.jpg');
+    const parsedUrl = new URL(loadedPhoto.src);
+    expect(parsedUrl.protocol).toBe('luster-media:');
+    expect(parsedUrl.searchParams.get('book')).toBe(saved.folderPath);
+    expect(parsedUrl.searchParams.get('file')).toBe('photos/ph_1.jpg');
 
     // Relinking to a different photo library folder works cleanly
     const relinked = await queue.relinkPhotoLibrary('book-port-1', 'D:\\External\\KyotoPhotos');

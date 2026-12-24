@@ -1,5 +1,10 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.4.9t] - 2026-12-24
+### Fixed
+- **Windows CI Temp Path URL-Encoding Test Fix (`tests/manualSaveRecovery.test.ts`, `tests/versionHistory.test.ts`):**
+  - Parsed `luster-media://` URLs via `new URL(src).searchParams.get('book')` instead of string-matching `encodeURIComponent()`, fixing false test failures on Windows runners whose `TEMP` path contains `RUNNER~1` (`~` vs `%7E`).
+
 ## [0.4.8u] - 2026-12-24
 ### Documentation
 - **Windows & macOS End-User Install Guide (`README.md`):**

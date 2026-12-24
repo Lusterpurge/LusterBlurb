@@ -230,7 +230,9 @@ describe('3-Tier Book Versioning: Editions, Alternates, Backups, Recovery & CoW 
     // Verify independent photo copy exists and media URL points to new folder
     await fs.access(path.join(forked.folderPath, PHOTOS_DIR, 'ph_1.jpg'));
     const forkedPhoto = (forked.project.photos as Array<{ src: string }>)[0];
-    expect(forkedPhoto.src).toContain(encodeURIComponent(forked.folderPath));
+    const forkedUrl = new URL(forkedPhoto.src);
+    expect(forkedUrl.protocol).toBe('luster-media:');
+    expect(forkedUrl.searchParams.get('book')).toBe(forked.folderPath);
 
     // Both books appear cleanly on the shelf
     let summaries = await index.listSummaries();
