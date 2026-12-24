@@ -8,6 +8,7 @@ import type {
   PhotoBoxElement,
   PhotoShadowStyle,
   RectInches,
+  SectionType,
   SpannedPhotoElement,
   StashedPhotoItem,
   TemplateScope,
@@ -222,9 +223,15 @@ function buildTextElement(
     (role === 'subtitle' && tplSections.includes('copyright')) ||
     (role === 'title' &&
       !tplSections.includes('body') &&
-      !tplSections.includes('misc'));
+      !tplSections.includes('misc') &&
+      !tplSections.includes('title-page') &&
+      !tplSections.includes('dedication'));
 
-  const placeholderText = spec.placeholder ?? '';
+  const placeholderText =
+    spec.placeholder ||
+    (role === 'toc-entry'
+      ? 'Chapters will appear here automatically once you add Chapter Title pages.'
+      : '');
 
   return {
     id: nextId(role === 'caption' ? 'cap' : 'tx'),
@@ -236,7 +243,7 @@ function buildTextElement(
       height: spec.height * trimHeightIn,
     }),
     content: isStructuralDefault ? placeholderText : '',
-    placeholder: isStructuralDefault ? undefined : placeholderText || undefined,
+    placeholder: placeholderText || undefined,
     fontFamily,
     fontSizePt: spec.fontSizePt ?? defaultSize,
     bold: spec.bold ?? false,
@@ -247,6 +254,282 @@ function buildTextElement(
     color: spec.muted ? theme.textMuted : theme.textPrimary,
     role,
   };
+}
+
+/**
+ * Canonical default page template for every non-cover BookSmith section type.
+ */
+export const DEFAULT_SECTION_TEMPLATE_IDS: Record<Exclude<SectionType, 'cover'>, string> = {
+  'title-page': 'title-page-classic',
+  copyright: 'copyright-classic',
+  dedication: 'dedication-centered',
+  foreword: 'foreword-essay',
+  'about-author': 'about-author-portrait',
+  toc: 'toc-editorial',
+  subsection: 'subsection-centered',
+  body: 'body-1-gallery-framed',
+  colophon: 'colophon-gear-notes',
+  index: 'index-columns',
+  misc: 'misc-story-page',
+};
+
+export interface SectionSmartTextContext {
+  title: string;
+  subtitle?: string;
+  author?: string;
+  formatLabel: string;
+  paperLabel: string;
+  headingFont: string;
+  bodyFont: string;
+  year?: number;
+  subsectionTitle?: string;
+  subsectionSubtitle?: string;
+}
+
+/**
+ * Populates smart pre-filled text (using book metadata) and accurate non-printing
+ * ghost placeholders for every book section type.
+ */
+export function hydrateSectionSmartText(
+  elements: PageElement[],
+  section: Exclude<SectionType, 'cover'>,
+  ctx: SectionSmartTextContext
+): PageElement[] {
+  const year = ctx.year ?? new Date().getFullYear();
+  const bookTitle = ctx.title.trim();
+  const bookSubtitle = (ctx.subtitle ?? '').trim();
+  const bookAuthor = (ctx.author ?? '').trim();
+  let colophonBodyIndex = 0;
+
+  return elements.map((el) => {
+    if (el.type !== 'text') return el;
+
+    switch (section) {
+      case 'title-page': {
+        if (el.role === 'title') {
+          return {
+            ...el,
+            content: bookTitle,
+            placeholder: el.placeholder || 'Book Title',
+          };
+        }
+        if (el.role === 'subtitle') {
+          const fallbackMeta = [bookSubtitle, bookAuthor, String(year)]
+            .filter(Boolean)
+            .join(' · ');
+          const isCombinedSlot = (el.placeholder ?? '').includes('Author');
+          return {
+            ...el,
+            content: isCombinedSlot ? fallbackMeta : bookSubtitle,
+            placeholder: el.placeholder || 'Subtitle or Destination Series',
+          };
+        }
+        if (el.role === 'body') {
+          return {
+            ...el,
+            content: bookAuthor ? `Photographs by ${bookAuthor} · First Edition` : '',
+            placeholder: el.placeholder || 'Photographs by Author Name · First Edition',
+          };
+        }
+        return el;
+      }
+
+      case 'copyright': {
+        if (el.role === 'subtitle') {
+          const isUpper = (el.placeholder ?? '') === (el.placeholder ?? '').toUpperCase() && Boolean(el.placeholder);
+          const heading = bookTitle
+            ? `${bookTitle} · First Edition · ${year}`
+            : `First Edition · ${year}`;
+          return {
+            ...el,
+            content: isUpper ? heading.toUpperCase() : heading,
+            placeholder: el.placeholder || 'First Edition · Printed via Blurb PDF-to-Book',
+          };
+        }
+        if (el.role === 'copyright') {
+          const owner = bookAuthor || 'the Author';
+          return {
+            ...el,
+            content: `Copyright © ${year} ${owner}. All rights reserved. No part of this book may be reproduced without written permission.\n\nPrinted on ${ctx.paperLabel} (${ctx.formatLabel}) via Blurb PDF-to-Book.`,
+            placeholder: el.placeholder || 'Copyright notice & edition details…',
+          };
+        }
+        return el;
+      }
+
+      case 'dedication': {
+        return {
+          ...el,
+          content: '',
+          placeholder:
+            el.placeholder ||
+            (el.role === 'caption'
+              ? '— Dedication or Epigraph Attribution'
+              : 'For those who wander slowly and notice the quiet light.'),
+        };
+      }
+
+      case 'foreword': {
+        if (el.role === 'title') {
+          return {
+            ...el,
+            content: el.content.trim() || el.placeholder || 'Foreword',
+            placeholder: el.placeholder || 'Foreword',
+          };
+        }
+        return {
+          ...el,
+          content: '',
+          placeholder:
+            el.placeholder ||
+            (el.role === 'subtitle'
+              ? 'Notes on place, season, and the journey behind these photographs'
+              : 'Write your introduction or travel essay here…'),
+        };
+      }
+
+      case 'about-author': {
+        if (el.role === 'title') {
+          return {
+            ...el,
+            content: bookAuthor ? `About ${bookAuthor}` : 'About the Author',
+            placeholder: el.placeholder || 'About the Author',
+          };
+        }
+        return {
+          ...el,
+          content: '',
+          placeholder:
+            el.placeholder ||
+            'Share the story behind this collection, the places you traveled, and the moments you wanted to preserve in print.',
+        };
+      }
+
+      case 'toc': {
+        if (el.role === 'title') {
+          return {
+            ...el,
+            content: el.content.trim() || el.placeholder || 'Contents',
+            placeholder: el.placeholder || 'Contents',
+          };
+        }
+        if (el.role === 'toc-entry') {
+          return {
+            ...el,
+            placeholder:
+              el.placeholder ||
+              'Chapters will appear here automatically once you add Chapter Title pages.',
+          };
+        }
+        return el;
+      }
+
+      case 'subsection': {
+        if (el.role === 'title') {
+          return {
+            ...el,
+            content: ctx.subsectionTitle?.trim() || 'Photos',
+            placeholder: 'Photos',
+          };
+        }
+        if (el.role === 'subtitle') {
+          return {
+            ...el,
+            content: ctx.subsectionSubtitle ?? '',
+            placeholder: el.placeholder || 'Optional subtitle…',
+          };
+        }
+        return el;
+      }
+
+      case 'colophon': {
+        if (el.role === 'title') {
+          return {
+            ...el,
+            content: el.content.trim() || el.placeholder || 'Colophon & Field Notes',
+            placeholder: el.placeholder || 'Colophon & Field Notes',
+          };
+        }
+        if (el.role === 'subtitle') {
+          return {
+            ...el,
+            content: el.content.trim() || el.placeholder || 'Route Notes & Edition Colophon',
+            placeholder: el.placeholder || 'Route Notes & Edition Colophon',
+          };
+        }
+        const editionText = [
+          'EDITION DETAILS',
+          `${bookTitle ? `${bookTitle} · ` : ''}${ctx.formatLabel}`,
+          `Paper: ${ctx.paperLabel}`,
+          `Type: ${ctx.headingFont} & ${ctx.bodyFont}`,
+          `Printed via Blurb PDF-to-Book · ${year}`,
+        ].join('\n');
+        if (el.role === 'copyright') {
+          return {
+            ...el,
+            content: editionText,
+            placeholder: el.placeholder || 'Edition & printing colophon…',
+          };
+        }
+        if (el.role === 'body') {
+          const idx = colophonBodyIndex++;
+          if (idx === 1) {
+            return {
+              ...el,
+              content: editionText,
+              placeholder: el.placeholder || 'Edition & printing colophon…',
+            };
+          }
+          return {
+            ...el,
+            content: '',
+            placeholder:
+              el.placeholder ||
+              'CAMERA & LENSES\n• Body / Film Stock\n• Primary Lenses\n\nLOCATIONS\n• Cities & Dates',
+          };
+        }
+        return el;
+      }
+
+      case 'index': {
+        if (el.role === 'title') {
+          return {
+            ...el,
+            content: el.content.trim() || el.placeholder || 'Index',
+            placeholder: el.placeholder || 'Index',
+          };
+        }
+        return {
+          ...el,
+          content: '',
+          placeholder: el.placeholder || 'Add locations, subjects, or dates…',
+        };
+      }
+
+      case 'misc': {
+        return {
+          ...el,
+          content: '',
+          placeholder:
+            el.placeholder ||
+            (el.role === 'title'
+              ? 'Field Notes'
+              : 'Write a journal entry, reflection, or letter…'),
+        };
+      }
+
+      case 'body':
+      default: {
+        return {
+          ...el,
+          content: el.role === 'caption' ? '' : el.content,
+          placeholder:
+            el.placeholder ||
+            (el.role === 'caption' ? 'Write a caption for this photograph…' : 'Write text…'),
+        };
+      }
+    }
+  });
 }
 
 function buildPhotoBoxFromRect(
@@ -539,8 +822,10 @@ export function applyPageTemplateDefinition(
   trimHeightIn: number,
   theme: BookTheme,
   side: PageSide,
-  mirrorElements: boolean
+  mirrorElements: boolean,
+  options?: { preserveTitle?: boolean }
 ): BookPage {
+  const preserveTitle = options?.preserveTitle !== false;
   const existingCaptionsByPhotoBoxId = new Map<string, string>();
   for (const el of page.elements) {
     if (el.type === 'text' && el.linkedPhotoBoxId && el.content.trim()) {
@@ -623,7 +908,13 @@ export function applyPageTemplateDefinition(
         shadow: 'none' as PhotoShadowStyle,
       };
     }
-    if (el.type === 'text' && el.role === 'title' && existingTitle) {
+    if (
+      preserveTitle &&
+      el.type === 'text' &&
+      el.role === 'title' &&
+      existingTitle &&
+      existingTitle.content.trim().length > 0
+    ) {
       return { ...el, content: existingTitle.content };
     }
     return el;

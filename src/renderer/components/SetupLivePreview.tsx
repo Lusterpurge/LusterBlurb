@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Columns2, Grid, Image as ImageIcon } from 'lucide-react';
 import type {
   BlurbFormatId,
+  CoverMode,
+  CoverStudioConfig,
   CoverType,
   PaperType,
   PhotoAsset,
@@ -16,6 +18,8 @@ import {
   calculateBookEstimate,
   computeFixedScaleGridMetrics,
 } from '../lib/setupSpecsEngine';
+import { CoverStudioRenderer } from './CoverStudioRenderer';
+import { getCoverArchetypeById, resolveCoverStudioPalette } from '../lib/coverStudioEngine';
 
 export type SetupPreviewSubject = 'cover' | Exclude<SectionType, 'cover'>;
 
@@ -32,6 +36,8 @@ interface SetupLivePreviewProps {
   featuredPhotoId: string | null;
   previewSubject: SetupPreviewSubject;
   onChangePreviewSubject: (subject: SetupPreviewSubject) => void;
+  coverMode?: CoverMode;
+  coverStudio?: CoverStudioConfig;
 }
 
 export const SetupLivePreview: React.FC<SetupLivePreviewProps> = ({
@@ -47,6 +53,8 @@ export const SetupLivePreview: React.FC<SetupLivePreviewProps> = ({
   featuredPhotoId,
   previewSubject,
   onChangePreviewSubject,
+  coverMode,
+  coverStudio,
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
   const scrollViewportRef = useRef<HTMLDivElement>(null);
@@ -249,9 +257,9 @@ export const SetupLivePreview: React.FC<SetupLivePreviewProps> = ({
         </div>
 
         {/* Section example quick selector when viewing spread */}
-        <div className="flex items-center gap-1.5 overflow-x-auto">
+        <div className="flex items-center gap-1.5 min-w-0">
           {!isCover ? (
-            <div className="flex items-center gap-1" role="tablist" aria-label="Sample section preview">
+            <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="Sample section preview">
               {SETUP_SELECTABLE_SECTIONS.map((sec) => {
                 const selected = previewSubject === sec.id;
                 return (
@@ -342,8 +350,15 @@ export const SetupLivePreview: React.FC<SetupLivePreviewProps> = ({
                   className="shrink-0 rounded-l-[3px] shadow-inner"
                   style={{
                     width: `${spineEdgeWidthPx}px`,
-                    backgroundColor: theme.coverBg,
-                    filter: 'brightness(0.78)',
+                    backgroundColor:
+                      coverMode === 'studio' && coverStudio
+                        ? resolveCoverStudioPalette(
+                            getCoverArchetypeById(coverStudio.archetypeId),
+                            coverStudio,
+                            theme
+                          ).boardColor
+                        : theme.coverBg,
+                    filter: 'brightness(0.84)',
                   }}
                 />
               )}
@@ -397,7 +412,27 @@ export const SetupLivePreview: React.FC<SetupLivePreviewProps> = ({
                 )}
 
                 {/* Cover Content Composition — scales smoothly from 5x5 to 13x11 */}
-                {isModernStyle ? (
+                {coverMode === 'studio' && coverStudio ? (
+                  <CoverStudioRenderer
+                    config={coverStudio}
+                    bookMeta={{
+                      title: displayTitle,
+                      subtitle: displaySubtitle,
+                      author: displayAuthor,
+                    }}
+                    formatId={formatId}
+                    coverType={coverType}
+                    bookTheme={theme}
+                    photo={
+                      (coverStudio.photoId
+                        ? photos.find((p) => p.id === coverStudio.photoId)
+                        : null) ?? featuredPhoto
+                    }
+                    widthPx={metrics.bookWidthPx}
+                    heightPx={metrics.bookHeightPx}
+                    showBindingCues={false}
+                  />
+                ) : isModernStyle ? (
                   <div
                     className="relative z-10 h-full flex flex-col justify-between"
                     style={{ padding: `${padPx}px` }}
@@ -975,6 +1010,203 @@ export const SetupLivePreview: React.FC<SetupLivePreviewProps> = ({
                       >
                         {pageCount}
                       </span>
+                    </div>
+                  </div>
+                </>
+              )}
+              {/* SECTION 7: TITLE PAGE / HALF-TITLE */}
+              {previewSubject === 'title-page' && (
+                <>
+                  <div
+                    className="flex items-center justify-center overflow-hidden"
+                    style={{ padding: `${padPx}px` }}
+                  >
+                    <span
+                      className="uppercase tracking-[0.22em] opacity-45 truncate"
+                      style={{
+                        fontFamily: theme.captionFont,
+                        color: theme.textMuted,
+                        fontSize: `${microFontPx}px`,
+                      }}
+                    >
+                      {displayTitle}
+                    </span>
+                  </div>
+                  <div
+                    className="flex flex-col items-center justify-center text-center overflow-hidden"
+                    style={{
+                      padding: `${padPx}px`,
+                      gap: `${Math.max(5, Math.round(padPx * 0.4))}px`,
+                    }}
+                  >
+                    <span
+                      className="w-6 h-0.5 rounded-full"
+                      style={{ backgroundColor: theme.accent }}
+                    />
+                    <h3
+                      className="font-semibold leading-tight line-clamp-2"
+                      style={{
+                        fontFamily: theme.headingFont,
+                        fontSize: `${Math.round(titleFontPx * 0.96)}px`,
+                      }}
+                    >
+                      {displayTitle}
+                    </h3>
+                    {displaySubtitle && (
+                      <p
+                        className="italic line-clamp-2"
+                        style={{
+                          fontFamily: theme.bodyFont,
+                          color: theme.textMuted,
+                          fontSize: `${subFontPx}px`,
+                        }}
+                      >
+                        {displaySubtitle}
+                      </p>
+                    )}
+                    <p
+                      className="uppercase tracking-[0.18em] opacity-75 pt-2 truncate"
+                      style={{
+                        fontFamily: theme.captionFont,
+                        color: theme.textMuted,
+                        fontSize: `${microFontPx}px`,
+                      }}
+                    >
+                      {displayAuthor}
+                    </p>
+                  </div>
+                </>
+              )}
+
+              {/* SECTION 8: DEDICATION / EPIGRAPH */}
+              {previewSubject === 'dedication' && (
+                <>
+                  <div
+                    className="flex items-end justify-start overflow-hidden"
+                    style={{ padding: `${padPx}px` }}
+                  />
+                  <div
+                    className="flex flex-col items-center justify-center text-center overflow-hidden"
+                    style={{
+                      padding: `${padPx}px`,
+                      gap: `${Math.max(4, Math.round(padPx * 0.35))}px`,
+                    }}
+                  >
+                    <p
+                      className="italic leading-relaxed max-w-[85%] line-clamp-3"
+                      style={{
+                        fontFamily: theme.headingFont,
+                        fontSize: `${subFontPx}px`,
+                      }}
+                    >
+                      &ldquo;For the quiet mornings, open roads, and everyone who walked beside us.&rdquo;
+                    </p>
+                    <span
+                      className="w-5 h-px opacity-50"
+                      style={{ backgroundColor: theme.accent }}
+                    />
+                    <span
+                      className="uppercase tracking-[0.16em] opacity-65"
+                      style={{
+                        fontFamily: theme.captionFont,
+                        color: theme.textMuted,
+                        fontSize: `${microFontPx}px`,
+                      }}
+                    >
+                      Dedication
+                    </span>
+                  </div>
+                </>
+              )}
+
+              {/* SECTION 9: FOREWORD / INTRODUCTION */}
+              {previewSubject === 'foreword' && (
+                <>
+                  <div
+                    className="flex items-center justify-center min-h-0 overflow-hidden"
+                    style={{ padding: `${padPx}px` }}
+                  >
+                    {renderPhotoSlot(featuredPhoto, 'Opening Plate', 'w-[82%] h-[76%]')}
+                  </div>
+                  <div
+                    className="flex flex-col justify-center overflow-hidden"
+                    style={{
+                      padding: `${padPx}px`,
+                      gap: `${Math.max(4, Math.round(padPx * 0.35))}px`,
+                    }}
+                  >
+                    <span
+                      className="uppercase tracking-[0.18em] font-semibold"
+                      style={{ color: theme.accent, fontSize: `${microFontPx}px` }}
+                    >
+                      Foreword
+                    </span>
+                    <h3
+                      className="font-semibold leading-tight"
+                      style={{
+                        fontFamily: theme.headingFont,
+                        fontSize: `${Math.round(titleFontPx * 0.82)}px`,
+                      }}
+                    >
+                      Notes on the Journey
+                    </h3>
+                    <p
+                      className={`leading-relaxed ${isCompact ? 'line-clamp-4' : 'line-clamp-6'}`}
+                      style={{
+                        fontFamily: theme.bodyFont,
+                        color: theme.textMuted,
+                        fontSize: `${bodyFontPx}px`,
+                      }}
+                    >
+                      Photographed over three seasons of early trains, coastal walks, and unhurried
+                      evenings. These plates gather the light and quiet details that stayed long
+                      after the trip ended.
+                    </p>
+                  </div>
+                </>
+              )}
+
+              {/* SECTION 10: COLOPHON / GEAR & NOTES */}
+              {previewSubject === 'colophon' && (
+                <>
+                  <div
+                    className="flex items-center justify-center min-h-0 overflow-hidden"
+                    style={{ padding: `${padPx}px` }}
+                  >
+                    {renderPhotoSlot(secondPhoto ?? featuredPhoto, 'Closing Detail', 'w-[70%] h-[62%]')}
+                  </div>
+                  <div
+                    className="flex flex-col justify-between overflow-hidden"
+                    style={{ padding: `${padPx}px` }}
+                  >
+                    <div className="space-y-1">
+                      <span
+                        className="uppercase tracking-[0.18em] font-semibold block"
+                        style={{ color: theme.accent, fontSize: `${microFontPx}px` }}
+                      >
+                        Colophon
+                      </span>
+                      <h3
+                        className="font-semibold leading-tight"
+                        style={{
+                          fontFamily: theme.headingFont,
+                          fontSize: `${Math.round(titleFontPx * 0.78)}px`,
+                        }}
+                      >
+                        Camera &amp; Edition Notes
+                      </h3>
+                    </div>
+                    <div
+                      className="space-y-1 leading-snug"
+                      style={{
+                        fontFamily: theme.bodyFont,
+                        color: theme.textMuted,
+                        fontSize: `${bodyFontPx}px`,
+                      }}
+                    >
+                      <p className="truncate">Camera: 35mm &amp; 50mm Prime</p>
+                      <p className="truncate">Paper: {paperGuide.shortLabel}</p>
+                      <p className="truncate">Type: {theme.headingFont} &amp; {theme.bodyFont}</p>
                     </div>
                   </div>
                 </>

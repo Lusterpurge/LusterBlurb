@@ -29,6 +29,7 @@ import { SetupWorkspace } from './SetupWorkspace';
 import { MarginElementsModal } from './MarginElementsModal';
 import { FinalizingWorkspace } from './FinalizingWorkspace';
 import { DevLayoutMenu } from './DevLayoutMenu';
+import { CoverDesignerStudioModal } from './CoverDesignerStudioModal';
 
 export const EditorWorkspace: React.FC = () => {
   const activeBook = useBookStore((s) => s.activeBook);
@@ -609,6 +610,7 @@ export const EditorWorkspace: React.FC = () => {
         </div>
       )}
       <LightboxModal />
+      <CoverDesignerStudioModal />
     </div>
   );
 };

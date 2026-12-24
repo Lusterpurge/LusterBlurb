@@ -1,4 +1,4 @@
-# BookSmith *(codename: LusterBlurb)* — `v0.3.3a`
+# BookSmith *(codename: LusterBlurb)* — `v0.4.5a`
 
 **A warm, modern, BookSmart-inspired desktop and browser photo book studio for Blurb PDF-to-Book printing — by LusterSoft.**
 

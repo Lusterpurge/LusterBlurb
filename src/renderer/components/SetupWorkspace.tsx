@@ -868,6 +868,8 @@ export const SetupWorkspace: React.FC<SetupWorkspaceProps> = ({
             featuredPhotoId={featuredPhotoId}
             previewSubject={previewSubject}
             onChangePreviewSubject={setPreviewSubject}
+            coverMode={isEditMode ? activeBook?.cover.coverMode : undefined}
+            coverStudio={isEditMode ? activeBook?.cover.studio : undefined}
           />
 
           {/* PANEL 3 (RIGHT): FOCUSED SETUP CONTROLS INSPECTOR RAIL */}

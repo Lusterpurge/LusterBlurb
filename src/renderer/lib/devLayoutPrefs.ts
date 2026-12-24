@@ -1,15 +1,21 @@
 import { useSyncExternalStore } from 'react';
 
 export type ReviewSubBarAlignMode = 'standard' | 'active-under-review';
+export type TextBoxEditMode = 'single-click' | 'two-click';
+export type CoverStudioEditMode = 'overlay' | 'convert';
 
 export interface DevLayoutPrefs {
   reviewSubBarAlign: ReviewSubBarAlignMode;
+  textBoxEditMode: TextBoxEditMode;
+  coverStudioEditMode: CoverStudioEditMode;
 }
 
-const STORAGE_KEY = 'booksmith.devLayoutPrefs.v2';
+const STORAGE_KEY = 'booksmith.devLayoutPrefs.v3';
 
 const DEFAULT_PREFS: DevLayoutPrefs = {
   reviewSubBarAlign: 'standard',
+  textBoxEditMode: 'single-click',
+  coverStudioEditMode: 'overlay',
 };
 
 function readInitialPrefs(): DevLayoutPrefs {
@@ -23,8 +29,20 @@ function readInitialPrefs(): DevLayoutPrefs {
       parsed.reviewSubBarAlign === 'active-under-review'
         ? parsed.reviewSubBarAlign
         : DEFAULT_PREFS.reviewSubBarAlign;
+    const textBoxEditMode: TextBoxEditMode =
+      parsed.textBoxEditMode === 'single-click' ||
+      parsed.textBoxEditMode === 'two-click'
+        ? parsed.textBoxEditMode
+        : DEFAULT_PREFS.textBoxEditMode;
+    const coverStudioEditMode: CoverStudioEditMode =
+      parsed.coverStudioEditMode === 'overlay' ||
+      parsed.coverStudioEditMode === 'convert'
+        ? parsed.coverStudioEditMode
+        : DEFAULT_PREFS.coverStudioEditMode;
     return {
       reviewSubBarAlign,
+      textBoxEditMode,
+      coverStudioEditMode,
     };
   } catch {
     return DEFAULT_PREFS;

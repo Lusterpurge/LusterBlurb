@@ -1,5 +1,83 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.4.5a] - 2026-12-24
+### Added & Improved
+- **Spine All-Caps Option & Descender-Safe Vertical Spine Rendering (`coverStudioEngine.ts`, `CoverDesignerStudioModal.tsx`, `InspectorPanel.tsx`, `CoverStudioFullWrapRenderer.tsx`, `SpreadCanvas.tsx`, `FinalizingWorkspace.tsx`, `pdfExporter.ts`):**
+  - Added a **Convert spine text to ALL CAPS** toggle in **Cover Designer Studio → Back, Spine & Flaps** and an inline **All Caps** toggle beside **Spine Text** in **Inspector → Cover Settings**, synced across Studio covers, Manual covers, Review full-res previews, and PDF export so lowercase descenders (`g`, `j`, `p`, `q`, `y`) never get clipped on narrow vertical spines.
+  - Increased vertical spine line-height (`1.35`) across Studio, Manual, and Review renderers so mixed-case spine descenders also stay cleanly unclipped.
+- **Clickable Placed Page Numbers in Image Preview (`blurbSpecs.ts`, `LightboxModal.tsx`, `PhotoTray.tsx`, `bookStore.ts`):**
+  - Added `getPhotoPlacementTargets()` to map every placement of a photo across **Cover** (front, back, overlays, manual wrap), **interior pages**, and **2-page spanned spreads**, aligned with `computePhotoUsageStats()`.
+  - Updated the photo preview lightbox footer to display clickable page badges (e.g., `Cover`, `Page 4`, `Pages 6–7`) right beside `Placed N time(s)`; clicking any badge closes the preview (and Photo Library Manager if open) and jumps directly to that spread/page in Editing with the photo element selected.
+- **Edge-to-Edge Fit Zoom in Cover Designer Studio (`CoverDesignerStudioModal.tsx`):**
+  - Replaced hardcoded pixel caps with a live `ResizeObserver`-driven stage fit calculation for both **`Front Only`** and **`Full Wrap`** views, plus a sleeker bottom Curator Note strip, so covers scale right up to the edges of the center canvas across all screen sizes without clipping or overflow.
+
+## [0.4.4a] - 2026-12-24
+### Fixed & Added
+- **Pixel-Aligned Front, Spine & Back Cover Continuity (`CoverStudioRenderer.tsx`, `CoverStudioFullWrapRenderer.tsx`):**
+  - Locked **Kyoto Obi**'s wraparound washi obi band to identical vertical geometry (`top: 62%, height: 27%`) across the Back Cover, Spine, and Front Cover so the horizontal band and hairline borders align flush across all three panels.
+  - Aligned back-cover and spine decorative rules and frames across **Milanese Arch**, **Silk Road Folio**, **Mid-Century Poster**, **Zurich Grid**, **Seoul Overlook**, and **Phaidon Split** to match each archetype's front cover proportions cleanly.
+- **Removed Archetype Country Fallback Text from Back Covers (`CoverStudioFullWrapRenderer.tsx`):**
+  - Stopped printing archetype country/region labels (*"Japan"*, *"Italy"*, *"Germany"*, *"Denmark / Sweden"*, etc.) on the back cover when no **Edition / Year / Location Tag** is specified.
+- **Auto-Sized Vertical Spine Typography (`coverStudioEngine.ts`, `CoverStudioFullWrapRenderer.tsx`, `SpreadCanvas.tsx`, `FinalizingWorkspace.tsx`):**
+  - Added `computeAutoSpineFontSizePx()` to automatically scale spine text within a legible min–max range so longer titles fit cleanly inside their vertical spine box (including Kyoto Obi's upper spine above the obi band) without cutting off.
+- **Unselect Cover Elements on Outside Click (`bookStore.ts`, `CoverManualFrontPanel.tsx`):**
+  - Clicking outside any cover photo or text box (anywhere on the cover wrap or drafting mat) now cleanly unselects the active cover element.
+- **Remove Photo from Photo Box (`InspectorPanel.tsx`):**
+  - Added a **"Remove Photo from Photo Box"** button directly above **"Delete Photo Box"** (and **"Delete Cover Photo Box"**) in the **Element** tab for all photo boxes (interior single-page, spanned 2-page, cover overlay, converted cover, and manual cover), clearing the assigned photo and resetting crop/rotation while keeping the photo frame intact.
+
+## [0.4.3a] - 2026-12-24
+### Added & Changed
+- **Full-Wrap Cover Design Language Across All 14 Archetypes (`CoverStudioFullWrapRenderer.tsx`, `coverStudioEngine.ts`, `SpreadCanvas.tsx`, `FinalizingWorkspace.tsx`):**
+  - Extended every Cover Designer Studio archetype's bespoke visual language across the **Back Cover**, **Spine**, and **Dust-Jacket Flaps** (when Dust Jacket binding is active) — including wraparound obi bands, hairline editorial frames, geometric rules, archival badges, back-cover blurbs, optional back-cover portrait/plate photos, and flap notes.
+  - Added 2 new single-image continuous wrap-spanning archetypes (bringing the studio batch to **14 archetypes**): **Patagonia Panorama** (*Americas*, full-bleed continuous photograph wrapping seamlessly across Back Cover → Spine → Front Cover) and **Nordic Frieze** (*European*, non-full-bleed horizontal panoramic ribbon framed inside chalk-linen architectural margins).
+- **Cover Designer Studio `Front Only` & `Full Wrap` Views + Back/Spine/Flap Controls (`CoverDesignerStudioModal.tsx`):**
+  - Added a **`Front Only` | `Full Wrap`** view switcher in the Studio modal header, automatically switching to `Full Wrap` when selecting a wrap-spanning archetype or editing back/spine/flap settings.
+  - Added a **`Back, Spine & Flaps`** tab in the left rail with live toggles and inputs for Spine Title, Back Cover Blurb, Back Cover Photo picker, and Front/Back Dust-Jacket Flaps, plus a **`Full Wrap (2)`** filter pill in the design gallery.
+- **Top Cover Canvas Pill, Default Overlay Mode & Developer Convert-to-Editable Mode (`SpreadCanvas.tsx`, `CoverManualFrontPanel.tsx`, `InspectorPanel.tsx`, `bookStore.ts`, `DevLayoutMenu.tsx`, `devLayoutPrefs.ts`):**
+  - Moved the **`Cover Studio | Manual Canvas`** switcher pill into the stationary top canvas toolbar center slot, alongside **`Open Studio`** and **`+ Photo Box` / `+ Text Box`** quick-add buttons in Overlay Mode (or **`Convert to Editable`** when Convert Mode is selected in DEV).
+  - Enabled **Overlay Mode** by default so users keep their Designer Studio cover cleanly underneath while adding movable/resizable photo and text boxes anywhere across the front cover, back cover, and flaps.
+  - Added a **Studio Cover Canvas Editing** toggle in the **DEV** menu to test **Convert to Editable Elements**, which explodes the active Studio cover into movable photo and text boxes across the full wrap while preserving decorative bands, borders, and graphic rules as a fixed non-moving backdrop.
+- **Defaulted Text Box Editing Back to Single-Click to Type (`devLayoutPrefs.ts`, `DevLayoutMenu.tsx`, `SpreadCanvas.tsx`, `CoverManualFrontPanel.tsx`):**
+  - Restored **Single-Click to Type** as the default text-box interaction (preventing accidental drags when clicking a text box to edit) while keeping **Two-Click to Type** available in Developer Controls.
+
+## [0.4.2a] - 2026-12-24
+### Changed & Fixed
+- **Replaced *Seoul Horizon* with *Seoul Overlook* (`coverStudioEngine.ts`, `CoverStudioRenderer.tsx`, `uiTypes.ts`):**
+  - Replaced the wide-margin *Seoul Horizon* layout with **Seoul Overlook**—an edge-to-edge full-bleed travel photobook cover inspired by contemporary Korean cinema and architectural monographs, with an elevated top hairline masthead, centered serif title, optional subtitle, and lantern-gold accent rule floating cleanly over a soft atmospheric upper scrim.
+  - Added automatic migration so any saved books or shortlists referencing `seoul-horizon` seamlessly load `seoul-overlook`.
+- **Guaranteed High-Contrast Spine Text Across All 12 Cover Designs (`coverStudioEngine.ts`, `SpreadCanvas.tsx`, `FinalizingWorkspace.tsx`, `SetupLivePreview.tsx`):**
+  - Fixed band/cartouche designs with dark cover boards and light front bands (such as **Kyoto Obi** in *Washi & Ink* and **Silk Road Folio** in *Lacquer Rouge* / *Himalayan Slate*, plus *Match My Book Theme*) where dark front-band ink previously rendered invisibly on dark spines.
+  - Added WCAG contrast-verified `wrapInkColor` resolution so every archetype, palette alternative, book theme, and custom cover color guarantees crisp, readable spine, back cover, and flap text styled with the active Cover Studio headline font and a fallback title placeholder.
+
+## [0.4.1a] - 2026-12-24
+### Fixed & Added
+- **Accurate Default Templates & Smart / Ghost Text for Every Section Type (`templateRegistry.ts`, `bookStore.ts`, `lusterClient.ts`):**
+  - Changing a page's **Section Type** in **Page Settings** now reliably applies the canonical default template for all 11 interior sections (`title-page`, `copyright`, `dedication`, `foreword`, `about-author`, `toc`, `subsection`, `body`, `colophon`, `index`, `misc`) without leaking titles or text from the previous section.
+  - Added `hydrateSectionSmartText()` so metadata-driven sections (Title Page, Copyright, About the Author, Colophon, Chapter Title, Table of Contents) populate accurate smart pre-filled text (book title, subtitle, author, year, format, paper stock, fonts), while author-written slots (Dedication, Foreword, Bio, Gear/Field Notes, Index columns, Misc/Story, Captions) start cleanly empty with accurate non-printing ghost placeholder text.
+  - Fixed newly created **Index** pages to use the dedicated two-column `index-columns` template instead of reusing the Table of Contents layout.
+- **Two-Click Text Box Editing (Select to Move/Resize → Click Again to Type) & Developer Toggle (`SpreadCanvas.tsx`, `CoverManualFrontPanel.tsx`, `DevLayoutMenu.tsx`, `devLayoutPrefs.ts`):**
+  - Updated text boxes across both interior pages and manual covers so the **1st click selects** the box without jumping into typing mode—exposing draggable hit strips along all 4 borders, crisp corner resize handles (with a smaller vertical minimum height for single-line captions), and a subtle non-printing **`Click again to type`** tip inside the text box.
+  - Clicking an already-selected text box a **2nd time** (without dragging) switches into typing mode; pressing **`Esc`** returns to move/resize controls.
+  - Added a **Text Box Editing** toggle in the **DEV** menu (**Two-Click to Type (Default)** vs. **Single-Click to Type + Move/Resize Icon**), where single-click mode enters typing immediately and displays a **Move / Resize** icon button on the box to switch back to movement and corner resize controls.
+
+## [0.4.0a] - 2026-12-24
+### Added & Changed
+- **Cover Designer Studio — 12 Global Travel & Art Photobook Archetypes (`coverStudioEngine.ts`, `CoverStudioRenderer.tsx`, `CoverDesignerStudioModal.tsx`):**
+  - Added a full-screen **Cover Designer Studio** modal launchable from both the Cover canvas toolbar and the Inspector (**Layout**, **Page**, and **Element** tabs).
+  - Implemented a 12-design research batch spanning **European** (*Zurich Grid*, *Paris Monograph*, *Milanese Arch*, *Göttingen Linen*), **Asian** (*Kyoto Obi*, *Tokyo Vertical*, *Seoul Horizon*, *Silk Road Folio*), and **American / Transatlantic** (*Pacific Highway*, *Mid-Century Poster*, *Magnum Reportage*, *Phaidon Split*) photobook traditions — each with an authentic artistic/historical source note, proportional adaptation across all 6 Blurb trims (`5×5` to `13×11`) and 4 cover bindings, and interactive photo drag-to-pan.
+  - Expanded typography with expressive headline display fonts (*Abril Fatface*, *Antonio*, *Archivo Black*, *Bebas Neue*, *Bodoni Moda*, *Bricolage Grotesque*, *Libre Baskerville*, *Shippori Mincho*, *Syne*).
+  - Added **1 Preferred Palette + 2 Curated Regional Alternatives** per archetype, plus **Match My Book Theme** and **Custom Color** overrides, along with a persisted **★ Shortlist** filter so designs can be starred and narrowed to a curated shipping set.
+- **Separate Non-Destructive Cover Modes & Canvas-Editable Manual Cover (`SpreadCanvas.tsx`, `CoverManualFrontPanel.tsx`, `InspectorPanel.tsx`, `FinalizingWorkspace.tsx`, `bookStore.ts`):**
+  - Kept **Cover Studio** and **Manual Canvas** as independent, non-destructive cover modes so switching preserves both configurations.
+  - Added 6 **Basic & Modern Cover Templates** (*Full-Bleed Title Cover*, *Classic Framed Plate*, *Typographic Monograph*, *Modern · Bold Bordered Showcase*, *Modern · Asymmetric Duo*, *Blank Cover Canvas*) plus full drag, resize, photo drop, inline text editing, and Inspector controls for Manual Canvas covers.
+  - Brought Cover Studio and Manual Cover parity into **Plan** previews (`SetupLivePreview.tsx`) and **Review** proof previews & filmstrip thumbnails (`FinalizingWorkspace.tsx`).
+- **4 New Canvas-Editable Special Book Sections & Expanded Basic/Modern Templates (`types.ts`, `uiTypes.ts`, `blurbSpecs.ts`, `setupSpecsEngine.ts`, `basic-pack.json`, `modern-pack.json`):**
+  - Added **Title Page / Half-Title**, **Dedication / Epigraph**, **Foreword / Introduction**, and **Colophon / Gear & Notes** across **Plan → Sections**, **Editing → Page Settings**, **Review**, and **SetupLivePreview**.
+  - Added dedicated **Basic** and **Modern** canvas-editable starter templates for every special section (including Modern styled templates for Copyright, About the Author, Table of Contents, Chapter Titles, and Index).
+- **Hidden Developer Mode Entry & Clean Version Suffix Display (`version.ts`, `AboutModal.tsx`):**
+  - Bumped release version to **`v0.4.0a`**, displaying **`v0.4.0`** (without trailing letter suffix) to standard users and revealing **`v0.4.0a`** only when Developer Mode is active.
+  - Kept Developer Mode instructions completely hidden by default (silently toggleable by clicking the version badge 5 times in About or pressing `Alt+Shift+D`).
+
 ## [0.3.3a] - 2026-12-23
 ### Added & Changed
 - **Finalized Plan & Filmstrip Defaults (`SetupWorkspace.tsx`, `PageFilmstrip.tsx`, `EditorWorkspace.tsx`):**

@@ -73,11 +73,15 @@ const SELECTABLE_SECTIONS: Array<{
   label: string;
   desc: string;
 }> = [
-  { id: 'copyright', label: 'Copyright / Edition', desc: 'Colophon, edition & dedication' },
+  { id: 'title-page', label: 'Title Page / Half-Title', desc: 'Opening title leaf & frontispiece' },
+  { id: 'copyright', label: 'Copyright / Edition', desc: 'Edition notice & publication details' },
+  { id: 'dedication', label: 'Dedication / Epigraph', desc: 'Short personal dedication or quote' },
+  { id: 'foreword', label: 'Foreword / Introduction', desc: 'Opening essay or travel note' },
   { id: 'about-author', label: 'About the Author', desc: 'Portrait & short biography' },
   { id: 'toc', label: 'Table of Contents', desc: 'Auto-updating chapter page list' },
   { id: 'subsection', label: 'Chapter Titles', desc: 'Chapter opener pages' },
   { id: 'body', label: 'Photo Pages', desc: 'Photo spreads & story pages' },
+  { id: 'colophon', label: 'Colophon / Gear & Notes', desc: 'Camera gear, route & paper notes' },
   { id: 'index', label: 'Index', desc: 'Closing dates, places, or photo index' },
 ];
 

@@ -39,6 +39,8 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
   const importProgress = useBookStore((s) => s.importProgress);
   const addPhotos = useBookStore((s) => s.addPhotos);
   const setLightboxPhoto = useBookStore((s) => s.setLightboxPhoto);
+  const libraryModalOpen = useBookStore((s) => s.photoLibraryModalOpen);
+  const setLibraryModalOpen = useBookStore((s) => s.setPhotoLibraryModalOpen);
   const cancelImport = useBookStore((s) => s.cancelImport);
 
   const [filter, setFilter] = useState<PhotoFilter>('all');
@@ -46,7 +48,6 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
   const [viewMode, setViewMode] = useState<'grid' | 'folders' | 'tags'>('grid');
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [collapsedTags, setCollapsedTags] = useState<Record<string, boolean>>({});
-  const [libraryModalOpen, setLibraryModalOpen] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);

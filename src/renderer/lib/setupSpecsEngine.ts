@@ -236,11 +236,32 @@ export interface SetupSectionGuide {
 
 export const SETUP_SELECTABLE_SECTIONS: SetupSectionGuide[] = [
   {
+    id: 'title-page',
+    label: 'Title Page / Half-Title',
+    shortLabel: 'Title Page',
+    desc: 'Classic opening right-hand interior title page echoing the book cover',
+    sampleCaption: 'Opening monograph title plate & subtitle',
+  },
+  {
     id: 'copyright',
     label: 'Copyright / Edition',
     shortLabel: 'Copyright',
-    desc: 'Colophon, edition statement, and dedication page',
-    sampleCaption: 'Opening colophon & publication details',
+    desc: 'Edition statement, imprint details, and rights notice',
+    sampleCaption: 'Opening edition & publication details',
+  },
+  {
+    id: 'dedication',
+    label: 'Dedication / Epigraph',
+    shortLabel: 'Dedication',
+    desc: 'Quiet, high-whitespace opener for a personal dedication or quote',
+    sampleCaption: 'Poised dedication line & epigraph',
+  },
+  {
+    id: 'foreword',
+    label: 'Foreword / Introduction',
+    shortLabel: 'Foreword',
+    desc: 'Editorial essay opener framing the journey, place, or exhibition',
+    sampleCaption: 'Structured introduction & essay opener',
   },
   {
     id: 'about-author',
@@ -269,6 +290,13 @@ export const SETUP_SELECTABLE_SECTIONS: SetupSectionGuide[] = [
     shortLabel: 'Photo Pages',
     desc: 'Primary photo spreads, gallery grids, and captioned layouts',
     sampleCaption: 'Core photography spreads & captions',
+  },
+  {
+    id: 'colophon',
+    label: 'Colophon / Gear & Notes',
+    shortLabel: 'Colophon',
+    desc: 'Back-matter camera & lens notes, trip itinerary, and print colophon',
+    sampleCaption: 'Camera notes, locations & edition colophon',
   },
   {
     id: 'index',

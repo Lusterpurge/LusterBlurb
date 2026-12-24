@@ -4,7 +4,9 @@ import { useDevMode } from '../lib/devMode';
 import {
   resetDevLayoutPrefs,
   useDevLayoutPrefs,
+  type CoverStudioEditMode,
   type ReviewSubBarAlignMode,
+  type TextBoxEditMode,
 } from '../lib/devLayoutPrefs';
 
 interface DevLayoutMenuProps {
@@ -40,6 +42,40 @@ export const DevLayoutMenu: React.FC<DevLayoutMenuProps> = ({ context = 'editing
   }, [open]);
 
   if (!devMode) return null;
+
+  const textBoxEditOptions: Array<{
+    id: TextBoxEditMode;
+    label: string;
+    hint: string;
+  }> = [
+    {
+      id: 'single-click',
+      label: 'Single-Click to Type (Default)',
+      hint: 'Click once to type immediately without accidental drag; click Move / Resize icon to reposition or resize',
+    },
+    {
+      id: 'two-click',
+      label: 'Two-Click to Type',
+      hint: '1st click selects for border drag & corner resize; 2nd click enters typing mode',
+    },
+  ];
+
+  const coverStudioEditOptions: Array<{
+    id: CoverStudioEditMode;
+    label: string;
+    hint: string;
+  }> = [
+    {
+      id: 'overlay',
+      label: 'Overlay Elements on Studio Cover (Default)',
+      hint: 'Keep the Designer Studio cover underneath and add movable photo or text boxes on top across the full wrap',
+    },
+    {
+      id: 'convert',
+      label: 'Convert Studio Cover to Editable Elements',
+      hint: 'Show a Convert button to turn the Studio cover into movable photo & text boxes over its graphic backdrop',
+    },
+  ];
 
   const reviewAlignOptions: Array<{
     id: ReviewSubBarAlignMode;
@@ -87,7 +123,7 @@ export const DevLayoutMenu: React.FC<DevLayoutMenuProps> = ({ context = 'editing
         <div
           role="dialog"
           aria-label="Developer layout experiments"
-          className="absolute right-0 top-full mt-2 w-80 rounded-xl border-2 border-dotted border-orange-400 bg-white shadow-xl p-3.5 z-50 space-y-3.5 text-left"
+          className="absolute right-0 top-full mt-2 w-84 rounded-xl border-2 border-dotted border-orange-400 bg-white shadow-xl p-3.5 z-50 space-y-3.5 text-left max-h-[82vh] overflow-y-auto"
         >
           <div className="flex items-center justify-between gap-2 pb-2 border-b border-orange-100">
             <div>
@@ -112,39 +148,91 @@ export const DevLayoutMenu: React.FC<DevLayoutMenuProps> = ({ context = 'editing
             </button>
           </div>
 
-          {reviewAlignOptions.length > 0 ? (
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-stone-700">
-                Review Sub-Bar Alignment
-              </div>
-              <div className="space-y-1">
-                {reviewAlignOptions.map((opt) => {
-                  const active = prefs.reviewSubBarAlign === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => updatePrefs({ reviewSubBarAlign: opt.id })}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer ${
-                        active
-                          ? 'border-orange-500 bg-orange-50/90 text-orange-950'
-                          : 'border-stone-200 bg-white hover:bg-stone-50 text-stone-700'
-                      }`}
-                    >
-                      <div className="text-xs font-medium leading-tight">{opt.label}</div>
-                      <div className="text-[10px] text-stone-500 mt-0.5 leading-snug">
-                        {opt.hint}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-semibold text-stone-700">
+              Text Box Editing
             </div>
-          ) : (
-            <div className="py-3 px-2 text-center text-[11px] text-stone-500 bg-stone-50 rounded-lg border border-stone-200">
-              No active developer experiments right now.
+            <div className="space-y-1">
+              {textBoxEditOptions.map((opt) => {
+                const active = prefs.textBoxEditMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`dev-textbox-mode-${opt.id}`}
+                    onClick={() => updatePrefs({ textBoxEditMode: opt.id })}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer ${
+                      active
+                        ? 'border-orange-500 bg-orange-50/90 text-orange-950'
+                        : 'border-stone-200 bg-white hover:bg-stone-50 text-stone-700'
+                    }`}
+                  >
+                    <div className="text-xs font-medium leading-tight">{opt.label}</div>
+                    <div className="text-[10px] text-stone-500 mt-0.5 leading-snug">
+                      {opt.hint}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-          )}
+          </div>
+
+          <div className="space-y-1.5 pt-1 border-t border-stone-100">
+            <div className="text-[11px] font-semibold text-stone-700">
+              Studio Cover Canvas Editing
+            </div>
+            <div className="space-y-1">
+              {coverStudioEditOptions.map((opt) => {
+                const active = prefs.coverStudioEditMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`dev-cover-edit-mode-${opt.id}`}
+                    onClick={() => updatePrefs({ coverStudioEditMode: opt.id })}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer ${
+                      active
+                        ? 'border-orange-500 bg-orange-50/90 text-orange-950'
+                        : 'border-stone-200 bg-white hover:bg-stone-50 text-stone-700'
+                    }`}
+                  >
+                    <div className="text-xs font-medium leading-tight">{opt.label}</div>
+                    <div className="text-[10px] text-stone-500 mt-0.5 leading-snug">
+                      {opt.hint}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5 pt-1 border-t border-stone-100">
+            <div className="text-[11px] font-semibold text-stone-700">
+              Review Sub-Bar Alignment
+            </div>
+            <div className="space-y-1">
+              {reviewAlignOptions.map((opt) => {
+                const active = prefs.reviewSubBarAlign === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => updatePrefs({ reviewSubBarAlign: opt.id })}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer ${
+                      active
+                        ? 'border-orange-500 bg-orange-50/90 text-orange-950'
+                        : 'border-stone-200 bg-white hover:bg-stone-50 text-stone-700'
+                    }`}
+                  >
+                    <div className="text-xs font-medium leading-tight">{opt.label}</div>
+                    <div className="text-[10px] text-stone-500 mt-0.5 leading-snug">
+                      {opt.hint}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
     </div>

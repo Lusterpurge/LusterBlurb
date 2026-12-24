@@ -12,11 +12,15 @@
   ],
   "sections": [
     { "id": "body", "label": "Photo Pages" },
+    { "id": "title-page", "label": "Title Page / Half-Title" },
     { "id": "copyright", "label": "Copyright" },
+    { "id": "dedication", "label": "Dedication / Epigraph" },
+    { "id": "foreword", "label": "Foreword / Introduction" },
     { "id": "about-author", "label": "About the Author" },
     { "id": "toc", "label": "Table of Contents" },
-    { "id": "index", "label": "Index" },
     { "id": "subsection", "label": "Chapter Title" },
+    { "id": "colophon", "label": "Colophon / Gear & Notes" },
+    { "id": "index", "label": "Index" },
     { "id": "misc", "label": "Misc / Story" }
   ],
   "templates": [
@@ -25,11 +29,323 @@
       "name": "Blank Canvas",
       "scope": "page",
       "style": "basic",
-      "sections": ["body", "misc", "copyright", "about-author", "subsection", "toc", "index"],
+      "sections": ["body", "misc", "title-page", "copyright", "dedication", "foreword", "about-author", "subsection", "toc", "colophon", "index"],
       "photoCount": 0,
       "hasCaptions": false,
       "photoSlots": [],
       "textSlots": []
+    },
+    {
+      "id": "title-page-classic",
+      "name": "Classic Monograph Title Page",
+      "scope": "page",
+      "style": "basic",
+      "sections": ["title-page"],
+      "photoCount": 0,
+      "hasCaptions": false,
+      "photoSlots": [],
+      "textSlots": [
+        {
+          "x": 0.12,
+          "y": 0.28,
+          "width": 0.76,
+          "height": 0.14,
+          "role": "title",
+          "fontSizePt": 32,
+          "bold": true,
+          "align": "center",
+          "placeholder": "Book Title"
+        },
+        {
+          "x": 0.16,
+          "y": 0.43,
+          "width": 0.68,
+          "height": 0.08,
+          "role": "subtitle",
+          "fontSizePt": 13,
+          "italic": true,
+          "muted": true,
+          "align": "center",
+          "placeholder": "Subtitle or Destination Series"
+        },
+        {
+          "x": 0.2,
+          "y": 0.76,
+          "width": 0.6,
+          "height": 0.08,
+          "role": "body",
+          "fontSizePt": 11,
+          "align": "center",
+          "muted": true,
+          "placeholder": "Photographs by Author Name · First Edition"
+        }
+      ]
+    },
+    {
+      "id": "title-page-half-plate",
+      "name": "Half-Title with Focal Plate",
+      "scope": "page",
+      "style": "basic",
+      "sections": ["title-page"],
+      "photoCount": 1,
+      "hasCaptions": false,
+      "photoSlots": [
+        { "x": 0.28, "y": 0.16, "width": 0.44, "height": 0.36 }
+      ],
+      "textSlots": [
+        {
+          "x": 0.14,
+          "y": 0.58,
+          "width": 0.72,
+          "height": 0.12,
+          "role": "title",
+          "fontSizePt": 26,
+          "bold": true,
+          "align": "center",
+          "placeholder": "Book Title"
+        },
+        {
+          "x": 0.2,
+          "y": 0.72,
+          "width": 0.6,
+          "height": 0.08,
+          "role": "subtitle",
+          "fontSizePt": 11,
+          "italic": true,
+          "muted": true,
+          "align": "center",
+          "placeholder": "Author Name · Year"
+        }
+      ]
+    },
+    {
+      "id": "dedication-centered",
+      "name": "Minimal Dedication",
+      "scope": "page",
+      "style": "basic",
+      "sections": ["dedication"],
+      "photoCount": 0,
+      "hasCaptions": false,
+      "photoSlots": [],
+      "textSlots": [
+        {
+          "x": 0.18,
+          "y": 0.38,
+          "width": 0.64,
+          "height": 0.12,
+          "role": "subtitle",
+          "fontSizePt": 15,
+          "italic": true,
+          "align": "center",
+          "placeholder": "For those who wander slowly and notice the quiet light."
+        },
+        {
+          "x": 0.24,
+          "y": 0.52,
+          "width": 0.52,
+          "height": 0.07,
+          "role": "caption",
+          "fontSizePt": 10,
+          "muted": true,
+          "align": "center",
+          "placeholder": "— Dedication or Epigraph Attribution"
+        }
+      ]
+    },
+    {
+      "id": "dedication-epigraph-left",
+      "name": "Editorial Epigraph",
+      "scope": "page",
+      "style": "basic",
+      "sections": ["dedication"],
+      "photoCount": 0,
+      "hasCaptions": false,
+      "photoSlots": [],
+      "textSlots": [
+        {
+          "x": 0.14,
+          "y": 0.34,
+          "width": 0.62,
+          "height": 0.18,
+          "role": "body",
+          "fontSizePt": 14,
+          "italic": true,
+          "align": "left",
+          "placeholder": "“To travel is to discover that everyone is wrong about other countries.”"
+        },
+        {
+          "x": 0.14,
+          "y": 0.54,
+          "width": 0.5,
+          "height": 0.06,
+          "role": "caption",
+          "fontSizePt": 10,
+          "muted": true,
+          "align": "left",
+          "placeholder": "— Author / Source"
+        }
+      ]
+    },
+    {
+      "id": "foreword-essay",
+      "name": "Single-Column Essay Opener",
+      "scope": "page",
+      "style": "basic",
+      "sections": ["foreword"],
+      "photoCount": 0,
+      "hasCaptions": false,
+      "photoSlots": [],
+      "textSlots": [
+        {
+          "x": 0.12,
+          "y": 0.12,
+          "width": 0.76,
+          "height": 0.09,
+          "role": "title",
+          "fontSizePt": 24,
+          "bold": true,
+          "align": "left",
+          "placeholder": "Foreword"
+        },
+        {
+          "x": 0.12,
+          "y": 0.22,
+          "width": 0.76,
+          "height": 0.06,
+          "role": "subtitle",
+          "fontSizePt": 11,
+          "italic": true,
+          "muted": true,
+          "align": "left",
+          "placeholder": "Notes on place, season, and the journey behind these photographs"
+        },
+        {
+          "x": 0.12,
+          "y": 0.31,
+          "width": 0.76,
+          "height": 0.56,
+          "role": "body",
+          "fontSizePt": 10.5,
+          "align": "left",
+          "placeholder": "Write your introduction or travel essay here. Frame the itinerary, memories, and visual rhythm that guide the chapters ahead."
+        }
+      ]
+    },
+    {
+      "id": "foreword-photo-intro",
+      "name": "Photo Lead & Introduction",
+      "scope": "page",
+      "style": "basic",
+      "sections": ["foreword"],
+      "photoCount": 1,
+      "hasCaptions": false,
+      "photoSlots": [
+        { "x": 0.1, "y": 0.1, "width": 0.8, "height": 0.34 }
+      ],
+      "textSlots": [
+        {
+          "x": 0.1,
+          "y": 0.48,
+          "width": 0.8,
+          "height": 0.08,
+          "role": "title",
+          "fontSizePt": 22,
+          "bold": true,
+          "align": "left",
+          "placeholder": "Introduction"
+        },
+        {
+          "x": 0.1,
+          "y": 0.58,
+          "width": 0.8,
+          "height": 0.32,
+          "role": "body",
+          "fontSizePt": 10.5,
+          "align": "left",
+          "placeholder": "Share the setting and personal story that opens this book."
+        }
+      ]
+    },
+    {
+      "id": "colophon-gear-notes",
+      "name": "Colophon & Gear Notes",
+      "scope": "page",
+      "style": "basic",
+      "sections": ["colophon"],
+      "photoCount": 0,
+      "hasCaptions": false,
+      "photoSlots": [],
+      "textSlots": [
+        {
+          "x": 0.12,
+          "y": 0.14,
+          "width": 0.76,
+          "height": 0.09,
+          "role": "title",
+          "fontSizePt": 20,
+          "bold": true,
+          "align": "left",
+          "placeholder": "Colophon & Field Notes"
+        },
+        {
+          "x": 0.12,
+          "y": 0.27,
+          "width": 0.36,
+          "height": 0.54,
+          "role": "body",
+          "fontSizePt": 9.5,
+          "align": "left",
+          "muted": true,
+          "placeholder": "CAMERA & LENSES\n• Body / Film Stock\n• Primary Lenses\n\nLOCATIONS\n• Cities & Dates"
+        },
+        {
+          "x": 0.52,
+          "y": 0.27,
+          "width": 0.36,
+          "height": 0.54,
+          "role": "body",
+          "fontSizePt": 9.5,
+          "align": "left",
+          "muted": true,
+          "placeholder": "ACKNOWLEDGMENTS\nThank you to everyone who shared the road.\n\nEDITION DETAILS\nSet in archival typography and printed via Blurb PDF-to-Book."
+        }
+      ]
+    },
+    {
+      "id": "colophon-map-plate",
+      "name": "Itinerary Map & Colophon",
+      "scope": "page",
+      "style": "basic",
+      "sections": ["colophon"],
+      "photoCount": 1,
+      "hasCaptions": false,
+      "photoSlots": [
+        { "x": 0.12, "y": 0.12, "width": 0.76, "height": 0.42 }
+      ],
+      "textSlots": [
+        {
+          "x": 0.12,
+          "y": 0.58,
+          "width": 0.76,
+          "height": 0.07,
+          "role": "subtitle",
+          "fontSizePt": 13,
+          "bold": true,
+          "align": "left",
+          "placeholder": "Route Notes & Edition Colophon"
+        },
+        {
+          "x": 0.12,
+          "y": 0.67,
+          "width": 0.76,
+          "height": 0.21,
+          "role": "copyright",
+          "fontSizePt": 9.5,
+          "muted": true,
+          "align": "left",
+          "placeholder": "Photographed on location. Camera & lens notes, acknowledgments, and printing edition details."
+        }
+      ]
     },
     {
       "id": "copyright-classic",

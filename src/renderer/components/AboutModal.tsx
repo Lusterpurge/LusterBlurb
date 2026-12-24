@@ -9,7 +9,13 @@ import {
   Sparkles,
   Info,
 } from 'lucide-react';
-import { APP_CODENAME, APP_NAME, APP_VERSION, COMPANY_NAME } from '@shared/version';
+import {
+  APP_CODENAME,
+  APP_NAME,
+  APP_VERSION,
+  COMPANY_NAME,
+  formatDisplayVersion,
+} from '@shared/version';
 import { lusterClient, UpdateCheckResult } from '../client/lusterClient';
 import { useDevMode } from '../lib/devMode';
 
@@ -94,7 +100,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
               onClick={handleVersionTap}
               className="text-xs font-mono-tabular font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 cursor-default select-none"
             >
-              v{APP_VERSION}
+              v{formatDisplayVersion(APP_VERSION, devMode)}
             </button>
           </div>
 

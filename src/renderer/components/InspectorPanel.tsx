@@ -20,11 +20,15 @@ import {
   AlertTriangle,
   Info,
   Image as ImageIcon,
+  ImageOff,
   Lock,
   Unlock,
   Sparkles,
   ChevronDown,
   ArrowLeftRight,
+  Plus,
+  Type,
+  Wand2,
 } from 'lucide-react';
 import type {
   ApplyScope,
@@ -57,15 +61,25 @@ import {
   type TemplateDefinition,
 } from '../lib/templateRegistry';
 import { BOOK_THEMES, CURATED_FONTS, getEffectiveBookTheme } from '../lib/themesAndTemplates';
+import {
+  COVER_MANUAL_TEMPLATES,
+  createDefaultCoverStudioConfig,
+  getCoverArchetypeById,
+  resolveCoverStudioPalette,
+} from '../lib/coverStudioEngine';
 import { useBookStore } from '../store/bookStore';
 import { ColorSwatchPicker } from './ColorSwatchPicker';
 
 const SECTION_OPTIONS: Array<Exclude<SectionType, 'cover'>> = [
+  'title-page',
   'copyright',
+  'dedication',
+  'foreword',
   'about-author',
   'toc',
   'subsection',
   'body',
+  'colophon',
   'index',
   'misc',
 ];
@@ -340,9 +354,24 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
   const activePageId = useBookStore((s) => s.activePageId);
   const selectedElementId = useBookStore((s) => s.selectedElementId);
   const selectedSpannedId = useBookStore((s) => s.selectedSpannedId);
+  const selectedCoverElementId = useBookStore((s) => s.selectedCoverElementId);
   const inspectorTab = useBookStore((s) => s.inspectorTab);
 
   const setInspectorTab = useBookStore((s) => s.setInspectorTab);
+  const setCoverStudioOpen = useBookStore((s) => s.setCoverStudioOpen);
+  const setCoverMode = useBookStore((s) => s.setCoverMode);
+  const applyCoverManualTemplate = useBookStore((s) => s.applyCoverManualTemplate);
+  const addCoverManualPhotoBox = useBookStore((s) => s.addCoverManualPhotoBox);
+  const addCoverManualTextBox = useBookStore((s) => s.addCoverManualTextBox);
+  const updateCoverManualElementStore = useBookStore((s) => s.updateCoverManualElement);
+  const placePhotoInCoverManualBoxStore = useBookStore((s) => s.placePhotoInCoverManualBox);
+  const deleteCoverManualElementStore = useBookStore((s) => s.deleteCoverManualElement);
+  const addCoverStudioOverlayPhotoBox = useBookStore((s) => s.addCoverStudioOverlayPhotoBox);
+  const addCoverStudioOverlayTextBox = useBookStore((s) => s.addCoverStudioOverlayTextBox);
+  const updateCoverStudioOverlayElement = useBookStore((s) => s.updateCoverStudioOverlayElement);
+  const placePhotoInCoverStudioOverlayBox = useBookStore((s) => s.placePhotoInCoverStudioOverlayBox);
+  const deleteCoverStudioOverlayElement = useBookStore((s) => s.deleteCoverStudioOverlayElement);
+  const convertCoverStudioToEditable = useBookStore((s) => s.convertCoverStudioToEditable);
   const updateCover = useBookStore((s) => s.updateCover);
   const updatePageSection = useBookStore((s) => s.updatePageSection);
   const updateSubsectionTitle = useBookStore((s) => s.updateSubsectionTitle);
@@ -402,8 +431,36 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
   if (!activeBook) return null;
 
   const isCoverView = activeSpreadIndex === -1;
+  const coverMode = activeBook.cover.coverMode ?? 'studio';
+  const activeCoverStudio =
+    activeBook.cover.studio ?? createDefaultCoverStudioConfig(activeBook);
+  const activeCoverArchetype = getCoverArchetypeById(activeCoverStudio.archetypeId);
+  const selectedCoverElement =
+    isCoverView && selectedCoverElementId
+      ? coverMode === 'studio'
+        ? activeCoverStudio.overlayElements?.find((e) => e.id === selectedCoverElementId) ?? null
+        : (activeBook.cover.manual?.wrapElements ?? activeBook.cover.manual?.frontElements ?? []).find(
+            (e) => e.id === selectedCoverElementId
+          ) ?? null
+      : null;
+  const isSelectedCoverOverlay =
+    coverMode === 'studio' && Boolean(selectedCoverElement);
+  const updateCoverManualElement = isSelectedCoverOverlay
+    ? updateCoverStudioOverlayElement
+    : updateCoverManualElementStore;
+  const placePhotoInCoverManualBox = isSelectedCoverOverlay
+    ? placePhotoInCoverStudioOverlayBox
+    : placePhotoInCoverManualBoxStore;
+  const deleteCoverManualElement = isSelectedCoverOverlay
+    ? deleteCoverStudioOverlayElement
+    : deleteCoverManualElementStore;
   const format = BLURB_FORMATS[activeBook.formatId];
   const theme = getEffectiveBookTheme(activeBook);
+  const activeCoverPalette = resolveCoverStudioPalette(
+    activeCoverArchetype,
+    activeCoverStudio,
+    theme
+  );
   const activePageIdx = activePage
     ? activeBook.pages.findIndex((p) => p.id === activePage.id)
     : -1;
@@ -696,20 +753,191 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
         {inspectorTab === 'layout' && (
           <>
             {isCoverView ? (
-              <div className="py-8 px-3 text-center space-y-2">
-                <LayoutGrid className="w-7 h-7 text-stone-300 mx-auto" />
-                <p className="text-xs font-semibold text-stone-700">Cover View Active</p>
-                <p className="text-[11px] text-stone-500">
-                  Switch to the <strong>Page</strong> tab to customize cover spine text, photos, and wrap colors.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setInspectorTab('page')}
-                  className="mt-2 px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-medium cursor-pointer"
-                >
-                  Open Cover Settings
-                </button>
-              </div>
+              coverMode === 'studio' ? (
+                <div className="space-y-4">
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-semibold text-stone-900">Cover Studio Active</h3>
+                    <p className="text-[11px] text-stone-500 leading-relaxed">
+                      Choose from 14 international full-wrap art &amp; travel photobook cover archetypes across front, spine, back, and flaps.
+                    </p>
+                  </div>
+
+                  {/* Active Archetype Card */}
+                  <div className="p-3 rounded-xl border border-stone-200 bg-stone-50/80 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="block text-[10px] uppercase tracking-wider font-semibold text-amber-800">
+                          {activeCoverArchetype.regionLabel} · {activeCoverArchetype.origin}
+                        </span>
+                        <span className="block text-sm font-semibold text-stone-900 truncate">
+                          {activeCoverArchetype.name}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-stone-300"
+                          style={{ backgroundColor: activeCoverPalette.boardColor }}
+                          title="Cover Board"
+                        />
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-stone-300"
+                          style={{ backgroundColor: activeCoverPalette.accentColor }}
+                          title="Cover Accent"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-stone-600 leading-relaxed">
+                      {activeCoverArchetype.compositionSummary}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setCoverStudioOpen(true)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-medium shadow-xs transition-colors cursor-pointer"
+                  >
+                    <Wand2 className="w-3.5 h-3.5" />
+                    Open Cover Designer Studio
+                  </button>
+
+                  <div className="pt-3 border-t border-stone-200 space-y-2">
+                    <p className="text-[11px] text-stone-500 leading-relaxed">
+                      Want full freeform control over cover photo boxes and text layers? Switch to Manual Canvas to browse Cover Templates.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setCoverMode('manual')}
+                      className="w-full py-1.5 px-3 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800 cursor-pointer"
+                    >
+                      Switch to Manual Canvas Templates
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-stone-900">Cover Templates</h3>
+                      <p className="text-[11px] text-stone-500">
+                        Manual Canvas mode · Basic &amp; Modern starters.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {COVER_MANUAL_TEMPLATES.map((tpl) => {
+                      const active = activeBook.cover.manual?.templateId === tpl.id;
+                      const aspect = format.trimWidthIn / format.trimHeightIn;
+                      const w = 104;
+                      const h = Math.round(Math.max(66, Math.min(118, w / aspect)));
+                      const previewEls = tpl.buildElements(
+                        format.trimWidthIn,
+                        format.trimHeightIn,
+                        theme,
+                        {
+                          title: activeBook.title,
+                          subtitle: activeBook.subtitle,
+                          author: activeBook.author,
+                          photoId: null,
+                        }
+                      );
+                      return (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => applyCoverManualTemplate(tpl.id)}
+                          className={`p-2 rounded-lg border text-left transition-all cursor-pointer space-y-1.5 ${
+                            active
+                              ? 'border-amber-600 bg-amber-50/70 ring-1 ring-amber-600'
+                              : 'border-stone-200 hover:border-stone-300 bg-white'
+                          }`}
+                        >
+                          <div
+                            style={{ width: w, height: h }}
+                            className="relative mx-auto rounded-[2px] bg-stone-800/90 border border-stone-300 overflow-hidden"
+                          >
+                            {previewEls.map((el) => {
+                              const leftPct = (el.rect.x / format.trimWidthIn) * 100;
+                              const topPct = (el.rect.y / format.trimHeightIn) * 100;
+                              const wPct = (el.rect.width / format.trimWidthIn) * 100;
+                              const hPct = (el.rect.height / format.trimHeightIn) * 100;
+                              if (el.type === 'photo') {
+                                return (
+                                  <div
+                                    key={el.id}
+                                    style={{
+                                      left: `${leftPct}%`,
+                                      top: `${topPct}%`,
+                                      width: `${wPct}%`,
+                                      height: `${hPct}%`,
+                                    }}
+                                    className="absolute bg-amber-200/75 border border-amber-500/70"
+                                  />
+                                );
+                              }
+                              return (
+                                <div
+                                  key={el.id}
+                                  style={{
+                                    left: `${leftPct}%`,
+                                    top: `${topPct}%`,
+                                    width: `${wPct}%`,
+                                    height: `${Math.max(hPct, 8)}%`,
+                                  }}
+                                  className="absolute flex items-center justify-center"
+                                >
+                                  <span className="w-4/5 h-[3px] rounded-full bg-white/85" />
+                                </div>
+                              );
+                            })}
+                          </div>
+                          <div className="space-y-0.5">
+                            <span className="block text-[11px] font-medium text-stone-800 leading-tight truncate">
+                              {tpl.name}
+                            </span>
+                            <span className="block text-[10px] text-amber-800 font-medium leading-none capitalize">
+                              {tpl.style}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="pt-2 border-t border-stone-200 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => addCoverManualPhotoBox()}
+                      className="inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-amber-700" />
+                      Photo Box
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addCoverManualTextBox()}
+                      className="inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800 cursor-pointer"
+                    >
+                      <Type className="w-3.5 h-3.5 text-amber-700" />
+                      Text Box
+                    </button>
+                  </div>
+
+                  <div className="pt-2 border-t border-stone-200">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCoverMode('studio');
+                        setCoverStudioOpen(true);
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100/80 text-xs font-medium text-amber-900 cursor-pointer"
+                    >
+                      <Wand2 className="w-3.5 h-3.5" />
+                      Explore Cover Designer Studio
+                    </button>
+                  </div>
+                </div>
+              )
             ) : activePage ? (
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-2">
@@ -977,36 +1205,185 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
             {isCoverView ? (
               <div className="space-y-4">
                 <div>
-                  <h3 className="text-sm font-semibold text-stone-900">Cover Designer</h3>
+                  <h3 className="text-sm font-semibold text-stone-900">Cover Settings</h3>
                   <p className="text-xs text-stone-500 mt-0.5">
-                    {COVER_TYPE_LABELS[activeBook.coverType].label} · Drag photos onto Front or Back panels.
+                    {COVER_TYPE_LABELS[activeBook.coverType].label} · Front cover mode &amp; wrap settings.
                   </p>
                 </div>
 
+                {/* Separate Non-Destructive Cover Mode Switcher */}
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-semibold text-stone-700">
+                    Front Cover Mode
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Front cover mode"
+                    className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-stone-100 border border-stone-200/80"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={coverMode === 'studio'}
+                      onClick={() => setCoverMode('studio')}
+                      className={`py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                        coverMode === 'studio'
+                          ? 'bg-white text-stone-900 shadow-xs'
+                          : 'text-stone-600 hover:text-stone-900'
+                      }`}
+                    >
+                      Cover Studio
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={coverMode === 'manual'}
+                      onClick={() => setCoverMode('manual')}
+                      className={`py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                        coverMode === 'manual'
+                          ? 'bg-white text-stone-900 shadow-xs'
+                          : 'text-stone-600 hover:text-stone-900'
+                      }`}
+                    >
+                      Manual Canvas
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-stone-500 leading-snug">
+                    Both modes are preserved independently when switching.
+                  </p>
+                </div>
+
+                {coverMode === 'studio' ? (
+                  <div className="p-3 rounded-xl border border-amber-200/90 bg-amber-50/50 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-stone-900 truncate">
+                        {activeCoverArchetype.name}
+                      </span>
+                      <span className="text-[10px] font-medium text-amber-800 shrink-0">
+                        {activeCoverArchetype.origin}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCoverStudioOpen(true)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-medium shadow-xs transition-colors cursor-pointer"
+                    >
+                      <Wand2 className="w-3.5 h-3.5" />
+                      Open Cover Designer Studio
+                    </button>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl border border-stone-200 bg-stone-50 space-y-2">
+                    <p className="text-[11px] text-stone-600 leading-relaxed">
+                      Drag, resize, or double-click text boxes on the Front Cover canvas. Browse templates in the <strong>Layout</strong> tab.
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => addCoverManualPhotoBox()}
+                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-[11px] font-medium text-stone-800 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3 text-amber-700" />
+                        Photo Box
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => addCoverManualTextBox()}
+                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-[11px] font-medium text-stone-800 cursor-pointer"
+                      >
+                        <Type className="w-3 h-3 text-amber-700" />
+                        Text Box
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div>
-                  <label htmlFor="cover-spine-input" className="block text-xs font-semibold text-stone-700 mb-1">
-                    Spine Text
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label htmlFor="cover-spine-input" className="block text-xs font-semibold text-stone-700">
+                      Spine Text
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-stone-600 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        data-testid="inspector-spine-all-caps-toggle"
+                        checked={Boolean(
+                          activeBook.cover.studio?.spineAllCaps !== undefined && coverMode === 'studio'
+                            ? activeBook.cover.studio.spineAllCaps
+                            : activeBook.cover.spineAllCaps
+                        )}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          updateCover({
+                            spineAllCaps: checked,
+                            ...(activeBook.cover.studio
+                              ? { studio: { ...activeBook.cover.studio, spineAllCaps: checked } }
+                              : {}),
+                          });
+                        }}
+                        className="accent-amber-700 cursor-pointer"
+                        aria-label="Convert spine text to all caps"
+                      />
+                      All Caps
+                    </label>
+                  </div>
                   <input
                     id="cover-spine-input"
                     type="text"
-                    value={activeBook.cover.spineText}
-                    onChange={(e) => updateCover({ spineText: e.target.value })}
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-600/30"
+                    value={
+                      coverMode === 'studio' && activeBook.cover.studio?.spineOverride !== undefined
+                        ? activeBook.cover.studio.spineOverride
+                        : activeBook.cover.spineText
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      updateCover({
+                        spineText: val,
+                        ...(activeBook.cover.studio
+                          ? { studio: { ...activeBook.cover.studio, spineOverride: val } }
+                          : {}),
+                      });
+                    }}
+                    className={`w-full px-3 py-2 text-xs rounded-lg border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-600/30 ${
+                      (coverMode === 'studio' && activeBook.cover.studio?.spineAllCaps !== undefined
+                        ? activeBook.cover.studio.spineAllCaps
+                        : activeBook.cover.spineAllCaps)
+                        ? 'uppercase'
+                        : ''
+                    }`}
                   />
                 </div>
 
+                {coverMode === 'studio' && (
+                  <div>
+                    <label htmlFor="cover-front-photo" className="block text-xs font-semibold text-stone-700 mb-1">
+                      Front Cover Photo
+                    </label>
+                    <select
+                      id="cover-front-photo"
+                      value={activeBook.cover.studio?.photoId ?? activeBook.cover.frontPhotoId ?? ''}
+                      onChange={(e) => updateCover({ frontPhotoId: e.target.value || null })}
+                      className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 bg-white"
+                    >
+                      <option value="">None (Typographic Cover)</option>
+                      {activeBook.photos.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.filename}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div>
-                  <label htmlFor="cover-front-photo" className="block text-xs font-semibold text-stone-700 mb-1">
-                    Front Cover Photo
+                  <label htmlFor="cover-back-photo" className="block text-xs font-semibold text-stone-700 mb-1">
+                    Back Cover Photo
                   </label>
                   <select
-                    id="cover-front-photo"
-                    value={activeBook.cover.frontPhotoId ?? ''}
-                    onChange={(e) => updateCover({ frontPhotoId: e.target.value || null })}
+                    id="cover-back-photo"
+                    value={activeBook.cover.backPhotoId ?? ''}
+                    onChange={(e) => updateCover({ backPhotoId: e.target.value || null })}
                     className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 bg-white"
                   >
-                    <option value="">None (Solid Linen / Theme Color)</option>
+                    <option value="">None (Solid Cover Wrap)</option>
                     {activeBook.photos.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.filename}
@@ -1017,7 +1394,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
 
                 <div>
                   <label htmlFor="cover-bg-color" className="block text-xs font-semibold text-stone-700 mb-1.5">
-                    Cover Wrap Color
+                    Spine &amp; Back Wrap Color
                   </label>
                   <div className="flex items-center gap-2">
                     <ColorSwatchPicker
@@ -1411,6 +1788,449 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
         {/* === ELEMENT TAB === */}
         {inspectorTab === 'element' && (
           <>
+            {isCoverView ? (
+              coverMode === 'studio' && !selectedCoverElement ? (
+                <div className="py-6 px-3 text-center space-y-3">
+                  <Wand2 className="w-7 h-7 text-amber-700 mx-auto" />
+                  <p className="text-xs font-semibold text-stone-800">Cover Studio Mode Active</p>
+                  <p className="text-[11px] text-stone-500 leading-relaxed">
+                    Add overlay photo or text boxes anywhere across the full cover wrap, or open Cover Designer Studio to customize the full wrap.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => addCoverStudioOverlayPhotoBox()}
+                      className="py-1.5 px-2.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800 cursor-pointer"
+                    >
+                      + Photo Box
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addCoverStudioOverlayTextBox()}
+                      className="py-1.5 px-2.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800 cursor-pointer"
+                    >
+                      + Text Box
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCoverStudioOpen(true)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-medium cursor-pointer"
+                  >
+                    <Wand2 className="w-3.5 h-3.5" />
+                    Open Cover Designer Studio
+                  </button>
+                  <div className="flex items-center justify-center gap-3 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => convertCoverStudioToEditable()}
+                      className="text-[11px] font-medium text-stone-600 hover:text-stone-900 hover:underline cursor-pointer"
+                    >
+                      Convert to Editable
+                    </button>
+                    <span className="text-stone-300">·</span>
+                    <button
+                      type="button"
+                      onClick={() => setCoverMode('manual')}
+                      className="text-[11px] font-medium text-amber-800 hover:underline cursor-pointer"
+                    >
+                      Manual Canvas
+                    </button>
+                  </div>
+                </div>
+              ) : selectedCoverElement?.type === 'photo' ? (
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-stone-900">Cover Photo Box</h3>
+                    <p className="text-xs text-stone-500 font-mono-tabular mt-0.5">
+                      {selectedCoverElement.rect.width.toFixed(2)}" × {selectedCoverElement.rect.height.toFixed(2)}"
+                    </p>
+                  </div>
+
+                  <div>
+                    <label htmlFor="cover-manual-photo-select" className="block text-xs font-semibold text-stone-700 mb-1">
+                      Assigned Photo
+                    </label>
+                    <select
+                      id="cover-manual-photo-select"
+                      value={selectedCoverElement.photoId ?? ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        placePhotoInCoverManualBox(selectedCoverElement.id, val || null);
+                      }}
+                      className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 bg-white"
+                    >
+                      <option value="">Empty Photo Box</option>
+                      {activeBook.photos.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.filename}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {renderDpiMeter(
+                    selectedCoverElement.photoId,
+                    selectedCoverElement.rect,
+                    selectedCoverElement.zoom,
+                    selectedCoverElement.rotation
+                  )}
+
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs text-stone-700">
+                      <span className="font-medium">Zoom / Crop</span>
+                      <span className="font-mono-tabular">{selectedCoverElement.zoom.toFixed(2)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={3}
+                      step={0.05}
+                      value={selectedCoverElement.zoom}
+                      onChange={(e) =>
+                        updateCoverManualElement(selectedCoverElement.id, {
+                          zoom: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-amber-700"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateCoverManualElement(selectedCoverElement.id, {
+                        rotation: (((selectedCoverElement.rotation + 90) % 360) as RotationDegrees),
+                      })
+                    }
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800 cursor-pointer"
+                  >
+                    <RotateCw className="w-3.5 h-3.5 text-amber-700" />
+                    Rotate 90° ({selectedCoverElement.rotation}°)
+                  </button>
+
+                  <div className="pt-3 border-t border-stone-200 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-stone-700">Frame Border</span>
+                      <span className="font-mono-tabular text-stone-500">
+                        {selectedCoverElement.borderWidthIn === 0
+                          ? 'None'
+                          : `${selectedCoverElement.borderWidthIn.toFixed(2)}"`}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="range"
+                        min={0}
+                        max={0.2}
+                        step={0.02}
+                        value={selectedCoverElement.borderWidthIn}
+                        onChange={(e) =>
+                          updateCoverManualElement(selectedCoverElement.id, {
+                            borderWidthIn: Number(e.target.value),
+                          })
+                        }
+                        className="flex-1 accent-amber-700"
+                      />
+                      <ColorSwatchPicker
+                        ariaLabel="Cover photo border color"
+                        value={selectedCoverElement.borderColor}
+                        onChange={(hex) =>
+                          updateCoverManualElement(selectedCoverElement.id, {
+                            borderColor: hex,
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-3 border-t border-stone-200 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-stone-700">Corner Radius</span>
+                      <span className="font-mono-tabular text-stone-500">
+                        {(selectedCoverElement.cornerRadiusIn ?? 0) === 0
+                          ? 'Sharp'
+                          : `${(selectedCoverElement.cornerRadiusIn ?? 0).toFixed(2)}"`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={0.4}
+                      step={0.02}
+                      value={selectedCoverElement.cornerRadiusIn ?? 0}
+                      onChange={(e) =>
+                        updateCoverManualElement(selectedCoverElement.id, {
+                          cornerRadiusIn: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-amber-700"
+                    />
+                  </div>
+
+                  <div className="pt-3 border-t border-stone-200 space-y-2">
+                    <button
+                      type="button"
+                      data-testid="remove-photo-from-box-btn"
+                      disabled={!selectedCoverElement.photoId}
+                      onClick={() =>
+                        updateCoverManualElement(selectedCoverElement.id, {
+                          photoId: null,
+                          zoom: 1,
+                          panX: 0,
+                          panY: 0,
+                          rotation: 0,
+                        })
+                      }
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-45 disabled:cursor-not-allowed text-xs font-medium text-stone-700 transition-colors cursor-pointer"
+                    >
+                      <ImageOff className="w-3.5 h-3.5 text-stone-500" />
+                      Remove Photo from Photo Box
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteCoverManualElement(selectedCoverElement.id)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-medium text-red-700 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete Cover Photo Box
+                    </button>
+                  </div>
+                </div>
+              ) : selectedCoverElement?.type === 'text' ? (
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-stone-900">Cover Text Box</h3>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      Edit on the Front Cover canvas or below.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor="cover-text-editor" className="block text-xs font-semibold text-stone-700">
+                      Text Content
+                    </label>
+                    <textarea
+                      id="cover-text-editor"
+                      rows={3}
+                      value={selectedCoverElement.content}
+                      onChange={(e) =>
+                        updateCoverManualElement(selectedCoverElement.id, {
+                          content: e.target.value,
+                        })
+                      }
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-600/30"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor="cover-text-font" className="block text-xs font-semibold text-stone-700">
+                      Font Family
+                    </label>
+                    <select
+                      id="cover-text-font"
+                      value={selectedCoverElement.fontFamily}
+                      onChange={(e) =>
+                        updateCoverManualElement(selectedCoverElement.id, {
+                          fontFamily: e.target.value,
+                        })
+                      }
+                      className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 bg-white"
+                    >
+                      {CURATED_FONTS.map((f) => (
+                        <option key={f.name} value={f.name}>
+                          {f.name} ({f.category})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs text-stone-700">
+                      <span className="font-medium">Font Size</span>
+                      <span className="font-mono-tabular">{selectedCoverElement.fontSizePt} pt</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={64}
+                      step={1}
+                      value={selectedCoverElement.fontSizePt}
+                      onChange={(e) =>
+                        updateCoverManualElement(selectedCoverElement.id, {
+                          fontSizePt: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-amber-700"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 flex items-center gap-1 p-0.5 bg-stone-100 rounded-lg">
+                      <button
+                        type="button"
+                        aria-label="Bold"
+                        onClick={() =>
+                          updateCoverManualElement(selectedCoverElement.id, {
+                            bold: !selectedCoverElement.bold,
+                          })
+                        }
+                        className={`flex-1 py-1.5 rounded-md flex items-center justify-center cursor-pointer ${
+                          selectedCoverElement.bold ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
+                        }`}
+                      >
+                        <Bold className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Italic"
+                        onClick={() =>
+                          updateCoverManualElement(selectedCoverElement.id, {
+                            italic: !selectedCoverElement.italic,
+                          })
+                        }
+                        className={`flex-1 py-1.5 rounded-md flex items-center justify-center cursor-pointer ${
+                          selectedCoverElement.italic ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
+                        }`}
+                      >
+                        <Italic className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Underline"
+                        onClick={() =>
+                          updateCoverManualElement(selectedCoverElement.id, {
+                            underline: !selectedCoverElement.underline,
+                          })
+                        }
+                        className={`flex-1 py-1.5 rounded-md flex items-center justify-center cursor-pointer ${
+                          selectedCoverElement.underline ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
+                        }`}
+                      >
+                        <Underline className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="flex-1 flex items-center gap-1 p-0.5 bg-stone-100 rounded-lg">
+                      {(
+                        [
+                          { id: 'left', icon: AlignLeft },
+                          { id: 'center', icon: AlignCenter },
+                          { id: 'right', icon: AlignRight },
+                        ] as const
+                      ).map((a) => {
+                        const Icon = a.icon;
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() =>
+                              updateCoverManualElement(selectedCoverElement.id, {
+                                align: a.id,
+                              })
+                            }
+                            className={`flex-1 py-1.5 rounded-md flex items-center justify-center cursor-pointer ${
+                              selectedCoverElement.align === a.id
+                                ? 'bg-white text-stone-900 shadow-xs'
+                                : 'text-stone-600'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2 border-t border-stone-200">
+                    <span className="text-xs font-medium text-stone-700">Text Color</span>
+                    <ColorSwatchPicker
+                      ariaLabel="Cover text color"
+                      value={selectedCoverElement.color}
+                      onChange={(hex) =>
+                        updateCoverManualElement(selectedCoverElement.id, {
+                          color: hex,
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-1.5 pt-2 border-t border-stone-200">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-stone-700">Scrim / Box Fill</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono-tabular text-stone-500">
+                          {Math.round((selectedCoverElement.backgroundOpacity ?? 0) * 100)}%
+                        </span>
+                        <ColorSwatchPicker
+                          ariaLabel="Cover text box fill"
+                          size="sm"
+                          value={selectedCoverElement.backgroundColor ?? '#1C1917'}
+                          onChange={(hex) =>
+                            updateCoverManualElement(selectedCoverElement.id, {
+                              backgroundColor: hex,
+                              backgroundOpacity:
+                                (selectedCoverElement.backgroundOpacity ?? 0) === 0
+                                  ? 0.55
+                                  : selectedCoverElement.backgroundOpacity,
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={selectedCoverElement.backgroundOpacity ?? 0}
+                      onChange={(e) =>
+                        updateCoverManualElement(selectedCoverElement.id, {
+                          backgroundColor: selectedCoverElement.backgroundColor ?? '#1C1917',
+                          backgroundOpacity: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-amber-700"
+                    />
+                  </div>
+
+                  <div className="pt-3 border-t border-stone-200">
+                    <button
+                      type="button"
+                      onClick={() => deleteCoverManualElement(selectedCoverElement.id)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-medium text-red-700 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete Cover Text Box
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="py-10 px-4 text-center space-y-2.5">
+                  <ImageIcon className="w-8 h-8 text-stone-300 mx-auto" />
+                  <p className="text-xs font-semibold text-stone-700">No Cover Element Selected</p>
+                  <p className="text-[11px] text-stone-500 leading-relaxed">
+                    Click any photo box or text layer on the Front Cover canvas to adjust crop, border, or typography.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => addCoverManualPhotoBox()}
+                      className="py-1.5 px-2.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800 cursor-pointer"
+                    >
+                      + Photo Box
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addCoverManualTextBox()}
+                      className="py-1.5 px-2.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800 cursor-pointer"
+                    >
+                      + Text Box
+                    </button>
+                  </div>
+                </div>
+              )
+            ) : (
+              <>
             {(() => {
               const photoTarget:
                 | {
@@ -1451,6 +2271,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     ) => void;
                     onApplyLock: (nextLocked: boolean, scope: ApplyScope) => void;
                     onUnlinkCaption?: () => void;
+                    onRemovePhoto: () => void;
                     onDelete: (includeCaption: boolean) => void;
                   }
                 | null = selectedSpanned
@@ -1470,6 +2291,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                       applySpannedStyleToScope(selectedSpanned.id, patch, scope),
                     onApplyLock: (nextLocked, scope) =>
                       setSpannedLockScope(selectedSpanned.id, nextLocked, scope),
+                    onRemovePhoto: () =>
+                      updateSpanned(selectedSpanned.id, {
+                        photoId: null,
+                        zoom: 1,
+                        panX: 0,
+                        panY: 0,
+                        rotation: 0,
+                      }),
                     onDelete: () => deleteSpanned(selectedSpanned.id),
                   }
                 : activePage && selectedElement?.type === 'photo'
@@ -1502,6 +2331,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     onUnlinkCaption: selectedElement.linkedCaptionId
                       ? () => unlinkCaptionFromPhoto(activePage.id, selectedElement.id)
                       : undefined,
+                    onRemovePhoto: () =>
+                      updateElement(activePage.id, selectedElement.id, (el) =>
+                        el.type === 'photo'
+                          ? { ...el, photoId: null, zoom: 1, panX: 0, panY: 0, rotation: 0 }
+                          : el
+                      ),
                     onDelete: (includeCaption) =>
                       deleteElement(activePage.id, selectedElement.id, includeCaption),
                   }
@@ -1745,8 +2580,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     </div>
                   )}
 
-                  {/* Delete Photo Box */}
-                  <div className="pt-3 border-t border-stone-200">
+                  {/* Remove Photo & Delete Photo Box */}
+                  <div className="pt-3 border-t border-stone-200 space-y-2">
+                    <button
+                      type="button"
+                      data-testid="remove-photo-from-box-btn"
+                      disabled={!photoTarget.photoId}
+                      onClick={() => photoTarget.onRemovePhoto()}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-45 disabled:cursor-not-allowed text-xs font-medium text-stone-700 transition-colors cursor-pointer"
+                    >
+                      <ImageOff className="w-3.5 h-3.5 text-stone-500" />
+                      Remove Photo from Photo Box
+                    </button>
                     <button
                       type="button"
                       onClick={() => photoTarget.onDelete(false)}
@@ -2208,6 +3053,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                 </p>
               </div>
             ) : null}
+              </>
+            )}
           </>
         )}
 

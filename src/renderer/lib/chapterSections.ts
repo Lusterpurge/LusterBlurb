@@ -2,9 +2,13 @@ import type { ApplyScope, BookPage } from '../uiTypes';
 import { buildSpreads, SECTION_LABELS } from './blurbSpecs';
 
 export const SINGLE_PAGE_SECTIONS = new Set<BookPage['section']>([
+  'title-page',
   'copyright',
+  'dedication',
+  'foreword',
   'about-author',
   'toc',
+  'colophon',
 ]);
 
 export function isSinglePageSection(section: BookPage['section']): boolean {

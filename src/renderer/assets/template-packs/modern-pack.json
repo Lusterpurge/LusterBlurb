@@ -124,6 +124,383 @@
         { "x": 0.7, "y": 0.1, "width": 1.22, "height": 0.8 }
       ],
       "textSlots": []
+    },
+    {
+      "id": "modern-title-page-gallery",
+      "name": "Modern · Swiss Title Plate",
+      "scope": "page",
+      "style": "modern",
+      "sections": ["title-page"],
+      "photoCount": 1,
+      "hasCaptions": false,
+      "design": {
+        "photoStyle": {
+          "borderWidthIn": 0.08,
+          "borderColorToken": "textPrimary",
+          "cornerRadiusIn": 0,
+          "shadow": "none"
+        }
+      },
+      "photoSlots": [
+        { "x": 0.1, "y": 0.44, "width": 0.8, "height": 0.42 }
+      ],
+      "textSlots": [
+        {
+          "x": 0.1,
+          "y": 0.12,
+          "width": 0.8,
+          "height": 0.14,
+          "role": "title",
+          "fontSizePt": 34,
+          "bold": true,
+          "align": "left",
+          "placeholder": "Book Title"
+        },
+        {
+          "x": 0.1,
+          "y": 0.28,
+          "width": 0.8,
+          "height": 0.08,
+          "role": "subtitle",
+          "fontSizePt": 11.5,
+          "muted": true,
+          "align": "left",
+          "placeholder": "Subtitle · Author Name · Year"
+        }
+      ]
+    },
+    {
+      "id": "modern-dedication-asymmetric",
+      "name": "Modern · Asymmetric Epigraph",
+      "scope": "page",
+      "style": "modern",
+      "sections": ["dedication"],
+      "photoCount": 0,
+      "hasCaptions": false,
+      "photoSlots": [],
+      "textSlots": [
+        {
+          "x": 0.24,
+          "y": 0.32,
+          "width": 0.64,
+          "height": 0.22,
+          "role": "subtitle",
+          "fontSizePt": 16,
+          "italic": true,
+          "align": "right",
+          "placeholder": "Dedicated to every quiet morning on the road."
+        },
+        {
+          "x": 0.36,
+          "y": 0.56,
+          "width": 0.52,
+          "height": 0.06,
+          "role": "caption",
+          "fontSizePt": 9.5,
+          "bold": true,
+          "muted": true,
+          "align": "right",
+          "placeholder": "— Author / Attribution"
+        }
+      ]
+    },
+    {
+      "id": "modern-foreword-columns",
+      "name": "Modern · Two-Column Essay",
+      "scope": "page",
+      "style": "modern",
+      "sections": ["foreword"],
+      "photoCount": 0,
+      "hasCaptions": false,
+      "photoSlots": [],
+      "textSlots": [
+        {
+          "x": 0.1,
+          "y": 0.11,
+          "width": 0.8,
+          "height": 0.1,
+          "role": "title",
+          "fontSizePt": 28,
+          "bold": true,
+          "align": "left",
+          "placeholder": "Foreword"
+        },
+        {
+          "x": 0.1,
+          "y": 0.25,
+          "width": 0.38,
+          "height": 0.62,
+          "role": "body",
+          "fontSizePt": 10,
+          "align": "left",
+          "placeholder": "Opening column of your essay or travel foreword..."
+        },
+        {
+          "x": 0.52,
+          "y": 0.25,
+          "width": 0.38,
+          "height": 0.62,
+          "role": "body",
+          "fontSizePt": 10,
+          "align": "left",
+          "placeholder": "Continuation column of your essay..."
+        }
+      ]
+    },
+    {
+      "id": "modern-colophon-framed",
+      "name": "Modern · Exhibition Colophon",
+      "scope": "page",
+      "style": "modern",
+      "sections": ["colophon"],
+      "photoCount": 1,
+      "hasCaptions": false,
+      "design": {
+        "photoStyle": {
+          "borderWidthIn": 0.08,
+          "borderColorToken": "textPrimary",
+          "cornerRadiusIn": 0,
+          "shadow": "none"
+        }
+      },
+      "photoSlots": [
+        { "x": 0.52, "y": 0.14, "width": 0.38, "height": 0.44 }
+      ],
+      "textSlots": [
+        {
+          "x": 0.1,
+          "y": 0.14,
+          "width": 0.38,
+          "height": 0.09,
+          "role": "title",
+          "fontSizePt": 20,
+          "bold": true,
+          "align": "left",
+          "placeholder": "Field Notes"
+        },
+        {
+          "x": 0.1,
+          "y": 0.26,
+          "width": 0.38,
+          "height": 0.58,
+          "role": "body",
+          "fontSizePt": 9.5,
+          "muted": true,
+          "align": "left",
+          "placeholder": "Camera gear, film stocks, locations visited, and acknowledgments."
+        },
+        {
+          "x": 0.52,
+          "y": 0.64,
+          "width": 0.38,
+          "height": 0.2,
+          "role": "copyright",
+          "fontSizePt": 9,
+          "muted": true,
+          "align": "left",
+          "placeholder": "Edition & printing colophon."
+        }
+      ]
+    },
+    {
+      "id": "modern-copyright-minimal",
+      "name": "Modern · Swiss Imprint",
+      "scope": "page",
+      "style": "modern",
+      "sections": ["copyright"],
+      "photoCount": 0,
+      "hasCaptions": false,
+      "photoSlots": [],
+      "textSlots": [
+        {
+          "x": 0.1,
+          "y": 0.66,
+          "width": 0.8,
+          "height": 0.07,
+          "role": "subtitle",
+          "fontSizePt": 11,
+          "bold": true,
+          "align": "left",
+          "placeholder": "FIRST EDITION · ARCHIVAL PRINT"
+        },
+        {
+          "x": 0.1,
+          "y": 0.74,
+          "width": 0.8,
+          "height": 0.16,
+          "role": "copyright",
+          "fontSizePt": 9,
+          "muted": true,
+          "align": "left",
+          "placeholder": "All photographs & text © Author. All rights reserved."
+        }
+      ]
+    },
+    {
+      "id": "modern-about-author-framed",
+      "name": "Modern · Bold Portrait Bio",
+      "scope": "page",
+      "style": "modern",
+      "sections": ["about-author"],
+      "photoCount": 1,
+      "hasCaptions": false,
+      "design": {
+        "photoStyle": {
+          "borderWidthIn": 0.1,
+          "borderColorToken": "textPrimary",
+          "cornerRadiusIn": 0,
+          "shadow": "none"
+        }
+      },
+      "photoSlots": [
+        { "x": 0.5, "y": 0.14, "width": 0.4, "height": 0.68 }
+      ],
+      "textSlots": [
+        {
+          "x": 0.1,
+          "y": 0.16,
+          "width": 0.36,
+          "height": 0.1,
+          "role": "title",
+          "fontSizePt": 24,
+          "bold": true,
+          "align": "left",
+          "placeholder": "About the Author"
+        },
+        {
+          "x": 0.1,
+          "y": 0.29,
+          "width": 0.36,
+          "height": 0.52,
+          "role": "body",
+          "fontSizePt": 10,
+          "muted": true,
+          "align": "left",
+          "placeholder": "Short biography, photography background, and contact or website."
+        }
+      ]
+    },
+    {
+      "id": "modern-toc-swiss",
+      "name": "Modern · Swiss Index Contents",
+      "scope": "page",
+      "style": "modern",
+      "sections": ["toc"],
+      "photoCount": 0,
+      "hasCaptions": false,
+      "photoSlots": [],
+      "textSlots": [
+        {
+          "x": 0.1,
+          "y": 0.1,
+          "width": 0.8,
+          "height": 0.11,
+          "role": "title",
+          "fontSizePt": 30,
+          "bold": true,
+          "align": "left",
+          "placeholder": "CONTENTS"
+        },
+        {
+          "x": 0.1,
+          "y": 0.25,
+          "width": 0.8,
+          "height": 0.64,
+          "role": "toc-entry",
+          "fontSizePt": 11.5,
+          "align": "left",
+          "placeholder": ""
+        }
+      ]
+    },
+    {
+      "id": "modern-subsection-framed",
+      "name": "Modern · Bold Chapter Plate",
+      "scope": "page",
+      "style": "modern",
+      "sections": ["subsection"],
+      "photoCount": 1,
+      "hasCaptions": false,
+      "design": {
+        "photoStyle": {
+          "borderWidthIn": 0.1,
+          "borderColorToken": "textPrimary",
+          "cornerRadiusIn": 0,
+          "shadow": "none"
+        }
+      },
+      "photoSlots": [
+        { "x": 0.1, "y": 0.32, "width": 0.8, "height": 0.56 }
+      ],
+      "textSlots": [
+        {
+          "x": 0.1,
+          "y": 0.11,
+          "width": 0.8,
+          "height": 0.11,
+          "role": "title",
+          "fontSizePt": 28,
+          "bold": true,
+          "align": "left",
+          "placeholder": "Chapter Title"
+        },
+        {
+          "x": 0.1,
+          "y": 0.22,
+          "width": 0.8,
+          "height": 0.07,
+          "role": "subtitle",
+          "fontSizePt": 11,
+          "muted": true,
+          "align": "left",
+          "placeholder": "Optional Subtitle or Date"
+        }
+      ]
+    },
+    {
+      "id": "modern-index-grid",
+      "name": "Modern · Structured Plate Index",
+      "scope": "page",
+      "style": "modern",
+      "sections": ["index"],
+      "photoCount": 0,
+      "hasCaptions": false,
+      "photoSlots": [],
+      "textSlots": [
+        {
+          "x": 0.1,
+          "y": 0.1,
+          "width": 0.8,
+          "height": 0.09,
+          "role": "title",
+          "fontSizePt": 24,
+          "bold": true,
+          "align": "left",
+          "placeholder": "PLATE INDEX"
+        },
+        {
+          "x": 0.1,
+          "y": 0.23,
+          "width": 0.37,
+          "height": 0.66,
+          "role": "body",
+          "fontSizePt": 9,
+          "muted": true,
+          "align": "left",
+          "placeholder": "Locations, plates & dates..."
+        },
+        {
+          "x": 0.52,
+          "y": 0.23,
+          "width": 0.38,
+          "height": 0.66,
+          "role": "body",
+          "fontSizePt": 9,
+          "muted": true,
+          "align": "left",
+          "placeholder": "Additional entries..."
+        }
+      ]
     }
   ]
 }

@@ -47,6 +47,18 @@ import { ExportResult, lusterClient, type PdfExportProgress } from '../client/lu
 import { useBookStore } from '../store/bookStore';
 import { useDevMode } from '../lib/devMode';
 import { useDevLayoutPrefs } from '../lib/devLayoutPrefs';
+import {
+  computeAutoSpineFontSizePx,
+  createDefaultCoverStudioConfig,
+  getCoverArchetypeById,
+  getEffectiveCoverStudioConfig,
+  instantiateCoverManualTemplate,
+  resolveCoverFontStack,
+  resolveCoverStudioPalette,
+  resolveReadableWrapInk,
+} from '../lib/coverStudioEngine';
+import { CoverStudioFullWrapRenderer } from './CoverStudioFullWrapRenderer';
+import { CoverManualFrontPanel } from './CoverManualFrontPanel';
 
 type FinalizingTab = 'preview' | 'specs' | 'pages' | 'proofread' | 'export';
 type PreviewFlipAnim = 'none' | 'crossfade' | 'slide' | 'hinge' | 'paper-curl';
@@ -696,18 +708,138 @@ export const FinalizingWorkspace: React.FC<FinalizingWorkspaceProps> = ({
   };
 
   const renderCleanCover = (ppi: number) => {
-    const flapW = coverDims.flapWidthIn * ppi;
+    const flapW = coverDims.hasFlaps ? coverDims.flapWidthIn * ppi : 0;
     const panelW = coverDims.frontWidthIn * ppi;
     const spineW = Math.max(22, coverDims.spineWidthIn * ppi);
+    const totalWrapW = (coverDims.hasFlaps ? flapW * 2 : 0) + panelW * 2 + spineW;
     const hPx = coverDims.heightIn * ppi;
+
     const frontPhoto = activeBook.cover.frontPhotoId
-      ? photoMap.get(activeBook.cover.frontPhotoId)
+      ? photoMap.get(activeBook.cover.frontPhotoId) ?? null
       : null;
-    const backPhoto = activeBook.cover.backPhotoId
-      ? photoMap.get(activeBook.cover.backPhotoId)
-      : null;
+    const isStudioCover = (activeBook.cover.coverMode ?? 'studio') === 'studio';
+    const studioCfg = getEffectiveCoverStudioConfig(activeBook);
+    const studioArchetype = getCoverArchetypeById(studioCfg.archetypeId);
+    const studioPalette = resolveCoverStudioPalette(studioArchetype, studioCfg, theme);
+    const studioFrontPhoto =
+      (studioCfg.photoId ? photoMap.get(studioCfg.photoId) ?? null : null) ?? frontPhoto;
+    const effectiveBackPhotoId =
+      studioCfg.backPhotoId !== undefined ? studioCfg.backPhotoId : activeBook.cover.backPhotoId;
+    const backPhoto = effectiveBackPhotoId ? photoMap.get(effectiveBackPhotoId) ?? null : null;
+
+    if (isStudioCover) {
+      return (
+        <div
+          className="relative flex book-spread-shadow rounded-[3px] overflow-hidden select-none"
+          style={{ width: totalWrapW, height: hPx, backgroundColor: studioPalette.boardColor }}
+        >
+          <CoverStudioFullWrapRenderer
+            config={studioCfg}
+            formatId={activeBook.formatId}
+            coverType={activeBook.coverType}
+            bookMeta={{
+              title: activeBook.title,
+              subtitle: activeBook.subtitle,
+              author: activeBook.author,
+            }}
+            bookCover={{
+              spineText: activeBook.cover.spineText,
+              spineAllCaps: activeBook.cover.spineAllCaps,
+              backBlurb: activeBook.cover.backBlurb,
+              frontFlapText: activeBook.cover.frontFlapText,
+              backFlapText: activeBook.cover.backFlapText,
+              backPhotoId: activeBook.cover.backPhotoId,
+            }}
+            bookTheme={theme}
+            frontPhoto={studioFrontPhoto}
+            backPhoto={backPhoto}
+            flapWidthPx={flapW}
+            panelWidthPx={panelW}
+            spineWidthPx={spineW}
+            heightPx={hPx}
+            hasFlaps={coverDims.hasFlaps}
+            showBindingCues
+          />
+          {(studioCfg.overlayElements?.length ?? 0) > 0 && (
+            <CoverManualFrontPanel
+              elements={studioCfg.overlayElements ?? []}
+              photoMap={photoMap}
+              trimWidthIn={coverDims.totalWidthIn}
+              trimHeightIn={coverDims.heightIn}
+              widthPx={totalWrapW}
+              heightPx={hPx}
+              backgroundColor="transparent"
+              textColor={studioPalette.wrapInkColor}
+              interactive={false}
+              overlayMode
+            />
+          )}
+        </div>
+      );
+    }
+
+    // Manual cover mode — converted full-wrap with optional preserved Studio backdrop
+    if (activeBook.cover.manual?.wrapElements) {
+      const manualBackdrop = activeBook.cover.manual.backdropStudio ?? null;
+      const manualBg = activeBook.cover.manual.backgroundColor || activeBook.cover.backgroundColor || theme.coverBg;
+      const manualInk = activeBook.cover.manual.textColor || activeBook.cover.textColor || theme.coverText;
+      return (
+        <div
+          className="relative flex book-spread-shadow rounded-[3px] overflow-hidden select-none"
+          style={{ width: totalWrapW, height: hPx, backgroundColor: manualBg, color: manualInk }}
+        >
+          {manualBackdrop && (
+            <CoverStudioFullWrapRenderer
+              config={manualBackdrop}
+              formatId={activeBook.formatId}
+              coverType={activeBook.coverType}
+              bookMeta={{
+                title: activeBook.title,
+                subtitle: activeBook.subtitle,
+                author: activeBook.author,
+              }}
+              bookCover={{
+                spineText: activeBook.cover.spineText,
+                spineAllCaps: activeBook.cover.spineAllCaps,
+                backBlurb: activeBook.cover.backBlurb,
+                frontFlapText: activeBook.cover.frontFlapText,
+                backFlapText: activeBook.cover.backFlapText,
+                backPhotoId: activeBook.cover.backPhotoId,
+              }}
+              bookTheme={theme}
+              frontPhoto={null}
+              backPhoto={null}
+              flapWidthPx={flapW}
+              panelWidthPx={panelW}
+              spineWidthPx={spineW}
+              heightPx={hPx}
+              hasFlaps={coverDims.hasFlaps}
+              showBindingCues
+              backdropOnly
+            />
+          )}
+          <CoverManualFrontPanel
+            elements={activeBook.cover.manual.wrapElements}
+            photoMap={photoMap}
+            trimWidthIn={coverDims.totalWidthIn}
+            trimHeightIn={coverDims.heightIn}
+            widthPx={totalWrapW}
+            heightPx={hPx}
+            backgroundColor={manualBackdrop ? 'transparent' : manualBg}
+            textColor={manualInk}
+            interactive={false}
+            overlayMode={Boolean(manualBackdrop)}
+          />
+        </div>
+      );
+    }
+
+    // Classic manual cover mode (front panel templates + standard wrap)
     const coverBg = activeBook.cover.backgroundColor || theme.coverBg;
-    const coverText = activeBook.cover.textColor || theme.coverText;
+    const coverText = activeBook.cover.textColor
+      ? activeBook.cover.textColor
+      : resolveReadableWrapInk(coverBg, theme.coverText);
+    const spineFontCss = theme.headingFont;
 
     return (
       <div
@@ -717,7 +849,7 @@ export const FinalizingWorkspace: React.FC<FinalizingWorkspaceProps> = ({
         {coverDims.hasFlaps && (
           <div
             style={{ width: flapW }}
-            className="p-5 flex flex-col justify-between border-r border-white/15 text-[10px]"
+            className="p-5 flex flex-col justify-between border-r border-current/15 text-[10px]"
           >
             <div className="whitespace-pre-wrap opacity-85 leading-relaxed">
               {activeBook.cover.backFlapText}
@@ -729,7 +861,7 @@ export const FinalizingWorkspace: React.FC<FinalizingWorkspaceProps> = ({
         {/* Back Cover */}
         <div
           style={{ width: panelW }}
-          className="relative flex flex-col items-center justify-center p-8 text-center border-r border-white/15 overflow-hidden"
+          className="relative flex flex-col items-center justify-center p-8 text-center border-r border-current/15 overflow-hidden"
         >
           {backPhoto && (
             <img
@@ -747,44 +879,69 @@ export const FinalizingWorkspace: React.FC<FinalizingWorkspaceProps> = ({
 
         {/* Spine */}
         <div
-          style={{ width: spineW }}
-          className="flex items-center justify-center border-r border-white/15 bg-black/15"
+          data-testid="review-cover-spine"
+          style={{ width: spineW, color: coverText }}
+          className="flex items-center justify-center border-r border-current/20 bg-black/10 overflow-hidden"
         >
-          <span
-            style={{
-              writingMode: 'vertical-rl',
-              fontFamily: theme.headingFont,
-              fontSize: `${Math.max(10, Math.min(16, spineW * 0.45))}px`,
-            }}
-            className="tracking-wider font-semibold opacity-95 truncate max-h-[85%]"
-          >
-            {activeBook.cover.spineText || activeBook.title}
-          </span>
+          {(() => {
+            const rawManualSpine = activeBook.cover.spineText || activeBook.title || 'Untitled Book';
+            const displayManualSpine = activeBook.cover.spineAllCaps
+              ? rawManualSpine.toUpperCase()
+              : rawManualSpine;
+            return (
+              <span
+                data-testid="review-cover-spine-text"
+                style={{
+                  writingMode: 'vertical-rl',
+                  fontFamily: spineFontCss,
+                  color: coverText,
+                  lineHeight: 1.35,
+                  fontSize: `${computeAutoSpineFontSizePx({
+                    text: displayManualSpine,
+                    availableHeightPx: hPx * 0.85,
+                    spineWidthPx: spineW,
+                    unit: Math.max(0.25, Math.min(panelW, hPx) / 360),
+                    letterSpacingEm: 0.08,
+                  })}px`,
+                }}
+                className="tracking-wider font-semibold opacity-95 whitespace-nowrap overflow-hidden max-h-[85%] px-0.5"
+              >
+                {displayManualSpine}
+              </span>
+            );
+          })()}
         </div>
 
         {/* Front Cover */}
         <div
-          style={{ width: panelW }}
-          className="relative flex flex-col items-center justify-end p-8 text-center overflow-hidden"
+          style={{ width: panelW, height: hPx }}
+          className="relative overflow-hidden shrink-0"
         >
-          {frontPhoto && (
-            <img
-              src={frontPhoto.src}
-              alt=""
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-          )}
-          <div className="relative z-10 bg-black/45 backdrop-blur-[2px] px-5 py-3 rounded-lg text-white">
-            <h3
-              style={{ fontFamily: theme.headingFont }}
-              className="text-lg font-semibold leading-tight"
-            >
-              {activeBook.title}
-            </h3>
-            {activeBook.subtitle && (
-              <p className="text-xs opacity-90 mt-1">{activeBook.subtitle}</p>
-            )}
-          </div>
+          <CoverManualFrontPanel
+            elements={
+              activeBook.cover.manual?.frontElements ??
+              instantiateCoverManualTemplate(
+                'cover-basic-full-bleed',
+                coverDims.frontWidthIn,
+                coverDims.heightIn,
+                theme,
+                {
+                  title: activeBook.title,
+                  subtitle: activeBook.subtitle,
+                  author: activeBook.author,
+                  photoId: activeBook.cover.frontPhotoId,
+                }
+              )
+            }
+            photoMap={photoMap}
+            trimWidthIn={coverDims.frontWidthIn}
+            trimHeightIn={coverDims.heightIn}
+            widthPx={panelW}
+            heightPx={hPx}
+            backgroundColor={coverBg}
+            textColor={coverText}
+            interactive={false}
+          />
         </div>
 
         {coverDims.hasFlaps && (
@@ -932,6 +1089,17 @@ export const FinalizingWorkspace: React.FC<FinalizingWorkspaceProps> = ({
       : null;
 
     if (sp.kind === 'cover') {
+      const studioCfg =
+        activeBook.cover.studio ?? createDefaultCoverStudioConfig(activeBook);
+      const studioPal = resolveCoverStudioPalette(
+        getCoverArchetypeById(studioCfg.archetypeId),
+        studioCfg,
+        theme
+      );
+      const coverThumbPhoto =
+        (activeBook.cover.coverMode ?? 'studio') === 'studio'
+          ? (studioCfg.photoId ? photoMap.get(studioCfg.photoId) : null) ?? frontPhoto
+          : frontPhoto;
       return (
         <div
           style={{
@@ -944,10 +1112,18 @@ export const FinalizingWorkspace: React.FC<FinalizingWorkspaceProps> = ({
           <div className="w-1/2 h-full border-r border-white/20 flex items-center justify-center">
             <span className="text-[7px] uppercase tracking-wider text-white/60">Back</span>
           </div>
-          <div className="w-1/2 h-full relative overflow-hidden flex items-end justify-center p-1">
-            {frontPhoto && (
+          <div
+            style={{
+              backgroundColor:
+                (activeBook.cover.coverMode ?? 'studio') === 'studio'
+                  ? studioPal.boardColor
+                  : activeBook.cover.backgroundColor || theme.coverBg,
+            }}
+            className="w-1/2 h-full relative overflow-hidden flex items-end justify-center p-1"
+          >
+            {coverThumbPhoto && (
               <img
-                src={frontPhoto.thumbnailSrc || frontPhoto.src}
+                src={coverThumbPhoto.thumbnailSrc || coverThumbPhoto.src}
                 alt=""
                 className="absolute inset-0 w-full h-full object-cover"
               />

@@ -31,7 +31,12 @@ export interface UpdateCheckResult {
   message: string;
   checkedAtIso: string;
 }
-import { BLURB_FORMATS, computeCoverDimensions, syncAutoTocPages } from '../lib/blurbSpecs';
+import {
+  BLURB_FORMATS,
+  computeCoverDimensions,
+  PAPER_TYPE_SPECS,
+  syncAutoTocPages,
+} from '../lib/blurbSpecs';
 import {
   BOOK_THEMES,
   closestLegacyThemeId,
@@ -39,6 +44,10 @@ import {
   getEffectiveBookTheme,
   PAGE_TEMPLATES,
 } from '../lib/themesAndTemplates';
+import {
+  hydrateSectionSmartText,
+  type SectionSmartTextContext,
+} from '../lib/templateRegistry';
 import {
   createSamplePhotoAssets,
   SAMPLE_PHOTO_PACKS,
@@ -934,7 +943,35 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
       : ['copyright', 'toc', 'subsection', 'body']
   );
 
+  const smartTextCtx: SectionSmartTextContext = {
+    title: input.title.trim() || 'Untitled Photo Book',
+    subtitle: input.subtitle.trim(),
+    author: input.author.trim(),
+    formatLabel: format.label,
+    paperLabel: PAPER_TYPE_SPECS[input.paperType]?.label ?? input.paperType,
+    headingFont: effectiveTheme.headingFont,
+    bodyFont: effectiveTheme.bodyFont,
+    subsectionTitle: 'Photos',
+    subsectionSubtitle: '',
+  };
+
   const builtPages: BookPage[] = [];
+  if (included.has('title-page')) {
+    const titleTpl = PAGE_TEMPLATES.find((t) => t.id === 'title-page-classic') ?? body1Tpl;
+    builtPages.push({
+      id: createElementId('pg'),
+      section: 'title-page',
+      templateId: titleTpl.id,
+      background: { mode: 'theme-default' },
+      pageNumber: { visible: false, pinOnTop: false },
+      strips: defaultStrips(),
+      elements: hydrateSectionSmartText(
+        titleTpl.buildElements(w, h, effectiveTheme),
+        'title-page',
+        smartTextCtx
+      ),
+    });
+  }
   if (included.has('copyright')) {
     builtPages.push({
       id: createElementId('pg'),
@@ -943,18 +980,47 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
       background: { mode: 'theme-default' },
       pageNumber: { visible: false, pinOnTop: false },
       strips: defaultStrips(),
-      elements: copyTpl.buildElements(w, h, effectiveTheme).map((el) =>
-        el.type === 'text' && el.role === 'copyright'
-          ? {
-              ...el,
-              content: `Copyright © ${new Date().getFullYear()} ${input.author || 'The Author'}. All rights reserved.\n\nFormatted for Blurb ${format.label} PDF-to-Book.`,
-            }
-          : el
+      elements: hydrateSectionSmartText(
+        copyTpl.buildElements(w, h, effectiveTheme),
+        'copyright',
+        smartTextCtx
+      ),
+    });
+  }
+  if (included.has('dedication')) {
+    const dedTpl = PAGE_TEMPLATES.find((t) => t.id === 'dedication-centered') ?? body1Tpl;
+    builtPages.push({
+      id: createElementId('pg'),
+      section: 'dedication',
+      templateId: dedTpl.id,
+      background: { mode: 'theme-default' },
+      pageNumber: { visible: false, pinOnTop: false },
+      strips: defaultStrips(),
+      elements: hydrateSectionSmartText(
+        dedTpl.buildElements(w, h, effectiveTheme),
+        'dedication',
+        smartTextCtx
+      ),
+    });
+  }
+  if (included.has('foreword')) {
+    const fwdTpl = PAGE_TEMPLATES.find((t) => t.id === 'foreword-essay') ?? body1Tpl;
+    builtPages.push({
+      id: createElementId('pg'),
+      section: 'foreword',
+      templateId: fwdTpl.id,
+      background: { mode: 'theme-default' },
+      pageNumber: { visible: false, pinOnTop: false },
+      strips: defaultStrips(),
+      elements: hydrateSectionSmartText(
+        fwdTpl.buildElements(w, h, effectiveTheme),
+        'foreword',
+        smartTextCtx
       ),
     });
   }
   if (included.has('about-author')) {
-    const aboutTpl = PAGE_TEMPLATES.find((t) => t.sections.includes('about-author')) ?? body1Tpl;
+    const aboutTpl = PAGE_TEMPLATES.find((t) => t.id === 'about-author-portrait') ?? body1Tpl;
     builtPages.push({
       id: createElementId('pg'),
       section: 'about-author',
@@ -962,7 +1028,11 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
       background: { mode: 'theme-default' },
       pageNumber: { visible: false, pinOnTop: false },
       strips: defaultStrips(),
-      elements: aboutTpl.buildElements(w, h, effectiveTheme),
+      elements: hydrateSectionSmartText(
+        aboutTpl.buildElements(w, h, effectiveTheme),
+        'about-author',
+        smartTextCtx
+      ),
     });
   }
   if (included.has('toc')) {
@@ -974,16 +1044,14 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
       background: { mode: 'theme-default' },
       pageNumber: { visible: false, pinOnTop: false },
       strips: defaultStrips(),
-      elements: tocTpl.buildElements(w, h, effectiveTheme),
+      elements: hydrateSectionSmartText(
+        tocTpl.buildElements(w, h, effectiveTheme),
+        'toc',
+        smartTextCtx
+      ),
     });
   }
   if (included.has('subsection')) {
-    const subElements = subTpl.buildElements(w, h, effectiveTheme).map((el) => {
-      if (el.type !== 'text') return el;
-      if (el.role === 'title') return { ...el, content: 'Photos' };
-      if (el.role === 'subtitle') return { ...el, content: '' };
-      return el;
-    });
     builtPages.push({
       id: createElementId('pg'),
       section: 'subsection',
@@ -993,14 +1061,18 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
       background: { mode: 'theme-default' },
       pageNumber: { visible: true, pinOnTop: false },
       strips: defaultStrips(),
-      elements: subElements,
+      elements: hydrateSectionSmartText(
+        subTpl.buildElements(w, h, effectiveTheme),
+        'subsection',
+        smartTextCtx
+      ),
     });
   }
 
   const photosList: PhotoAsset[] = input.initialPhotos ? [...input.initialPhotos] : [];
 
   const targetTotal = Math.max(4, input.targetPageCount ?? 6);
-  const reserveTail = included.has('index') ? 1 : 0;
+  const reserveTail = (included.has('colophon') ? 1 : 0) + (included.has('index') ? 1 : 0);
   let bodyPhotoCursor = 0;
 
   while (builtPages.length + reserveTail < targetTotal) {
@@ -1033,20 +1105,36 @@ export function buildNewBookProject(input: CreateBookInput): BookProject {
     });
   }
 
+  if (included.has('colophon')) {
+    const colTpl = PAGE_TEMPLATES.find((t) => t.id === 'colophon-gear-notes') ?? body1Tpl;
+    builtPages.push({
+      id: createElementId('pg'),
+      section: 'colophon',
+      templateId: colTpl.id,
+      background: { mode: 'theme-default' },
+      pageNumber: { visible: false, pinOnTop: false },
+      strips: defaultStrips(),
+      elements: hydrateSectionSmartText(
+        colTpl.buildElements(w, h, effectiveTheme),
+        'colophon',
+        smartTextCtx
+      ),
+    });
+  }
+
   if (included.has('index')) {
+    const indexTpl = PAGE_TEMPLATES.find((t) => t.id === 'index-columns') ?? tocTpl;
     builtPages.push({
       id: createElementId('pg'),
       section: 'index',
-      templateId: tocTpl.id,
+      templateId: indexTpl.id,
       background: { mode: 'theme-default' },
       pageNumber: { visible: true, pinOnTop: false },
       strips: defaultStrips(),
-      elements: tocTpl.buildElements(w, h, effectiveTheme).map((el) =>
-        el.type === 'text' && el.role === 'title'
-          ? { ...el, content: 'Index' }
-          : el.type === 'text' && el.role === 'toc-entry'
-          ? { ...el, role: 'body' as const, content: 'Add index entries, dates, or photo locations here…' }
-          : el
+      elements: hydrateSectionSmartText(
+        indexTpl.buildElements(w, h, effectiveTheme),
+        'index',
+        smartTextCtx
       ),
     });
   }

@@ -9,7 +9,9 @@ import type {
   BookSummary,
   BookThemeSelection,
   CoverCalculatorOverride,
+  CoverMode,
   CoverPanelContent,
+  CoverStudioConfig,
   CoverType,
   CreationDialogTab,
   CustomLayoutPreset,
@@ -37,7 +39,9 @@ import { clonePageWithFreshIds } from '../lib/editingHelpers';
 import {
   BLURB_FORMATS,
   buildSpreads,
+  computeCoverDimensions,
   findSpreadIndexForPage,
+  PAPER_TYPE_SPECS,
   syncAutoTocPages,
 } from '../lib/blurbSpecs';
 import {
@@ -62,11 +66,42 @@ import {
 import {
   applyPageTemplateDefinition,
   applySpreadTemplateDefinition,
+  DEFAULT_SECTION_TEMPLATE_IDS,
   getTemplateDefinitionById,
+  hydrateSectionSmartText,
   instantiatePageTemplate,
+  type SectionSmartTextContext,
 } from '../lib/templateRegistry';
 import { getMatchingPageIdsForScope } from '../lib/chapterSections';
+import {
+  convertStudioCoverToElements,
+  createDefaultCoverStudioConfig,
+  getCoverArchetypeById,
+  getEffectiveCoverStudioConfig,
+  instantiateCoverManualTemplate,
+  resolveCoverStudioPalette,
+} from '../lib/coverStudioEngine';
 import { CreateBookInput, lusterClient } from '../client/lusterClient';
+
+function buildSectionSmartTextContext(
+  book: BookProject,
+  page?: Pick<BookPage, 'subsectionTitle' | 'subsectionSubtitle'>
+): SectionSmartTextContext {
+  const format = BLURB_FORMATS[book.formatId];
+  const paper = PAPER_TYPE_SPECS[book.paperType];
+  const theme = getEffectiveBookTheme(book);
+  return {
+    title: book.title,
+    subtitle: book.subtitle,
+    author: book.author,
+    formatLabel: format?.label ?? book.formatId,
+    paperLabel: paper?.label ?? book.paperType,
+    headingFont: theme.headingFont,
+    bodyFont: theme.bodyFont,
+    subsectionTitle: page?.subsectionTitle,
+    subsectionSubtitle: page?.subsectionSubtitle,
+  };
+}
 
 export const MAX_HISTORY = 30;
 export const HISTORY_COALESCE_WINDOW_MS = 1200;
@@ -137,13 +172,16 @@ interface BookStudioState {
   finalizingPreviewSpreadIndex: number | null; // Last previewed spread in Finalizing (resets on book close)
   activePageId: string | null;
   selectedElementId: string | null;
+  selectedCoverElementId: string | null;
   selectedSpannedId: string | null;
+  coverStudioOpen: boolean;
   zoomMode: 'fit' | 'manual';
   zoomPercent: number;
   showPrintGuides: boolean;
   scrollWheelMode: ScrollWheelMode;
   inspectorTab: 'page' | 'layout' | 'element' | 'theme';
   lightboxPhotoId: string | null;
+  photoLibraryModalOpen: boolean;
   brokenPhotoIds: Record<string, boolean>;
 
   // Lifecycle & Library actions
@@ -176,6 +214,7 @@ interface BookStudioState {
   togglePrintGuides: () => void;
   setScrollWheelMode: (mode: ScrollWheelMode) => void;
   setLightboxPhoto: (photoId: string | null) => void;
+  setPhotoLibraryModalOpen: (open: boolean) => void;
   markPhotoBroken: (photoId: string, broken: boolean) => void;
   setBrokenPhotoScanResults: (brokenIds: string[]) => void;
   batchReplacePhotoAssets: (replacementsByPhotoId: Record<string, PhotoAsset>) => number;
@@ -196,6 +235,29 @@ interface BookStudioState {
   updateThemeSelection: (selection: BookThemeSelection) => void;
   saveAsNewProjectWithFormat: (newFormatId: BlurbFormatId, newTitle: string) => Promise<boolean>;
   updateCover: (patch: Partial<CoverPanelContent>) => void;
+  setCoverMode: (mode: CoverMode) => void;
+  setCoverStudioOpen: (open: boolean) => void;
+  applyCoverStudio: (config: CoverStudioConfig) => void;
+  addCoverStudioOverlayPhotoBox: () => void;
+  addCoverStudioOverlayTextBox: () => void;
+  updateCoverStudioOverlayElement: (
+    elementId: string,
+    patch: Partial<PhotoBoxElement> | Partial<TextBoxElement>
+  ) => void;
+  placePhotoInCoverStudioOverlayBox: (elementId: string, photoId: string | null) => void;
+  deleteCoverStudioOverlayElement: (elementId: string) => void;
+  convertCoverStudioToEditable: () => void;
+  clearCoverManualBackdrop: () => void;
+  selectCoverElement: (elementId: string | null) => void;
+  applyCoverManualTemplate: (templateId: string) => void;
+  addCoverManualPhotoBox: () => void;
+  addCoverManualTextBox: () => void;
+  updateCoverManualElement: (
+    elementId: string,
+    patch: Partial<PhotoBoxElement> | Partial<TextBoxElement>
+  ) => void;
+  placePhotoInCoverManualBox: (elementId: string, photoId: string | null) => void;
+  deleteCoverManualElement: (elementId: string) => void;
   updateCoverOverride: (patch: Partial<CoverCalculatorOverride>) => void;
   switchTheme: (themeId: ThemeId, scope?: ApplyScope, pageId?: string) => void;
   addPhotos: (newPhotos: PhotoAsset[]) => void;
@@ -395,7 +457,9 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   finalizingPreviewSpreadIndex: null,
   activePageId: null,
   selectedElementId: null,
+  selectedCoverElementId: null,
   selectedSpannedId: null,
+  coverStudioOpen: false,
   zoomMode: 'fit',
   zoomPercent: 100,
   showPrintGuides: false,
@@ -410,6 +474,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   })(),
   inspectorTab: 'page',
   lightboxPhotoId: null,
+  photoLibraryModalOpen: false,
   brokenPhotoIds: {},
 
   loadLibrary: async () => {
@@ -704,6 +769,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     set((s) => ({
       selectedElementId: null,
       selectedSpannedId: null,
+      selectedCoverElementId: null,
       inspectorTab: preferredTab ?? s.inspectorTab,
     }));
   },
@@ -730,6 +796,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   },
 
   setLightboxPhoto: (photoId) => set({ lightboxPhotoId: photoId }),
+  setPhotoLibraryModalOpen: (open) => set({ photoLibraryModalOpen: open }),
 
   markPhotoBroken: (photoId, broken) =>
     set((s) => {
@@ -931,14 +998,642 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     set((s) =>
       commitBookMutation(
         s,
-        (book) => ({
-          ...book,
-          cover: { ...book.cover, ...patch },
-        }),
+        (book) => {
+          const nextCover: CoverPanelContent = { ...book.cover, ...patch };
+          if (!patch.studio && book.cover.studio) {
+            let studioChanged = false;
+            const nextStudio = { ...book.cover.studio };
+            if (patch.spineAllCaps !== undefined) {
+              nextStudio.spineAllCaps = patch.spineAllCaps;
+              studioChanged = true;
+            }
+            if (patch.spineText !== undefined && book.cover.studio.spineOverride !== undefined) {
+              nextStudio.spineOverride = patch.spineText;
+              studioChanged = true;
+            }
+            if (studioChanged) {
+              nextCover.studio = nextStudio;
+            }
+          }
+          return {
+            ...book,
+            cover: nextCover,
+          };
+        },
         false,
         `book:cover:${Object.keys(patch).sort().join(',')}`
       )
     ),
+
+  setCoverStudioOpen: (open) => set({ coverStudioOpen: open }),
+
+  selectCoverElement: (elementId) =>
+    set((s) => ({
+      selectedCoverElementId: elementId,
+      selectedElementId: null,
+      selectedSpannedId: null,
+      inspectorTab: elementId ? 'element' : s.inspectorTab,
+    })),
+
+  setCoverMode: (mode) =>
+    set((s) => {
+      const book = s.activeBook;
+      if (!book) return {};
+      const format = BLURB_FORMATS[book.formatId];
+      const theme = getEffectiveBookTheme(book);
+      const next = commitBookMutation(s, (b) => {
+        const nextCover: CoverPanelContent = {
+          ...b.cover,
+          coverMode: mode,
+        };
+        if (mode === 'studio' && !nextCover.studio) {
+          nextCover.studio = createDefaultCoverStudioConfig(b);
+        }
+        if (mode === 'manual' && !nextCover.manual) {
+          nextCover.manual = {
+            templateId: 'cover-basic-full-bleed',
+            frontElements: instantiateCoverManualTemplate(
+              'cover-basic-full-bleed',
+              format.trimWidthIn,
+              format.trimHeightIn,
+              theme,
+              {
+                title: b.title,
+                subtitle: b.subtitle,
+                author: b.author,
+                photoId: b.cover.frontPhotoId ?? b.photos[0]?.id ?? null,
+              }
+            ),
+            backgroundColor: b.cover.backgroundColor,
+            textColor: b.cover.textColor,
+          };
+        }
+        return { ...b, cover: nextCover };
+      });
+      return {
+        ...next,
+        selectedCoverElementId: null,
+        inspectorTab: mode === 'manual' ? 'layout' : 'page',
+      };
+    }),
+
+  applyCoverStudio: (config) =>
+    set((s) => {
+      const next = commitBookMutation(s, (book) => {
+        const existingOverlays =
+          config.overlayElements !== undefined
+            ? config.overlayElements
+            : book.cover.studio?.overlayElements ?? [];
+        return {
+          ...book,
+          cover: {
+            ...book.cover,
+            coverMode: 'studio',
+            studio: { ...config, overlayElements: existingOverlays },
+            frontPhotoId: config.usePhoto ? config.photoId : null,
+            frontZoom: config.photoZoom,
+            frontPanX: config.photoPanX,
+            frontPanY: config.photoPanY,
+            backPhotoId:
+              config.backPhotoId !== undefined ? config.backPhotoId : book.cover.backPhotoId,
+            spineText:
+              config.spineOverride !== undefined ? config.spineOverride : book.cover.spineText,
+            spineAllCaps:
+              config.spineAllCaps !== undefined
+                ? config.spineAllCaps
+                : book.cover.spineAllCaps,
+            backBlurb:
+              config.backBlurbOverride !== undefined
+                ? config.backBlurbOverride
+                : book.cover.backBlurb,
+            frontFlapText:
+              config.frontFlapOverride !== undefined
+                ? config.frontFlapOverride
+                : book.cover.frontFlapText,
+            backFlapText:
+              config.backFlapOverride !== undefined
+                ? config.backFlapOverride
+                : book.cover.backFlapText,
+          },
+        };
+      });
+      return {
+        ...next,
+        coverStudioOpen: false,
+        selectedCoverElementId: null,
+      };
+    }),
+
+  addCoverStudioOverlayPhotoBox: () =>
+    set((s) => {
+      const book = s.activeBook;
+      if (!book) return {};
+      const coverDims = computeCoverDimensions(book);
+      const frontX =
+        (coverDims.hasFlaps ? coverDims.flapWidthIn : 0) +
+        coverDims.backWidthIn +
+        coverDims.spineWidthIn;
+      const w = Math.min(coverDims.frontWidthIn * 0.42, 3.2);
+      const h = Math.min(coverDims.heightIn * 0.34, 2.8);
+      const newBox: PhotoBoxElement = {
+        id: createElementId('cov-ov-photo'),
+        type: 'photo',
+        rect: {
+          x: Number((frontX + (coverDims.frontWidthIn - w) / 2).toFixed(3)),
+          y: Number(((coverDims.heightIn - h) / 2).toFixed(3)),
+          width: Number(w.toFixed(3)),
+          height: Number(h.toFixed(3)),
+        },
+        photoId: null,
+        zoom: 1,
+        panX: 0,
+        panY: 0,
+        rotation: 0,
+        borderWidthIn: 0.04,
+        borderColor: '#FFFFFF',
+      };
+      const next = commitBookMutation(s, (b) => {
+        const currentStudio = getEffectiveCoverStudioConfig(b);
+        return {
+          ...b,
+          cover: {
+            ...b.cover,
+            coverMode: 'studio',
+            studio: {
+              ...currentStudio,
+              overlayElements: [...(currentStudio.overlayElements ?? []), newBox],
+            },
+          },
+        };
+      });
+      return {
+        ...next,
+        selectedCoverElementId: newBox.id,
+        inspectorTab: 'element',
+      };
+    }),
+
+  addCoverStudioOverlayTextBox: () =>
+    set((s) => {
+      const book = s.activeBook;
+      if (!book) return {};
+      const coverDims = computeCoverDimensions(book);
+      const theme = getEffectiveBookTheme(book);
+      const currentStudio = getEffectiveCoverStudioConfig(book);
+      const arch = getCoverArchetypeById(currentStudio.archetypeId);
+      const pal = resolveCoverStudioPalette(arch, currentStudio, theme);
+      const frontX =
+        (coverDims.hasFlaps ? coverDims.flapWidthIn : 0) +
+        coverDims.backWidthIn +
+        coverDims.spineWidthIn;
+      const w = Number(Math.min(coverDims.frontWidthIn * 0.64, 4.5).toFixed(3));
+      const h = Number(Math.max(0.7, coverDims.heightIn * 0.11).toFixed(3));
+      const newText: TextBoxElement = {
+        id: createElementId('cov-ov-text'),
+        type: 'text',
+        rect: {
+          x: Number((frontX + (coverDims.frontWidthIn - w) / 2).toFixed(3)),
+          y: Number((coverDims.heightIn * 0.42).toFixed(3)),
+          width: w,
+          height: h,
+        },
+        content: '',
+        placeholder: 'Overlay Caption or Badge',
+        fontFamily: currentStudio.headlineFontOverride || arch.headlineFont,
+        fontSizePt: 18,
+        bold: false,
+        italic: false,
+        underline: false,
+        align: 'center',
+        color: pal.wrapInkColor,
+        backgroundColor: pal.boardColor,
+        backgroundOpacity: 0.78,
+        paddingIn: 0.08,
+        role: 'subtitle',
+      };
+      const next = commitBookMutation(s, (b) => {
+        const st = getEffectiveCoverStudioConfig(b);
+        return {
+          ...b,
+          cover: {
+            ...b.cover,
+            coverMode: 'studio',
+            studio: {
+              ...st,
+              overlayElements: [...(st.overlayElements ?? []), newText],
+            },
+          },
+        };
+      });
+      return {
+        ...next,
+        selectedCoverElementId: newText.id,
+        inspectorTab: 'element',
+      };
+    }),
+
+  updateCoverStudioOverlayElement: (elementId, patch) =>
+    set((s) =>
+      commitBookMutation(
+        s,
+        (book) => {
+          const st = getEffectiveCoverStudioConfig(book);
+          const list = st.overlayElements ?? [];
+          return {
+            ...book,
+            cover: {
+              ...book.cover,
+              studio: {
+                ...st,
+                overlayElements: list.map((el) =>
+                  el.id === elementId ? ({ ...el, ...patch } as PageElement) : el
+                ),
+              },
+            },
+          };
+        },
+        false,
+        `cover:studio-overlay:${elementId}:${Object.keys(patch).sort().join(',')}`
+      )
+    ),
+
+  placePhotoInCoverStudioOverlayBox: (elementId, photoId) =>
+    set((s) =>
+      commitBookMutation(s, (book) => {
+        const st = getEffectiveCoverStudioConfig(book);
+        const list = st.overlayElements ?? [];
+        return {
+          ...book,
+          cover: {
+            ...book.cover,
+            studio: {
+              ...st,
+              overlayElements: list.map((el) =>
+                el.id === elementId && el.type === 'photo'
+                  ? { ...el, photoId, zoom: 1, panX: 0, panY: 0 }
+                  : el
+              ),
+            },
+          },
+        };
+      })
+    ),
+
+  deleteCoverStudioOverlayElement: (elementId) =>
+    set((s) => {
+      const next = commitBookMutation(s, (book) => {
+        const st = getEffectiveCoverStudioConfig(book);
+        const list = st.overlayElements ?? [];
+        return {
+          ...book,
+          cover: {
+            ...book.cover,
+            studio: {
+              ...st,
+              overlayElements: list.filter((el) => el.id !== elementId),
+            },
+          },
+        };
+      });
+      return {
+        ...next,
+        selectedCoverElementId:
+          s.selectedCoverElementId === elementId ? null : s.selectedCoverElementId,
+      };
+    }),
+
+  convertCoverStudioToEditable: () =>
+    set((s) => {
+      const book = s.activeBook;
+      if (!book) return {};
+      const coverDims = computeCoverDimensions(book);
+      const theme = getEffectiveBookTheme(book);
+      const currentStudio = getEffectiveCoverStudioConfig(book);
+      const arch = getCoverArchetypeById(currentStudio.archetypeId);
+      const pal = resolveCoverStudioPalette(arch, currentStudio, theme);
+      const { backdropStudio, wrapElements } = convertStudioCoverToElements(
+        currentStudio,
+        book,
+        coverDims,
+        theme
+      );
+
+      const next = commitBookMutation(s, (b) => ({
+        ...b,
+        cover: {
+          ...b.cover,
+          coverMode: 'manual',
+          manual: {
+            templateId: `converted-${currentStudio.archetypeId}`,
+            frontElements: b.cover.manual?.frontElements ?? [],
+            wrapElements,
+            backdropStudio,
+            backgroundColor: pal.boardColor,
+            textColor: pal.wrapInkColor,
+          },
+        },
+      }));
+      return {
+        ...next,
+        selectedCoverElementId: wrapElements[0]?.id ?? null,
+        inspectorTab: 'element',
+        toastMessage: `Converted "${arch.name}" to movable photo & text elements (graphic backdrop preserved).`,
+      };
+    }),
+
+  clearCoverManualBackdrop: () =>
+    set((s) =>
+      commitBookMutation(s, (book) => {
+        if (!book.cover.manual) return book;
+        return {
+          ...book,
+          cover: {
+            ...book.cover,
+            manual: {
+              ...book.cover.manual,
+              backdropStudio: null,
+            },
+          },
+        };
+      })
+    ),
+
+  applyCoverManualTemplate: (templateId) =>
+    set((s) => {
+      const book = s.activeBook;
+      if (!book) return {};
+      const format = BLURB_FORMATS[book.formatId];
+      const theme = getEffectiveBookTheme(book);
+      const next = commitBookMutation(s, (b) => {
+        const existingElements = b.cover.manual?.frontElements;
+        const elements = instantiateCoverManualTemplate(
+          templateId,
+          format.trimWidthIn,
+          format.trimHeightIn,
+          theme,
+          {
+            title: b.title,
+            subtitle: b.subtitle,
+            author: b.author,
+            photoId: b.cover.frontPhotoId ?? b.photos[0]?.id ?? null,
+          },
+          existingElements
+        );
+        return {
+          ...b,
+          cover: {
+            ...b.cover,
+            coverMode: 'manual',
+            manual: {
+              ...(b.cover.manual ?? { templateId, frontElements: [] }),
+              templateId,
+              frontElements: elements,
+              wrapElements: undefined,
+              backdropStudio: null,
+            },
+          },
+        };
+      });
+      return { ...next, selectedCoverElementId: null };
+    }),
+
+  addCoverManualPhotoBox: () =>
+    set((s) => {
+      const book = s.activeBook;
+      if (!book) return {};
+      const format = BLURB_FORMATS[book.formatId];
+      const coverDims = computeCoverDimensions(book);
+      const isWrapManual = Boolean(book.cover.manual?.wrapElements);
+      const frontX = isWrapManual
+        ? (coverDims.hasFlaps ? coverDims.flapWidthIn : 0) +
+          coverDims.backWidthIn +
+          coverDims.spineWidthIn
+        : 0;
+      const w = Math.min(format.trimWidthIn * 0.52, 4.2);
+      const h = Math.min(format.trimHeightIn * 0.42, 3.6);
+      const newBox: PhotoBoxElement = {
+        id: createElementId('cov-photo'),
+        type: 'photo',
+        rect: {
+          x: Number((frontX + (format.trimWidthIn - w) / 2).toFixed(3)),
+          y: Number(((format.trimHeightIn - h) / 2).toFixed(3)),
+          width: Number(w.toFixed(3)),
+          height: Number(h.toFixed(3)),
+        },
+        photoId: null,
+        zoom: 1,
+        panX: 0,
+        panY: 0,
+        rotation: 0,
+        borderWidthIn: 0,
+        borderColor: '#FFFFFF',
+      };
+      const next = commitBookMutation(s, (b) => {
+        const existing = b.cover.manual ?? {
+          templateId: 'cover-basic-blank',
+          frontElements: [],
+        };
+        return {
+          ...b,
+          cover: {
+            ...b.cover,
+            coverMode: 'manual',
+            manual: existing.wrapElements
+              ? {
+                  ...existing,
+                  wrapElements: [...existing.wrapElements, newBox],
+                }
+              : {
+                  ...existing,
+                  frontElements: [...existing.frontElements, newBox],
+                },
+          },
+        };
+      });
+      return {
+        ...next,
+        selectedCoverElementId: newBox.id,
+        inspectorTab: 'element',
+      };
+    }),
+
+  addCoverManualTextBox: () =>
+    set((s) => {
+      const book = s.activeBook;
+      if (!book) return {};
+      const format = BLURB_FORMATS[book.formatId];
+      const coverDims = computeCoverDimensions(book);
+      const isWrapManual = Boolean(book.cover.manual?.wrapElements);
+      const frontX = isWrapManual
+        ? (coverDims.hasFlaps ? coverDims.flapWidthIn : 0) +
+          coverDims.backWidthIn +
+          coverDims.spineWidthIn
+        : 0;
+      const theme = getEffectiveBookTheme(book);
+      const w = Number((format.trimWidthIn * 0.72).toFixed(3));
+      const h = Number(Math.max(0.75, format.trimHeightIn * 0.12).toFixed(3));
+      const newText: TextBoxElement = {
+        id: createElementId('cov-text'),
+        type: 'text',
+        rect: {
+          x: Number((frontX + (format.trimWidthIn - w) / 2).toFixed(3)),
+          y: Number((format.trimHeightIn * 0.16).toFixed(3)),
+          width: w,
+          height: h,
+        },
+        content: '',
+        placeholder: 'Cover Title or Text',
+        fontFamily: theme.headingFont,
+        fontSizePt: 24,
+        bold: true,
+        italic: false,
+        underline: false,
+        align: 'center',
+        color: book.cover.manual?.textColor || book.cover.textColor || theme.coverText,
+        role: 'title',
+      };
+      const next = commitBookMutation(s, (b) => {
+        const existing = b.cover.manual ?? {
+          templateId: 'cover-basic-blank',
+          frontElements: [],
+        };
+        return {
+          ...b,
+          cover: {
+            ...b.cover,
+            coverMode: 'manual',
+            manual: existing.wrapElements
+              ? {
+                  ...existing,
+                  wrapElements: [...existing.wrapElements, newText],
+                }
+              : {
+                  ...existing,
+                  frontElements: [...existing.frontElements, newText],
+                },
+          },
+        };
+      });
+      return {
+        ...next,
+        selectedCoverElementId: newText.id,
+        inspectorTab: 'element',
+      };
+    }),
+
+  updateCoverManualElement: (elementId, patch) =>
+    set((s) =>
+      commitBookMutation(
+        s,
+        (book) => {
+          const manual = book.cover.manual;
+          if (!manual) return book;
+          if (manual.wrapElements?.some((el) => el.id === elementId)) {
+            return {
+              ...book,
+              cover: {
+                ...book.cover,
+                manual: {
+                  ...manual,
+                  wrapElements: manual.wrapElements.map((el) =>
+                    el.id === elementId ? ({ ...el, ...patch } as PageElement) : el
+                  ),
+                },
+              },
+            };
+          }
+          return {
+            ...book,
+            cover: {
+              ...book.cover,
+              manual: {
+                ...manual,
+                frontElements: manual.frontElements.map((el) =>
+                  el.id === elementId ? ({ ...el, ...patch } as PageElement) : el
+                ),
+              },
+            },
+          };
+        },
+        false,
+        `cover:manual:${elementId}:${Object.keys(patch).sort().join(',')}`
+      )
+    ),
+
+  placePhotoInCoverManualBox: (elementId, photoId) =>
+    set((s) =>
+      commitBookMutation(s, (book) => {
+        const manual = book.cover.manual;
+        if (!manual) return book;
+        if (manual.wrapElements?.some((el) => el.id === elementId)) {
+          return {
+            ...book,
+            cover: {
+              ...book.cover,
+              frontPhotoId: photoId ?? book.cover.frontPhotoId,
+              manual: {
+                ...manual,
+                wrapElements: manual.wrapElements.map((el) =>
+                  el.id === elementId && el.type === 'photo'
+                    ? { ...el, photoId, zoom: 1, panX: 0, panY: 0 }
+                    : el
+                ),
+              },
+            },
+          };
+        }
+        return {
+          ...book,
+          cover: {
+            ...book.cover,
+            frontPhotoId: photoId ?? book.cover.frontPhotoId,
+            manual: {
+              ...manual,
+              frontElements: manual.frontElements.map((el) =>
+                el.id === elementId && el.type === 'photo'
+                  ? { ...el, photoId, zoom: 1, panX: 0, panY: 0 }
+                  : el
+              ),
+            },
+          },
+        };
+      })
+    ),
+
+  deleteCoverManualElement: (elementId) =>
+    set((s) => {
+      const next = commitBookMutation(s, (book) => {
+        const manual = book.cover.manual;
+        if (!manual) return book;
+        if (manual.wrapElements?.some((el) => el.id === elementId)) {
+          return {
+            ...book,
+            cover: {
+              ...book.cover,
+              manual: {
+                ...manual,
+                wrapElements: manual.wrapElements.filter((el) => el.id !== elementId),
+              },
+            },
+          };
+        }
+        return {
+          ...book,
+          cover: {
+            ...book.cover,
+            manual: {
+              ...manual,
+              frontElements: manual.frontElements.filter((el) => el.id !== elementId),
+            },
+          },
+        };
+      });
+      return {
+        ...next,
+        selectedCoverElementId:
+          s.selectedCoverElementId === elementId ? null : s.selectedCoverElementId,
+      };
+    }),
 
   updateCoverOverride: (patch) =>
     set((s) =>
@@ -1359,22 +2054,12 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     const theme = getEffectiveBookTheme(book);
     const mirrorElements = book.autoMirrorTemplates !== false;
 
-    const defaultTemplateMap: Record<Exclude<SectionType, 'cover'>, string> = {
-      copyright: 'copyright-classic',
-      'about-author': 'about-author-portrait',
-      toc: 'toc-editorial',
-      index: 'index-columns',
-      subsection: 'subsection-centered',
-      body: 'blank-canvas',
-      misc: 'blank-canvas',
-    };
-
     const targetTemplateId =
       section === 'subsection'
-        ? 'subsection-centered'
+        ? DEFAULT_SECTION_TEMPLATE_IDS.subsection
         : blank
         ? 'blank-canvas'
-        : defaultTemplateMap[section];
+        : DEFAULT_SECTION_TEMPLATE_IDS[section];
     const tplDef =
       getTemplateDefinitionById(targetTemplateId) ??
       getTemplateDefinitionById('blank-canvas');
@@ -1404,6 +2089,18 @@ export const useBookStore = create<BookStudioState>((set, get) => {
           pageFlourishes: undefined,
         };
 
+    const hydratedElements =
+      targetTemplateId !== 'blank-canvas'
+        ? hydrateSectionSmartText(
+            instantiated.elements,
+            section,
+            buildSectionSmartTextContext(book, {
+              subsectionTitle: section === 'subsection' ? 'Photos' : undefined,
+              subsectionSubtitle: section === 'subsection' ? '' : undefined,
+            })
+          )
+        : instantiated.elements;
+
     const newPage: BookPage = {
       id: createElementId('pg'),
       section,
@@ -1425,12 +2122,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         siderText: '',
       },
       marginSlots: instantiated.pageFlourishes,
-      elements: instantiated.elements.map((el) => {
-        if (section !== 'subsection' || el.type !== 'text') return el;
-        if (el.role === 'title') return { ...el, content: 'Photos' };
-        if (el.role === 'subtitle') return { ...el, content: '' };
-        return el;
-      }),
+      elements: hydratedElements,
     };
 
     set((s) => {
@@ -1783,10 +2475,19 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         const format = BLURB_FORMATS[book.formatId];
         const theme = getEffectiveBookTheme(book);
         const mirrorElements = book.autoMirrorTemplates !== false;
+        const targetPage = book.pages.find((p) => p.id === pageId);
+        const clearSpannedForPage =
+          Boolean(targetPage && targetPage.section !== section && section !== 'body');
         return {
           ...book,
+          spannedPhotos: clearSpannedForPage
+            ? book.spannedPhotos.filter(
+                (sp) => sp.leftPageId !== pageId && sp.rightPageId !== pageId
+              )
+            : book.spannedPhotos,
           pages: book.pages.map((page, pageIdx) => {
             if (page.id !== pageId) return page;
+            const sectionChanged = page.section !== section;
             const nextTitle =
               section === 'subsection'
                 ? page.subsectionTitle || 'Photos'
@@ -1803,52 +2504,50 @@ export const useBookStore = create<BookStudioState>((set, get) => {
               tocAutoUpdate:
                 section === 'toc' ? page.tocAutoUpdate ?? true : page.tocAutoUpdate,
             };
-            // Default Chapter Title pages to the "Minimal Title Plate" template & sync text slots
-            if (section === 'subsection') {
-              const minimalDef = getTemplateDefinitionById('subsection-centered');
-              if (minimalDef && minimalDef.scope === 'page') {
+
+            const defaultTplId = DEFAULT_SECTION_TEMPLATE_IDS[section];
+            const needsDefaultTemplate =
+              sectionChanged ||
+              (section === 'toc' &&
+                !updated.elements.some((el) => el.type === 'text' && el.role === 'toc-entry'));
+
+            if (needsDefaultTemplate && defaultTplId) {
+              const def = getTemplateDefinitionById(defaultTplId);
+              if (def && def.scope === 'page') {
                 updated = applyPageTemplateDefinition(
                   updated,
-                  minimalDef,
+                  def,
                   format.trimWidthIn,
                   format.trimHeightIn,
                   theme,
                   getPageSide(pageIdx),
-                  mirrorElements
+                  mirrorElements,
+                  { preserveTitle: false }
                 );
-                const textEls = updated.elements.filter(
-                  (el): el is TextBoxElement => el.type === 'text'
-                );
-                const titleId = textEls.find((el) => el.role === 'title')?.id ?? textEls[0]?.id;
-                const subId =
-                  textEls.find((el) => el.role === 'subtitle')?.id ??
-                  textEls.find((el) => el.id !== titleId)?.id;
-                updated = {
-                  ...updated,
-                  subsectionTitle: nextTitle,
-                  subsectionSubtitle: nextSubtitle,
-                  elements: updated.elements.map((el) => {
-                    if (el.type !== 'text') return el;
-                    if (el.id === titleId) return { ...el, content: nextTitle ?? '' };
-                    if (el.id === subId) return { ...el, content: nextSubtitle ?? '' };
-                    return el;
-                  }),
-                };
+              } else {
+                const legacy = PAGE_TEMPLATES.find((t) => t.id === defaultTplId);
+                if (legacy) {
+                  updated = applyTemplatePreservingPhotos(
+                    updated,
+                    legacy,
+                    format.trimWidthIn,
+                    format.trimHeightIn,
+                    theme,
+                    getPageSide(pageIdx),
+                    mirrorElements
+                  );
+                }
               }
-            }
-            // Ensure TOC page has a toc-entry element so auto-sync renders cleanly
-            if (
-              section === 'toc' &&
-              !updated.elements.some((el) => el.type === 'text' && el.role === 'toc-entry')
-            ) {
-              const tocTpl = PAGE_TEMPLATES.find((t) => t.id === 'toc-editorial')!;
-              updated = applyTemplatePreservingPhotos(
-                updated,
-                tocTpl,
-                format.trimWidthIn,
-                format.trimHeightIn,
-                theme
-              );
+              updated = {
+                ...updated,
+                subsectionTitle: nextTitle,
+                subsectionSubtitle: nextSubtitle,
+                elements: hydrateSectionSmartText(
+                  updated.elements,
+                  section,
+                  buildSectionSmartTextContext(book, updated)
+                ),
+              };
             }
             return updated;
           }),
@@ -1958,7 +2657,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
                     side,
                     mirrorElements
                   );
-            // Preserve synced Chapter Title & Optional Subtitle text when switching chapter templates
+            // Preserve synced Chapter Title & Optional Subtitle text when switching chapter templates,
+            // and hydrate smart/ghost text for special section templates while keeping user-written copy.
             if (nextPage.section === 'subsection') {
               const textEls = nextPage.elements.filter(
                 (el): el is TextBoxElement => el.type === 'text'
@@ -1976,6 +2676,43 @@ export const useBookStore = create<BookStudioState>((set, get) => {
                   }
                   if (el.id === subId && nextPage.subsectionSubtitle !== undefined) {
                     return { ...el, content: nextPage.subsectionSubtitle };
+                  }
+                  return el;
+                }),
+              };
+            } else if (nextPage.section !== 'body' && templateId !== 'blank-canvas') {
+              const prevByRole = new Map<string, string[]>();
+              for (const el of page.elements) {
+                if (el.type === 'text' && el.content.trim()) {
+                  const key = el.role ?? 'body';
+                  const list = prevByRole.get(key) ?? [];
+                  list.push(el.content);
+                  prevByRole.set(key, list);
+                }
+              }
+              const hydrated = hydrateSectionSmartText(
+                nextPage.elements,
+                nextPage.section,
+                buildSectionSmartTextContext(book, nextPage)
+              );
+              const roleCursor = new Map<string, number>();
+              nextPage = {
+                ...nextPage,
+                elements: hydrated.map((el) => {
+                  if (el.type !== 'text') return el;
+                  const key = el.role ?? 'body';
+                  const idx = roleCursor.get(key) ?? 0;
+                  roleCursor.set(key, idx + 1);
+                  const prior = prevByRole.get(key)?.[idx];
+                  if (
+                    prior &&
+                    (key === 'body' ||
+                      key === 'copyright' ||
+                      (key === 'title' &&
+                        nextPage.section !== 'title-page' &&
+                        nextPage.section !== 'about-author'))
+                  ) {
+                    return { ...el, content: prior };
                   }
                   return el;
                 }),
