@@ -1,4 +1,4 @@
-# BookSmith *(codename: LusterBlurb)* — `v0.4.5a`
+# BookSmith *(codename: LusterBlurb)* — `v0.4.8`
 
 **A warm, modern, BookSmart-inspired desktop and browser photo book studio for Blurb PDF-to-Book printing — by LusterSoft.**
 
@@ -25,38 +25,70 @@ BookSmith brings back the fast, tactile, clutter-free photo book workflow inspir
 
 ---
 
-## Installation & Getting Started
+## Download & Install (macOS & Windows)
+
+Download the latest installer for your computer from the [**GitHub Releases page**](https://github.com/Lusterpurge/LusterBlurb/releases).
+
+### Installing on macOS (Apple Silicon & Intel)
+1. Download the `.dmg` file that matches your Mac from the latest GitHub Release:
+   - **Apple Silicon Macs (M1, M2, M3, M4):** `BookSmith-*-arm64.dmg`
+   - **Older Intel Macs:** `BookSmith-*-x64.dmg`
+   *(Not sure which Mac you have? Click the Apple menu `` → **About This Mac** — if it says "Apple M1/M2/M3/M4", choose `arm64`; otherwise choose `x64`.)*
+2. Double-click the downloaded `.dmg` file and drag **BookSmith** into your **Applications** folder.
+3. **First-time launch (macOS Gatekeeper):** Because BookSmith is an independent family release without a paid Apple notarization certificate, macOS may show a warning on the very first launch:
+   - Open your **Applications** folder, **Right-Click (or Control-Click)** **BookSmith**, and choose **Open** → click **Open** in the confirmation dialog.
+   - If macOS still says the developer cannot be verified, open **System Settings → Privacy & Security**, scroll down to the **Security** section, and click **Open Anyway** next to BookSmith.
+   - After the first launch, BookSmith opens normally with a regular double-click.
+4. Your photo books are saved cleanly in **`Documents/PhotoBooks/`**.
+
+### Installing on Windows 10 / 11
+1. Download the Windows installer (`BookSmith Setup *.exe`) from the latest [**GitHub Release**](https://github.com/Lusterpurge/LusterBlurb/releases).
+2. Double-click the `.exe` file to launch the installer.
+3. **First-time launch (Windows SmartScreen):** If Windows Defender SmartScreen shows *"Windows protected your PC"*, click **More info** and then **Run anyway**.
+4. Follow the installer prompts (you can choose your install folder and optionally add a Desktop shortcut), then launch **BookSmith**.
+5. Your photo books are saved cleanly in **`Documents\PhotoBooks\`**.
+
+### Getting Started & Updates
+- **Fresh Shelf + Optional Examples:** New installs start with a clean, empty bookshelf. Click **Load Sample Books (2)** on the welcome card anytime to load two example books — a horizontal `10×8` (*Pacific Light*) and a vertical `8×10` (*Kyoto & Stillness*).
+- **Updating BookSmith:** Click the **BookSmith** logo in the top-left corner of the Bookshelf and press **Check for Updates** to see when a newer release is available on GitHub. Your books in `Documents/PhotoBooks/` remain untouched across updates.
+
+---
+
+## Developer Setup (Building from Source)
 
 ### 1. Clone & Install Dependencies
 
 ```bash
 git clone https://github.com/Lusterpurge/LusterBlurb.git
 cd LusterBlurb
+git checkout desktop-app
 npm install
 ```
 
-### 2. Run in Browser Development Mode
+### 2. Run the Desktop App Locally (Electron + Vite)
 
 ```bash
 npm run dev
 ```
 
-Open `http://localhost:3000` in your browser. All UI features run cleanly in browser fallback mode with sample demo books and the **Load High-Res Samples (+12)** button in the Photo Tray.
+This starts Vite (`http://localhost:5173`), compiles the Electron main process, and launches the desktop **BookSmith** window.
 
-### 3. Build, Type-Check & Run Tests
+### 3. Type-Check, Test & Build Installers
 
 ```bash
-# TypeScript type-check (renderer & shared)
-npm run lint
+# TypeScript type-check (renderer & Electron main)
+npm run typecheck
 
-# Production Vite bundle
+# Run full Vitest suite (16 suites / 90 tests)
+npm test
+
+# Production build (dist/ + dist-electron/)
 npm run build
 
-# Run template, mirroring & spread unit tests (Node test runner via tsx)
-npx tsx --test tests/templatesAndMirroring.test.ts
+# Package native installers locally (outputs to release/)
+npm run dist:win   # Windows .exe (NSIS)
+npm run dist:mac   # macOS .dmg (Apple Silicon & Intel)
 ```
-
-> **Note for Desktop Electron Builds:** The Electron main-process backend (`src/main/`) uses native dependencies (`electron`, `sharp`, `pdf-lib`, `@pdf-lib/fontkit`, `exifr`, `heic-convert`) and compiles via `tsconfig.main.json` in the desktop repository setup.
 
 ---
 

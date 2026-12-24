@@ -1,5 +1,10 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.4.8u] - 2026-12-24
+### Documentation
+- **Windows & macOS End-User Install Guide (`README.md`):**
+  - Added dedicated step-by-step download & installation instructions for **macOS** (Apple Silicon `arm64` & Intel `x64` `.dmg`, plus Gatekeeper first-launch walkthrough) and **Windows 10/11** (`.exe` installer + SmartScreen steps), along with update checking and accurate developer build commands.
+
 ## [0.4.7a] - 2026-12-24
 ### Fixed & Added (Backend & Cross-Platform Compatibility Audit)
 - **Desktop Plan Draft & Cover Studio Shelf Persistence (`src/main/bookIndex.ts`):**
