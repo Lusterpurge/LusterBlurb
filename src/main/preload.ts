@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { BookProject, BookSettings, LusterAPI, PhotoAsset, PreviewQuality } from '../shared/types';
 import type { FastBookSummary } from './bookIndex';
 import type { BackupEntry, BookDiskSizeEstimate, LoadBookResult } from './saveQueue';
@@ -9,6 +9,7 @@ import type { PdfExportProgress } from './pdfExporter';
 
 export interface DesktopBridgeAPI extends LusterAPI {
   isElectron: true;
+  getPathForFile(file: File): string;
   getBooksRootDir(): Promise<string>;
   resolveBookFolder(bookId: string, titleHint?: string): Promise<string>;
   listBookSummaries(): Promise<FastBookSummary[]>;
@@ -103,6 +104,13 @@ export interface DesktopBridgeAPI extends LusterAPI {
 
 const lusterAPI: DesktopBridgeAPI = {
   isElectron: true,
+  getPathForFile: (file: File) => {
+    try {
+      return webUtils.getPathForFile(file);
+    } catch {
+      return '';
+    }
+  },
   getAppVersion: () => ipcRenderer.invoke('luster:getAppVersion'),
   getBooksRootDir: () => ipcRenderer.invoke('luster:getBooksRootDir'),
   resolveBookFolder: (bookId: string, titleHint?: string) =>

@@ -350,7 +350,7 @@ export const PhotoLibraryManager: React.FC<PhotoLibraryManagerProps> = ({
     if (!files || files.length === 0) return;
 
     const desktopPaths = Array.from(files)
-      .map((f) => (f as File & { path?: string }).path)
+      .map((f) => lusterClient.getPathForDroppedFile(f))
       .filter((p): p is string => Boolean(p));
 
     if (lusterClient.isDesktop() && desktopPaths.length > 0) {

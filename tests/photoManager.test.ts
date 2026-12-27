@@ -141,4 +141,52 @@ describe('Phase 2: Project Storage & Photo Quarantine Engine', () => {
 
     await expect(importCustomFontFile(folderPath, badFile)).rejects.toThrow(/\.ttf and \.otf/);
   });
+
+  it('keeps photoWorker self-contained for packaged app.asar.unpacked worker_threads', async () => {
+    const repoRoot = path.resolve(__dirname, '..');
+    const workerSrc = await fs.readFile(path.join(repoRoot, 'src/main/photoWorker.ts'), 'utf-8');
+    // No runtime relative imports (type-only imports are erased at compile time)
+    const runtimeImports = workerSrc
+      .split(/\r?\n/)
+      .filter((line) => /^\s*import\s+(?!type\b).*from\s+['"]\./.test(line));
+    expect(runtimeImports).toEqual([]);
+
+    const pkg = JSON.parse(await fs.readFile(path.join(repoRoot, 'package.json'), 'utf-8')) as {
+      build?: { asarUnpack?: string[] };
+    };
+    const unpacked = pkg.build?.asarUnpack ?? [];
+    expect(unpacked).toContain('dist-electron/main/photoWorker.js');
+
+    // Every transitive runtime dependency of sharp, exifr, and heic-convert must be unpacked
+    const requiredPkgs = new Set<string>();
+    const collect = async (pkgName: string): Promise<void> => {
+      if (requiredPkgs.has(pkgName)) return;
+      const pkgJsonPath = path.join(repoRoot, 'node_modules', pkgName, 'package.json');
+      try {
+        const meta = JSON.parse(await fs.readFile(pkgJsonPath, 'utf-8')) as {
+          dependencies?: Record<string, string>;
+        };
+        requiredPkgs.add(pkgName);
+        for (const dep of Object.keys(meta.dependencies ?? {})) {
+          await collect(dep);
+        }
+      } catch {
+        // Optional or missing package
+      }
+    };
+
+    for (const rootDep of ['sharp', 'exifr', 'heic-convert']) {
+      await collect(rootDep);
+    }
+
+    for (const dep of requiredPkgs) {
+      const scopePrefix = dep.startsWith('@') ? dep.split('/')[0] : null;
+      const isCovered = unpacked.some(
+        (pattern) =>
+          pattern === `node_modules/${dep}/**/*` ||
+          (scopePrefix !== null && pattern === `node_modules/${scopePrefix}/**/*`)
+      );
+      expect(isCovered, `Expected ${dep} to be covered by build.asarUnpack`).toBe(true);
+    }
+  });
 });

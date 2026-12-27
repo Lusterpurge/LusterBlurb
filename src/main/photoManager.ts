@@ -78,9 +78,45 @@ function getCompiledWorkerPath(): string | null {
   return existsSync(candidate) ? candidate : null;
 }
 
+async function runTasksInProcess(
+  tasks: UnassignedWorkerTask[],
+  taskIndices: number[],
+  concurrency: number,
+  signal: AbortSignal | undefined,
+  onItemComplete: (index: number, resp: PhotoWorkerResponse) => void
+): Promise<void> {
+  if (taskIndices.length === 0) return;
+  const workerCount = Math.min(concurrency, taskIndices.length);
+  let cursor = 0;
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (cursor < taskIndices.length) {
+      if (signal?.aborted) return;
+      const idx = taskIndices[cursor++];
+      const raw = tasks[idx];
+      try {
+        if (raw.kind === 'import') {
+          const asset = await processPhotoImportTask({ ...raw, taskId: idx });
+          onItemComplete(idx, { taskId: idx, ok: true, asset });
+        } else {
+          const previewFile = await processRebuildPreviewTask({ ...raw, taskId: idx });
+          onItemComplete(idx, { taskId: idx, ok: true, previewFile });
+        }
+      } catch (err) {
+        onItemComplete(idx, {
+          taskId: idx,
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  });
+  await Promise.all(runners);
+}
+
 /**
  * Executes a queue of photo tasks using a reusable Node worker_threads pool
- * (in compiled Electron runtime) or bounded async execution (in direct TS Vitest runs).
+ * (in compiled Electron runtime) or bounded async execution (in direct TS Vitest runs
+ * or as an automatic fallback if worker threads fail to initialize in a packaged build).
  */
 async function runWorkerPool<T>(
   tasks: UnassignedWorkerTask[],
@@ -93,38 +129,22 @@ async function runWorkerPool<T>(
   const workerCount = Math.min(concurrency, tasks.length);
 
   if (!workerScript) {
-    // Direct TypeScript execution path (e.g., Vitest): bounded concurrency with identical task logic
-    let cursor = 0;
-    const runners = Array.from({ length: workerCount }, async () => {
-      while (cursor < tasks.length) {
-        if (signal?.aborted) return;
-        const idx = cursor++;
-        const raw = tasks[idx];
-        try {
-          if (raw.kind === 'import') {
-            const asset = await processPhotoImportTask({ ...raw, taskId: idx });
-            onItemComplete(idx, { taskId: idx, ok: true, asset });
-          } else {
-            const previewFile = await processRebuildPreviewTask({ ...raw, taskId: idx });
-            onItemComplete(idx, { taskId: idx, ok: true, previewFile });
-          }
-        } catch (err) {
-          onItemComplete(idx, {
-            taskId: idx,
-            ok: false,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-    });
-    await Promise.all(runners);
+    await runTasksInProcess(
+      tasks,
+      tasks.map((_, i) => i),
+      workerCount,
+      signal,
+      onItemComplete
+    );
     return [];
   }
 
   // Real Electron worker_threads pool (keeps CPU-heavy sharp & WASM HEIC decoding off Main Process)
-  return new Promise((resolve) => {
+  const completedTasks = new Set<number>();
+  await new Promise<void>((resolve) => {
     const workers: Worker[] = [];
-    let nextIndex = 0;
+    const pendingQueue: number[] = tasks.map((_, i) => i);
+    const inFlightByWorker = new Map<Worker, number>();
     let activeWorkers = 0;
     let settled = false;
 
@@ -139,47 +159,97 @@ async function runWorkerPool<T>(
       for (const w of workers) {
         void w.terminate();
       }
-      resolve([]);
+      resolve();
     };
 
     signal?.addEventListener('abort', onAbort, { once: true });
 
     const dispatchNext = (worker: Worker) => {
       if (settled || signal?.aborted) {
+        inFlightByWorker.delete(worker);
         activeWorkers -= 1;
         if (activeWorkers <= 0) cleanup();
         return;
       }
-      if (nextIndex >= tasks.length) {
+      const idx = pendingQueue.shift();
+      if (idx === undefined) {
+        inFlightByWorker.delete(worker);
         activeWorkers -= 1;
         if (activeWorkers <= 0) cleanup();
         return;
       }
-      const idx = nextIndex++;
+      inFlightByWorker.set(worker, idx);
       const payload = { ...tasks[idx], taskId: idx } as PhotoWorkerTask;
       worker.postMessage(payload);
     };
 
+    const handleWorkerFailure = (worker: Worker, reason: unknown) => {
+      if (settled) return;
+      const failedIdx = inFlightByWorker.get(worker);
+      if (failedIdx !== undefined && !completedTasks.has(failedIdx)) {
+        pendingQueue.unshift(failedIdx);
+      }
+      inFlightByWorker.delete(worker);
+      console.error('[BookSmith] Photo worker error:', reason);
+      activeWorkers -= 1;
+      if (activeWorkers <= 0) cleanup();
+    };
+
     for (let i = 0; i < workerCount; i++) {
-      const worker = new Worker(workerScript);
+      let worker: Worker;
+      try {
+        worker = new Worker(workerScript);
+      } catch (err) {
+        console.error('[BookSmith] Failed to spawn photo worker:', err);
+        continue;
+      }
       workers.push(worker);
       activeWorkers += 1;
 
+      let failed = false;
       worker.on('message', (resp: PhotoWorkerResponse) => {
         if (settled) return;
+        inFlightByWorker.delete(worker);
+        completedTasks.add(resp.taskId);
         onItemComplete(resp.taskId, resp);
         dispatchNext(worker);
       });
 
       worker.on('error', (err) => {
-        console.error('[BookSmith] Photo worker error:', err);
-        activeWorkers -= 1;
-        if (activeWorkers <= 0) cleanup();
+        if (failed) return;
+        failed = true;
+        handleWorkerFailure(worker, err);
+      });
+
+      worker.on('exit', (code) => {
+        if (settled || failed) return;
+        if (code !== 0 || inFlightByWorker.has(worker)) {
+          failed = true;
+          handleWorkerFailure(worker, new Error(`Worker exited unexpectedly with code ${code}`));
+        }
       });
 
       dispatchNext(worker);
     }
+
+    if (activeWorkers === 0) {
+      cleanup();
+    }
   });
+
+  // If workers failed before completing all tasks (e.g., packaged runtime issue), finish in-process
+  if (!signal?.aborted && completedTasks.size < tasks.length) {
+    const remaining: number[] = [];
+    for (let i = 0; i < tasks.length; i++) {
+      if (!completedTasks.has(i)) remaining.push(i);
+    }
+    console.warn(
+      `[BookSmith] Falling back to in-process photo pipeline for ${remaining.length} remaining task(s).`
+    );
+    await runTasksInProcess(tasks, remaining, workerCount, signal, onItemComplete);
+  }
+
+  return [];
 }
 
 /**
@@ -322,21 +392,51 @@ export async function importPhotosFromDirectory(
 
   const collected: string[] = [];
 
-  async function walk(dir: string): Promise<void> {
+  const visitedDirs = new Set<string>();
+
+  async function walk(dir: string, isRoot = false): Promise<void> {
     if (options.signal?.aborted) return;
-    const entries = await fs.readdir(dir, { withFileTypes: true });
+    let realDir = dir;
+    try {
+      realDir = await fs.realpath(dir);
+    } catch {
+      // Keep original path if realpath fails
+    }
+    if (visitedDirs.has(realDir)) return;
+    visitedDirs.add(realDir);
+
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch (err) {
+      if (isRoot) throw err;
+      console.warn(`[BookSmith] Skipping unreadable subfolder ${dir}:`, err);
+      return;
+    }
+
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue;
       const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory() && recursive) {
-        await walk(fullPath);
-      } else if (entry.isFile() && isSupportedImageFile(fullPath)) {
-        collected.push(fullPath);
+      if (entry.isDirectory()) {
+        if (recursive) await walk(fullPath, false);
+      } else if (entry.isFile()) {
+        if (isSupportedImageFile(fullPath)) collected.push(fullPath);
+      } else if (entry.isSymbolicLink()) {
+        try {
+          const stat = await fs.stat(fullPath);
+          if (stat.isDirectory() && recursive) {
+            await walk(fullPath, false);
+          } else if (stat.isFile() && isSupportedImageFile(fullPath)) {
+            collected.push(fullPath);
+          }
+        } catch {
+          // Ignore broken symlink
+        }
       }
     }
   }
 
-  await walk(sourceDirPath);
+  await walk(sourceDirPath, true);
   if (options.signal?.aborted) return [];
   return importPhotoFiles(bookFolderPath, collected, {
     ...options,

@@ -7,7 +7,11 @@ import sharp from 'sharp';
 import exifr from 'exifr';
 import heicConvert from 'heic-convert';
 import type { PhotoAsset, PreviewQuality } from '../shared/types';
-import { PHOTOS_DIR, PREVIEWS_DIR, THUMBNAILS_DIR } from './projectStore';
+
+// Kept inline so the unpacked worker_threads script has zero relative ./projectStore dependency inside app.asar
+const PHOTOS_DIR = 'photos';
+const PREVIEWS_DIR = 'previews';
+const THUMBNAILS_DIR = 'thumbnails';
 
 // Prevent libvips from holding file handles open on Windows or oversubscribing cores across worker threads
 sharp.cache(false);

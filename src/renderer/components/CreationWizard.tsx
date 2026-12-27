@@ -246,9 +246,9 @@ export const CreationWizard: React.FC<CreationWizardProps> = ({
     const files = e.dataTransfer.files;
     if (!files || files.length === 0) return;
 
-    // In Electron, dropped File objects expose .path for full folder + subfolder ingestion
+    // In Electron 32+, use webUtils.getPathForFile via preload bridge for full folder + subfolder ingestion
     const desktopPaths = Array.from(files)
-      .map((f) => (f as File & { path?: string }).path)
+      .map((f) => lusterClient.getPathForDroppedFile(f))
       .filter((p): p is string => Boolean(p));
 
     if (lusterClient.isDesktop() && desktopPaths.length > 0) {

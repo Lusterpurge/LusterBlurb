@@ -1376,6 +1376,7 @@ function readImageDimensions(url: string): Promise<{ width: number; height: numb
 
 interface ElectronDesktopBridge {
   isElectron?: boolean;
+  getPathForFile?: (file: File) => string;
   resolveBookFolder?: (bookId: string, titleHint?: string) => Promise<string>;
   listBookSummaries?: () => Promise<Array<BookSummary & { folderPath: string }>>;
   listRawBooks?: () => Promise<Array<{ folderPath: string; project: Record<string, unknown> }>>;
@@ -1939,6 +1940,15 @@ export const lusterClient = {
       takenAt: asset.dateTakenIso ?? asset.importedAtIso,
       fileHash: asset.contentHash,
     }));
+  },
+
+  getPathForDroppedFile(file: File): string {
+    const bridge = getDesktopBridge();
+    if (bridge?.getPathForFile) {
+      const resolved = bridge.getPathForFile(file);
+      if (resolved) return resolved;
+    }
+    return (file as File & { path?: string }).path ?? '';
   },
 
   async importDroppedPaths(
