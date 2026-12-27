@@ -150,10 +150,13 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
                 <ol className="list-decimal list-inside space-y-1">
                   <li>Open the downloaded <code>.dmg</code> and drag <strong>BookSmith</strong> into <strong>Applications</strong>.</li>
                   <li>
-                    The first time you open it, <strong>Right-Click (or Control-Click)</strong> BookSmith in Applications and choose <strong>Open</strong>.
+                    Double-click <strong>BookSmith</strong> in Applications once and click <strong>Done</strong> on the Gatekeeper dialog.
                   </li>
                   <li>
-                    If macOS still says the developer cannot be verified, open <strong>System Settings → Privacy &amp; Security</strong>, scroll down, and click <strong>Open Anyway</strong>.
+                    Open <strong>System Settings → Privacy &amp; Security</strong>, scroll down to <strong>Security</strong>, and click <strong>Open Anyway</strong> next to BookSmith.
+                  </li>
+                  <li>
+                    <em>Optional Terminal shortcut:</em> run <code>xattr -cr /Applications/BookSmith.app</code>.
                   </li>
                 </ol>
               </div>
@@ -200,7 +203,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
                     )}
                     {result.status === 'update-available' && (
                       <p className="text-[11px] opacity-80">
-                        On macOS, right-click the updated app and choose <strong>Open</strong> if prompted by Gatekeeper.
+                        After updating on macOS, approve the first launch in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>.
                       </p>
                     )}
                   </div>

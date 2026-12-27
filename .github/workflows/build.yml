@@ -46,11 +46,15 @@ jobs:
         if: runner.os == 'Windows'
         run: npx electron-builder --win --publish never
 
-      - name: Package macOS installers (.dmg for Apple Silicon & Intel)
+      - name: Package macOS installer (.dmg for Apple Silicon)
         if: runner.os == 'macOS'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder --mac --publish never
+
+      - name: Verify macOS ad-hoc code signature
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
+        run: codesign --verify --deep --strict --verbose=2 release/mac-arm64/BookSmith.app
 
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4

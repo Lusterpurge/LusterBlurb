@@ -9,7 +9,7 @@ BookSmith brings back the fast, tactile, clutter-free photo book workflow inspir
 ## Support & Compatibility
 
 ### Platforms & Runtimes
-- **Desktop App (Electron):** Windows 10/11 and macOS (Apple Silicon & Intel) with native file dialogs, quarantined photo libraries in `Documents/PhotoBooks/`, multi-threaded image proxying (`sharp` + `worker_threads`), crash-safe atomic saves, native OS spellchecking, and 300 DPI PDF export.
+- **Desktop App (Electron):** Windows 10/11 and macOS (Apple Silicon) with native file dialogs, quarantined photo libraries in `Documents/PhotoBooks/`, multi-threaded image proxying (`sharp` + `worker_threads`), crash-safe atomic saves, native OS spellchecking, and 300 DPI PDF export.
 - **Browser Studio (Web Fallback):** Modern Chromium, Safari, and Firefox browsers via Vite dev/preview server — powered by `localStorage` persistence, two built-in interactive demo books (*Pacific Light* and *The Kitchen Table*), and a **12-photo high-resolution built-in sample library** for zero-setup testing.
 - **Runtime Prerequisites:** Node.js **20+** and npm (or Bun).
 
@@ -29,16 +29,14 @@ BookSmith brings back the fast, tactile, clutter-free photo book workflow inspir
 
 Download the latest installer for your computer from the [**GitHub Releases page**](https://github.com/Lusterpurge/LusterBlurb/releases).
 
-### Installing on macOS (Apple Silicon & Intel)
-1. Download the `.dmg` file that matches your Mac from the latest GitHub Release:
-   - **Apple Silicon Macs (M1, M2, M3, M4):** `BookSmith-*-arm64.dmg`
-   - **Older Intel Macs:** `BookSmith-*-x64.dmg`
-   *(Not sure which Mac you have? Click the Apple menu `` → **About This Mac** — if it says "Apple M1/M2/M3/M4", choose `arm64`; otherwise choose `x64`.)*
+### Installing on macOS (Apple Silicon)
+1. Download the Apple Silicon macOS installer (`BookSmith-*-arm64.dmg`) from the latest GitHub Release (for M1, M2, M3, M4 Macs).
 2. Double-click the downloaded `.dmg` file and drag **BookSmith** into your **Applications** folder.
-3. **First-time launch (macOS Gatekeeper):** Because BookSmith is an independent family release without a paid Apple notarization certificate, macOS may show a warning on the very first launch:
-   - Open your **Applications** folder, **Right-Click (or Control-Click)** **BookSmith**, and choose **Open** → click **Open** in the confirmation dialog.
-   - If macOS still says the developer cannot be verified, open **System Settings → Privacy & Security**, scroll down to the **Security** section, and click **Open Anyway** next to BookSmith.
-   - After the first launch, BookSmith opens normally with a regular double-click.
+3. **First-time launch (macOS Gatekeeper):** Because BookSmith is an independent family release using ad-hoc signing (without a paid Apple notarization certificate), macOS will block the very first launch after downloading or updating:
+   - **macOS 15 (Sequoia) and newer:** Double-click **BookSmith** in your **Applications** folder once, click **Done** on the Gatekeeper dialog, then open **System Settings → Privacy & Security**, scroll down to the **Security** section, and click **Open Anyway** next to BookSmith.
+   - **macOS 14 (Sonoma) and earlier:** **Right-Click (or Control-Click)** **BookSmith** in **Applications** and choose **Open** → click **Open** in the confirmation dialog.
+   - **Terminal shortcut (any macOS version):** Run `xattr -cr /Applications/BookSmith.app` to clear the browser download quarantine flag.
+   - After this one-time approval, BookSmith opens normally with a regular double-click.
 4. Your photo books are saved cleanly in **`Documents/PhotoBooks/`**.
 
 ### Installing on Windows 10 / 11
@@ -87,7 +85,7 @@ npm run build
 
 # Package native installers locally (outputs to release/)
 npm run dist:win   # Windows .exe (NSIS)
-npm run dist:mac   # macOS .dmg (Apple Silicon & Intel)
+npm run dist:mac   # macOS .dmg (Apple Silicon)
 ```
 
 ---
