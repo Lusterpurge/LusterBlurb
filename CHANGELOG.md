@@ -1,5 +1,16 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.5.1f] - 2026-12-28
+### Fixed
+- **macOS Apple Silicon Ad-Hoc Signing & ARM-Only Builds (`package.json`, `.github/workflows/build.yml`, `README.md`, `AboutModal.tsx`):**
+  - Switched `build.mac` from `"identity": null` to explicit ad-hoc signing (`"identity": "-"`, `"hardenedRuntime": false`, `"gatekeeperAssess": false`, `"notarize": false`) so Apple Silicon Macs no longer reject downloaded DMGs as *"damaged and can't be opened"*.
+  - Targeted Apple Silicon (`arm64`) only for macOS DMG builds and added `codesign --verify --deep --strict` verification in GitHub Actions.
+  - Updated README and in-app **macOS First-Launch Help** / update prompts for macOS 15 (Sequoia) and newer (**System Settings → Privacy & Security → Open Anyway** and `xattr -cr` shortcut).
+- **Packaged Local Photo & Directory Imports + Electron 36 Drag-and-Drop (`photoWorker.ts`, `photoManager.ts`, `package.json`, `preload.ts`, `lusterClient.ts`, `CreationWizard.tsx`, `PhotoLibraryManager.tsx`, `tests/photoManager.test.ts`):**
+  - Removed the relative `./projectStore` runtime import from `photoWorker.ts` and added all transitive `sharp`, `exifr`, and `heic-convert` runtime dependencies to `build.asarUnpack` so packaged `worker_threads` no longer crash with `MODULE_NOT_FOUND`.
+  - Added automatic bounded in-process fallback in `runWorkerPool` if worker threads fail unexpectedly, and hardened directory scanning for macOS symlinks and unreadable nested folders.
+  - Replaced deprecated `File.path` drag-and-drop lookups with Electron's `webUtils.getPathForFile` bridge and added a packaging regression test in `tests/photoManager.test.ts`.
+
 ## [0.5.0v] - 2026-12-24
 ### Re-versioning (Christmas Release)
 - Promoted BookSmith to **`v0.5.0v`** (displayed as **`v0.5.0`** to standard users) for the inaugural cross-platform Windows & macOS GitHub Release.
