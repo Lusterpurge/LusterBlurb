@@ -114,6 +114,89 @@ export async function copyFileWithCowFallback(srcPath: string, destPath: string)
   }
 }
 
+const ALLOWED_MEDIA_PREFIXES = [`${PHOTOS_DIR}/`, `${PREVIEWS_DIR}/`, `${THUMBNAILS_DIR}/`];
+
+/**
+ * Ensures any photo referenced via `luster-media://local?book=<otherFolder>&file=<rel>`
+ * has its media files copied into `targetFolderPath` BEFORE `stripMediaUrlsToRelative`
+ * strips the source folder path. Prevents broken photo links if photos were staged in
+ * a different folder or relinked from another directory.
+ */
+export async function adoptExternalMediaFilesInProject(
+  targetFolderPath: string,
+  project: Record<string, unknown>
+): Promise<number> {
+  if (!Array.isArray(project.photos) || project.photos.length === 0) return 0;
+
+  const resolvedTarget = path.resolve(targetFolderPath);
+  let copiedCount = 0;
+
+  const copyIfExternal = async (srcFolder: string, relFile: string): Promise<void> => {
+    if (!ALLOWED_MEDIA_PREFIXES.some((prefix) => relFile.startsWith(prefix))) return;
+    const resolvedSrcBook = path.resolve(srcFolder);
+    if (resolvedSrcBook === resolvedTarget) return;
+
+    const resolvedSrcFile = path.resolve(resolvedSrcBook, relFile);
+    if (!resolvedSrcFile.startsWith(resolvedSrcBook + path.sep)) return;
+
+    const resolvedDestFile = path.resolve(resolvedTarget, relFile);
+    if (!resolvedDestFile.startsWith(resolvedTarget + path.sep)) return;
+
+    try {
+      await fs.access(resolvedDestFile);
+      return; // Already present in target book folder
+    } catch {
+      // Missing in target folder — copy from external source if available
+    }
+
+    try {
+      await fs.access(resolvedSrcFile);
+      await fs.mkdir(path.dirname(resolvedDestFile), { recursive: true });
+      await copyFileWithCowFallback(resolvedSrcFile, resolvedDestFile);
+      copiedCount += 1;
+    } catch {
+      // Source file does not exist or cannot be copied
+    }
+  };
+
+  for (const rawPhoto of project.photos as Array<Record<string, unknown>>) {
+    const externalBooks = new Set<string>();
+    const urlPairs: Array<{ book: string; file: string }> = [];
+
+    for (const key of ['src', 'previewSrc', 'thumbnailSrc'] as const) {
+      const val = rawPhoto[key];
+      if (typeof val !== 'string' || !val.startsWith('luster-media://')) continue;
+      try {
+        const parsed = new URL(val);
+        const bookParam = parsed.searchParams.get('book');
+        const fileParam = parsed.searchParams.get('file');
+        if (bookParam && fileParam && path.resolve(bookParam) !== resolvedTarget) {
+          externalBooks.add(bookParam);
+          urlPairs.push({ book: bookParam, file: fileParam });
+        }
+      } catch {
+        // Ignore malformed URL
+      }
+    }
+
+    for (const pair of urlPairs) {
+      await copyIfExternal(pair.book, pair.file);
+    }
+
+    // Also copy companion relative fields (quarantinedFile/previewFile/thumbnailFile) from any external source book
+    for (const extBook of externalBooks) {
+      for (const relKey of ['quarantinedFile', 'previewFile', 'thumbnailFile'] as const) {
+        const relVal = rawPhoto[relKey];
+        if (typeof relVal === 'string' && relVal.length > 0) {
+          await copyIfExternal(extBook, relVal);
+        }
+      }
+    }
+  }
+
+  return copiedCount;
+}
+
 async function copyDirectoryWithCow(srcDir: string, destDir: string): Promise<void> {
   await fs.mkdir(destDir, { recursive: true });
   let entries;
@@ -335,6 +418,7 @@ export class SaveQueue {
       folderPath,
       project
     );
+    await adoptExternalMediaFilesInProject(folderPath, materializedProject);
     const portableProject = stripMediaUrlsToRelative({
       ...materializedProject,
       updatedAt: savedAtIso,
@@ -396,6 +480,7 @@ export class SaveQueue {
     await fs.mkdir(backupsDir, { recursive: true });
 
     const savedAtIso = new Date().toISOString();
+    await adoptExternalMediaFilesInProject(folderPath, project);
     const portableProject = stripMediaUrlsToRelative(project);
     const compactJson = JSON.stringify(portableProject);
     const gzBuffer = await gzipAsync(Buffer.from(compactJson, 'utf-8'), {
@@ -691,6 +776,7 @@ export class SaveQueue {
     const nextEdition = Math.max(highestIndexed, currentEd) + 1;
     const parentEditionNumber = nextEdition > 1 ? nextEdition - 1 : undefined;
 
+    await adoptExternalMediaFilesInProject(folderPath, project);
     const portableProject = stripMediaUrlsToRelative({
       ...project,
       latestEditionNumber: nextEdition,
@@ -739,6 +825,7 @@ export class SaveQueue {
     const folderPath = await this.bookIndex.resolveOrCreateFolder(bookId, titleHint);
     await ensureBookDirectories(folderPath);
 
+    await adoptExternalMediaFilesInProject(folderPath, project);
     const portableProject = stripMediaUrlsToRelative(project);
     const cleanLabel = label.trim() || 'Alternate Version';
     const compactJson = JSON.stringify(portableProject);

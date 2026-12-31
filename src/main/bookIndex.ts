@@ -354,6 +354,7 @@ export class BookIndex {
   async hydrate(force = false): Promise<void> {
     if (this.hydrated && !force) return;
     await fs.mkdir(this.booksRootDir, { recursive: true });
+    const previousEntries = Array.from(this.idToFolder.entries());
     this.idToFolder.clear();
 
     const entries = (await fs.readdir(this.booksRootDir, { withFileTypes: true }))
@@ -396,6 +397,24 @@ export class BookIndex {
         }
       } else {
         this.idToFolder.set(detectedId, folderPath);
+      }
+    }
+
+    // Preserve in-memory mappings for newly staged book folders that have imported photos
+    // before their first .booksmith or summary.json file is written to disk.
+    const claimedFolders = new Set(
+      Array.from(this.idToFolder.values()).map((p) => path.resolve(p))
+    );
+    for (const [prevId, prevFolder] of previousEntries) {
+      if (this.idToFolder.has(prevId)) continue;
+      const resolvedPrev = path.resolve(prevFolder);
+      if (claimedFolders.has(resolvedPrev)) continue;
+      try {
+        await fs.access(prevFolder);
+        this.idToFolder.set(prevId, prevFolder);
+        claimedFolders.add(resolvedPrev);
+      } catch {
+        // Folder was removed from disk
       }
     }
 
@@ -480,7 +499,8 @@ export class BookIndex {
       try {
         const savePath = await findPrimarySaveFile(folderPath);
         if (!savePath) {
-          this.idToFolder.delete(bookId);
+          // Folder may be a newly staged book importing photos before its first save;
+          // omit from shelf summaries without evicting its in-memory idToFolder mapping.
           continue;
         }
         const rawProj = await fs.readFile(savePath, 'utf-8');

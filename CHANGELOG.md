@@ -1,5 +1,16 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.5.2f] - 2026-12-31
+### Fixed
+- **Photo Link Persistence Across Book Reloads (`SetupWorkspace.tsx`, `CreationWizard.tsx`, `bookIndex.ts`, `saveQueue.ts`, `tests/manualSaveRecovery.test.ts`):**
+  - Fixed new-book photo staging passing a mismatched `staging-<title>` ID instead of `draftIdRef.current`, which previously quarantined photos in one folder while saving `.booksmith` in a sibling folder and broke all photo links after exiting and returning to the book.
+  - Preserved in-memory staged book folder mappings across `BookIndex.hydrate(true)` and `listSummaries()` before a book's first `.booksmith` save is written.
+  - Added `adoptExternalMediaFilesInProject` in `saveQueue.ts` to automatically copy referenced external `luster-media://` photo tiers into the book's own folder before stripping URLs to relative paths.
+
+### Added
+- **Native macOS & Windows App Icons (`build/icon.icns`, `build/icon.ico`, `build/icon.png`, `assets/icon.png`, `package.json`, `main.ts`):**
+  - Designed and packaged a solid, sculptural white open hardcover book icon on BookSmith's default amber-orange theme gradient for both macOS (`.icns` squircle) and Windows (`.ico` multi-resolution + NSIS installer icons), plus runtime Electron window/Dock icon wiring.
+
 ## [0.5.1f] - 2026-12-28
 ### Fixed
 - **macOS Apple Silicon Ad-Hoc Signing & ARM-Only Builds (`package.json`, `.github/workflows/build.yml`, `README.md`, `AboutModal.tsx`):**

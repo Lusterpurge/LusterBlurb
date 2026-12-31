@@ -42,7 +42,7 @@ import {
   PAPER_TYPE_SPECS,
   SECTION_LABELS,
 } from '../lib/blurbSpecs';
-import { CURATED_FONTS } from '../lib/themesAndTemplates';
+import { CURATED_FONTS, createElementId } from '../lib/themesAndTemplates';
 import { SAMPLE_PHOTO_PACKS, type SamplePackId } from '../lib/samplePhotoLibrary';
 import { lusterClient } from '../client/lusterClient';
 import { useBookStore } from '../store/bookStore';
@@ -108,6 +108,7 @@ export const CreationWizard: React.FC<CreationWizardProps> = ({
   const importProgress = useBookStore((s) => s.importProgress);
 
   const isEditMode = mode === 'edit-dialog' && Boolean(activeBook);
+  const draftIdRef = useRef<string>(createElementId('book'));
 
   const [tab, setTab] = useState<CreationDialogTab>(initialTab);
   const [title, setTitle] = useState(isEditMode ? activeBook!.title : '');
@@ -218,7 +219,7 @@ export const CreationWizard: React.FC<CreationWizardProps> = ({
       else filesInputRef.current?.click();
       return;
     }
-    const targetBookId = isEditMode ? activeBook!.id : `staging-${title.trim() || 'new-book'}`;
+    const targetBookId = isEditMode ? activeBook!.id : draftIdRef.current;
     const targetTitle = isEditMode ? activeBook!.title : title.trim() || 'New Book';
     setImporting(true);
     try {
@@ -252,7 +253,7 @@ export const CreationWizard: React.FC<CreationWizardProps> = ({
       .filter((p): p is string => Boolean(p));
 
     if (lusterClient.isDesktop() && desktopPaths.length > 0) {
-      const targetBookId = isEditMode ? activeBook!.id : `staging-${title.trim() || 'new-book'}`;
+      const targetBookId = isEditMode ? activeBook!.id : draftIdRef.current;
       const targetTitle = isEditMode ? activeBook!.title : title.trim() || 'New Book';
       setImporting(true);
       try {
@@ -283,6 +284,7 @@ export const CreationWizard: React.FC<CreationWizardProps> = ({
     setSubmitting(true);
     try {
       await createBook({
+        draftId: draftIdRef.current,
         title: title.trim(),
         subtitle: subtitle.trim(),
         author: author.trim(),

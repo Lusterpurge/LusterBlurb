@@ -590,12 +590,21 @@ function requestRendererSaveForClose(win: BrowserWindow, timeoutMs = 4000): Prom
   });
 }
 
+function getAppIconPath(): string {
+  return path.join(__dirname, '../../assets/icon.png');
+}
+
 function createWindow(): void {
+  const iconPath = getAppIconPath();
+  if (process.platform === 'darwin' && !app.isPackaged) {
+    app.dock?.setIcon(iconPath);
+  }
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
     minWidth: 1080,
     minHeight: 700,
+    icon: iconPath,
     title: `${APP_NAME} ${formatDisplayVersion(APP_VERSION, false)}`,
     backgroundColor: '#f5f5f4',
     webPreferences: {

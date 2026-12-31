@@ -575,7 +575,7 @@ export const SetupWorkspace: React.FC<SetupWorkspaceProps> = ({
     setSubmitting(true);
     try {
       await createBook({
-        draftId: isDraftDirty ? draftIdRef.current : undefined,
+        draftId: draftIdRef.current,
         title: title.trim(),
         subtitle: subtitle.trim(),
         author: author.trim(),
@@ -749,7 +749,7 @@ export const SetupWorkspace: React.FC<SetupWorkspaceProps> = ({
         <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
           <PhotoLibraryManager
             layout="inline"
-            bookId={isEditMode ? activeBook!.id : `staging-${title.trim() || 'new-book'}`}
+            bookId={isEditMode ? activeBook!.id : draftIdRef.current}
             bookTitle={isEditMode ? activeBook!.title : title.trim() || 'Untitled Book'}
             photos={photos}
             virtualFolders={virtualFolders}

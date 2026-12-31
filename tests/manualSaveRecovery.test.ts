@@ -186,4 +186,119 @@ describe('.booksmith Format, Relative Paths & Manual Save / Temp Autosave Split'
     expect(scope0Manual).toHaveLength(3);
     expect(scope2Manual).toHaveLength(3);
   });
+
+  it('keeps staged photo folder mapped across listSummaries()/hydrate(true) before first save', async () => {
+    const index = new BookIndex(booksRoot);
+    const queue = new SaveQueue(index);
+
+    // 1. User imports photos during Setup before .booksmith or summary.json exists
+    const stagedFolder = await index.resolveOrCreateFolder('draft-mac-1', 'Autumn Trip');
+    await fs.writeFile(path.join(stagedFolder, 'photos', 'photo_a.jpg'), Buffer.from('jpg-a'));
+    await fs.writeFile(path.join(stagedFolder, 'previews', 'photo_a.webp'), Buffer.from('prev-a'));
+    await fs.writeFile(
+      path.join(stagedFolder, 'thumbnails', 'photo_a.webp'),
+      Buffer.from('thumb-a')
+    );
+
+    // 2. Bookshelf refresh triggers hydrate(true) before first save
+    await index.listSummaries();
+
+    // 3. First manualSave must reuse the exact same folder (no Autumn-Trip-2 orphan!)
+    const stagedUrl = (rel: string) =>
+      `luster-media://local?${new URLSearchParams({ book: stagedFolder, file: rel }).toString()}`;
+    const saved = await queue.manualSave('draft-mac-1', 'Autumn Trip', {
+      id: 'draft-mac-1',
+      title: 'Autumn Trip',
+      subtitle: '',
+      updatedAt: new Date().toISOString(),
+      pages: [{ id: 'p1', elements: [] }],
+      photos: [
+        {
+          id: 'ph-a',
+          filename: 'IMG_001.jpg',
+          quarantinedFile: 'photos/photo_a.jpg',
+          src: stagedUrl('photos/photo_a.jpg'),
+          previewSrc: stagedUrl('previews/photo_a.webp'),
+          thumbnailSrc: stagedUrl('thumbnails/photo_a.webp'),
+        },
+      ],
+    });
+
+    expect(path.resolve(saved.folderPath)).toBe(path.resolve(stagedFolder));
+
+    // 4. Simulate exiting and reopening in a fresh BookIndex/SaveQueue
+    const freshIndex = new BookIndex(booksRoot);
+    const freshQueue = new SaveQueue(freshIndex);
+    const reloaded = await freshQueue.loadBookSafe('draft-mac-1');
+    expect(reloaded).not.toBeNull();
+    const reloadedPhoto = (reloaded!.project.photos as Array<Record<string, string>>)[0];
+    const parsed = new URL(reloadedPhoto.src);
+    const resolvedDiskFile = path.resolve(
+      parsed.searchParams.get('book')!,
+      parsed.searchParams.get('file')!
+    );
+    await expect(fs.access(resolvedDiskFile)).resolves.toBeUndefined();
+  });
+
+  it('adopts external luster-media photo files into the book folder before stripping URLs on save', async () => {
+    const index = new BookIndex(booksRoot);
+    const queue = new SaveQueue(index);
+
+    // Simulate photos quarantined in a separate staging folder
+    const externalFolder = path.join(booksRoot, 'Legacy-Staging-Folder');
+    await fs.mkdir(path.join(externalFolder, 'photos'), { recursive: true });
+    await fs.mkdir(path.join(externalFolder, 'previews'), { recursive: true });
+    await fs.mkdir(path.join(externalFolder, 'thumbnails'), { recursive: true });
+    await fs.writeFile(path.join(externalFolder, 'photos', 'photo_ext.jpg'), Buffer.from('ext-jpg'));
+    await fs.writeFile(
+      path.join(externalFolder, 'previews', 'photo_ext.webp'),
+      Buffer.from('ext-prev')
+    );
+    await fs.writeFile(
+      path.join(externalFolder, 'thumbnails', 'photo_ext.webp'),
+      Buffer.from('ext-thumb')
+    );
+
+    const extUrl = (rel: string) =>
+      `luster-media://local?${new URLSearchParams({ book: externalFolder, file: rel }).toString()}`;
+
+    const saved = await queue.manualSave('book-adopt-1', 'Adopted Book', {
+      id: 'book-adopt-1',
+      title: 'Adopted Book',
+      subtitle: '',
+      updatedAt: new Date().toISOString(),
+      pages: [{ id: 'p1', elements: [] }],
+      photos: [
+        {
+          id: 'ph-ext',
+          filename: 'IMG_EXT.jpg',
+          quarantinedFile: 'photos/photo_ext.jpg',
+          src: extUrl('photos/photo_ext.jpg'),
+          previewSrc: extUrl('previews/photo_ext.webp'),
+          thumbnailSrc: extUrl('thumbnails/photo_ext.webp'),
+        },
+      ],
+    });
+
+    // Verify all 3 tiers were copied into the saved book's own folder
+    await expect(
+      fs.readFile(path.join(saved.folderPath, 'photos', 'photo_ext.jpg'), 'utf-8')
+    ).resolves.toBe('ext-jpg');
+    await expect(
+      fs.readFile(path.join(saved.folderPath, 'previews', 'photo_ext.webp'), 'utf-8')
+    ).resolves.toBe('ext-prev');
+    await expect(
+      fs.readFile(path.join(saved.folderPath, 'thumbnails', 'photo_ext.webp'), 'utf-8')
+    ).resolves.toBe('ext-thumb');
+
+    // Reloading in a fresh session points to saved.folderPath and resolves cleanly on disk
+    const freshQueue = new SaveQueue(new BookIndex(booksRoot));
+    const reloaded = await freshQueue.loadBookSafe('book-adopt-1');
+    const reloadedPhoto = (reloaded!.project.photos as Array<Record<string, string>>)[0];
+    const parsed = new URL(reloadedPhoto.thumbnailSrc);
+    expect(path.resolve(parsed.searchParams.get('book')!)).toBe(path.resolve(saved.folderPath));
+    await expect(
+      fs.access(path.resolve(parsed.searchParams.get('book')!, parsed.searchParams.get('file')!))
+    ).resolves.toBeUndefined();
+  });
 });
