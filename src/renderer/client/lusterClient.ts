@@ -21,6 +21,34 @@ import { legacyThemeIdToSelection, resolveBookTheme } from '@shared/themePacks';
 import { countPlacedPhotos } from '@shared/versionDiff';
 import { APP_VERSION } from '@shared/version';
 
+export interface RendererUpdateAvailability {
+  available: boolean;
+  version: string;
+  sizeBytes?: number;
+  signed: boolean;
+  manifestUrl?: string;
+  bundleUrl?: string;
+  reason?: string;
+}
+
+export interface RendererUpdateState {
+  shellVersion: string;
+  activeVersion: string;
+  isHotUpdated: boolean;
+  signed: boolean;
+  ipcApiVersion: number;
+  signatureVerificationEnabled: boolean;
+  installedAtIso: string | null;
+}
+
+export interface InstallRendererUpdateResult {
+  ok: boolean;
+  version?: string;
+  signed?: boolean;
+  error?: string;
+  requiresFullInstaller?: boolean;
+}
+
 export interface UpdateCheckResult {
   status: 'up-to-date' | 'update-available' | 'no-release-published' | 'offline-or-error';
   hasUpdate: boolean;
@@ -30,6 +58,7 @@ export interface UpdateCheckResult {
   notes?: string;
   message: string;
   checkedAtIso: string;
+  rendererUpdate?: RendererUpdateAvailability;
 }
 
 export interface StartupDiagnosticCheck {
@@ -1544,6 +1573,14 @@ interface ElectronDesktopBridge {
     newTitle: string
   ) => Promise<{ newBookId: string; folderPath: string; project: Record<string, unknown> }>;
   checkForUpdates?: () => Promise<UpdateCheckResult>;
+  getRendererUpdateState?: () => Promise<RendererUpdateState>;
+  installRendererUpdate?: (
+    manifestUrl: string,
+    bundleUrl: string,
+    reloadAfter?: boolean
+  ) => Promise<InstallRendererUpdateResult>;
+  confirmRendererUpdateBoot?: () => Promise<boolean>;
+  rollbackRendererUpdate?: (forceBuiltIn?: boolean) => Promise<RendererUpdateState>;
   openExternalUrl?: (url: string) => Promise<boolean>;
   onOpenAboutModal?: (callback: () => void) => () => void;
   onMenuSaveBook?: (callback: () => void) => () => void;
@@ -2110,6 +2147,36 @@ export const lusterClient = {
       message: 'Update checking runs in the desktop app once a GitHub release is published.',
       checkedAtIso: new Date().toISOString(),
     };
+  },
+
+  async getRendererUpdateState(): Promise<RendererUpdateState | null> {
+    const bridge = getDesktopBridge();
+    if (!bridge?.getRendererUpdateState) return null;
+    return bridge.getRendererUpdateState();
+  },
+
+  async installRendererUpdate(
+    manifestUrl: string,
+    bundleUrl: string,
+    reloadAfter = true
+  ): Promise<InstallRendererUpdateResult> {
+    const bridge = getDesktopBridge();
+    if (!bridge?.installRendererUpdate) {
+      return { ok: false, error: 'In-app UI updates are only available in the desktop app.' };
+    }
+    return bridge.installRendererUpdate(manifestUrl, bundleUrl, reloadAfter);
+  },
+
+  async confirmRendererUpdateBoot(): Promise<boolean> {
+    const bridge = getDesktopBridge();
+    if (!bridge?.confirmRendererUpdateBoot) return false;
+    return bridge.confirmRendererUpdateBoot();
+  },
+
+  async rollbackRendererUpdate(forceBuiltIn = true): Promise<RendererUpdateState | null> {
+    const bridge = getDesktopBridge();
+    if (!bridge?.rollbackRendererUpdate) return null;
+    return bridge.rollbackRendererUpdate(forceBuiltIn);
   },
 
   async openExternalUrl(url: string): Promise<boolean> {

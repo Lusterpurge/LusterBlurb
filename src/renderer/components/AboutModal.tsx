@@ -10,6 +10,8 @@ import {
   Info,
   ShieldCheck,
   FolderOpen,
+  Download,
+  RotateCcw,
 } from 'lucide-react';
 import {
   APP_CODENAME,
@@ -20,6 +22,7 @@ import {
 } from '@shared/version';
 import {
   lusterClient,
+  type RendererUpdateState,
   type StartupDiagnosticsReport,
   type UpdateCheckResult,
 } from '../client/lusterClient';
@@ -31,6 +34,10 @@ interface AboutModalProps {
 
 export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
   const [checking, setChecking] = useState(false);
+  const [installingUiUpdate, setInstallingUiUpdate] = useState(false);
+  const [uiUpdateError, setUiUpdateError] = useState<string | null>(null);
+  const [rollingBack, setRollingBack] = useState(false);
+  const [updateState, setUpdateState] = useState<RendererUpdateState | null>(null);
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
   const [showMacGuide, setShowMacGuide] = useState(false);
   const [devMode, setDevMode] = useDevMode();
@@ -50,6 +57,9 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
       .finally(() => {
         if (mounted) setDiagLoading(false);
       });
+    void lusterClient.getRendererUpdateState().then((st) => {
+      if (mounted && st) setUpdateState(st);
+    });
     return () => {
       mounted = false;
     };
@@ -77,6 +87,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
 
   const handleCheckUpdates = async () => {
     setChecking(true);
+    setUiUpdateError(null);
     try {
       const res = await lusterClient.checkForUpdates();
       setResult(res);
@@ -85,10 +96,37 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
     }
   };
 
+  const handleInstallUiUpdate = async () => {
+    const ru = result?.rendererUpdate;
+    if (!ru?.available || !ru.manifestUrl || !ru.bundleUrl) return;
+    setInstallingUiUpdate(true);
+    setUiUpdateError(null);
+    try {
+      const res = await lusterClient.installRendererUpdate(ru.manifestUrl, ru.bundleUrl, true);
+      if (!res.ok) {
+        setUiUpdateError(res.error ?? 'Failed to install UI update.');
+      }
+    } finally {
+      setInstallingUiUpdate(false);
+    }
+  };
+
+  const handleRollbackUiUpdate = async () => {
+    setRollingBack(true);
+    try {
+      const st = await lusterClient.rollbackRendererUpdate(true);
+      if (st) setUpdateState(st);
+    } finally {
+      setRollingBack(false);
+    }
+  };
+
   const handleOpenRelease = () => {
     if (!result?.releaseUrl) return;
     void lusterClient.openExternalUrl(result.releaseUrl);
   };
+
+  const displayedVersion = updateState?.activeVersion ?? APP_VERSION;
 
   return (
     <div
@@ -128,15 +166,33 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
 
         {/* Body */}
         <div className="p-6 space-y-5">
-          <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200">
-            <span className="text-xs font-medium text-stone-600">Installed Version</span>
-            <button
-              type="button"
-              onClick={handleVersionTap}
-              className="text-xs font-mono-tabular font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 cursor-default select-none"
-            >
-              v{formatDisplayVersion(APP_VERSION, devMode)}
-            </button>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200">
+              <span className="text-xs font-medium text-stone-600">Installed Version</span>
+              <button
+                type="button"
+                onClick={handleVersionTap}
+                className="text-xs font-mono-tabular font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 cursor-default select-none"
+              >
+                v{formatDisplayVersion(displayedVersion, devMode)}
+              </button>
+            </div>
+            {updateState?.isHotUpdated && (
+              <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900">
+                <span>
+                  UI updated in-app (shell v{formatDisplayVersion(updateState.shellVersion, devMode)})
+                </span>
+                <button
+                  type="button"
+                  disabled={rollingBack}
+                  onClick={() => void handleRollbackUiUpdate()}
+                  className="inline-flex items-center gap-1 font-medium text-emerald-800 hover:underline disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  {rollingBack ? 'Reverting…' : 'Revert to Built-in'}
+                </button>
+              </div>
+            )}
           </div>
 
           {devMode && (
@@ -191,7 +247,11 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
                     Open <strong>System Settings → Privacy &amp; Security</strong>, scroll down to <strong>Security</strong>, and click <strong>Open Anyway</strong> next to BookSmith.
                   </li>
                   <li>
-                    <em>Optional Terminal shortcut:</em> run <code>xattr -cr /Applications/BookSmith.app</code>.
+                    <em>If the Dock icon bounces endlessly:</em> enable <strong>System Settings → Privacy &amp; Security → App Management → Terminal</strong>, then run:<br />
+                    <code className="break-all">sudo xattr -cr /Applications/BookSmith.app &amp;&amp; sudo codesign --force --deep --sign - /Applications/BookSmith.app &amp;&amp; open /Applications/BookSmith.app</code>
+                  </li>
+                  <li>
+                    <em>Logs:</em> <code>~/Library/Application Support/BookSmith/logs/</code> and <code>~/Library/Logs/BookSmith/startup-trace.log</code>.
                   </li>
                 </ol>
               </div>
@@ -199,7 +259,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
 
             <button
               type="button"
-              disabled={checking}
+              disabled={checking || installingUiUpdate}
               onClick={() => void handleCheckUpdates()}
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 disabled:opacity-60 text-white text-xs font-medium transition-colors cursor-pointer"
             >
@@ -236,13 +296,45 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
                         {result.notes}
                       </p>
                     )}
-                    {result.status === 'update-available' && (
+                    {result.status === 'update-available' && result.rendererUpdate?.available && (
+                      <p className="text-[11px] text-emerald-900 font-medium">
+                        In-app UI update ready
+                        {result.rendererUpdate.sizeBytes
+                          ? ` (${Math.max(1, Math.round(result.rendererUpdate.sizeBytes / 1024))} KB)`
+                          : ''}
+                        {' · '}
+                        {result.rendererUpdate.signed ? 'Ed25519 + SHA-256 verified' : 'SHA-256 verified'}
+                        {' · '}No .dmg download or Gatekeeper prompt needed.
+                      </p>
+                    )}
+                    {result.status === 'update-available' && !result.rendererUpdate?.available && (
                       <p className="text-[11px] opacity-80">
-                        After updating on macOS, approve the first launch in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>.
+                        {result.rendererUpdate?.reason ||
+                          'Download the full installer from GitHub Releases to update.'}
                       </p>
                     )}
                   </div>
                 </div>
+
+                {result.status === 'update-available' && result.rendererUpdate?.available && (
+                  <button
+                    type="button"
+                    disabled={installingUiUpdate}
+                    onClick={() => void handleInstallUiUpdate()}
+                    className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <Download className={`w-3.5 h-3.5 ${installingUiUpdate ? 'animate-pulse' : ''}`} />
+                    {installingUiUpdate
+                      ? 'Downloading & Verifying UI Update…'
+                      : `Install UI Update v${result.rendererUpdate.version} & Reload`}
+                  </button>
+                )}
+
+                {uiUpdateError && (
+                  <p className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                    {uiUpdateError}
+                  </p>
+                )}
 
                 {result.releaseUrl && (
                   <button

@@ -5,6 +5,7 @@ import type { BackupEntry, BookDiskSizeEstimate, LoadBookResult } from './saveQu
 import type { PhotoBatchProgress } from './photoManager';
 import type { AutosaveRecoveryMeta, BookVersionMeta } from '../shared/versionDiff';
 import type { UpdateCheckResult } from './updater';
+import type { InstallRendererUpdateResult, RendererUpdateState } from './rendererUpdater';
 import type { PdfExportProgress } from './pdfExporter';
 
 export interface DesktopBridgeAPI extends LusterAPI {
@@ -90,6 +91,14 @@ export interface DesktopBridgeAPI extends LusterAPI {
     newTitle: string
   ): Promise<{ newBookId: string; folderPath: string; project: Record<string, unknown> }>;
   checkForUpdates(): Promise<UpdateCheckResult>;
+  getRendererUpdateState(): Promise<RendererUpdateState>;
+  installRendererUpdate(
+    manifestUrl: string,
+    bundleUrl: string,
+    reloadAfter?: boolean
+  ): Promise<InstallRendererUpdateResult>;
+  confirmRendererUpdateBoot(): Promise<boolean>;
+  rollbackRendererUpdate(forceBuiltIn?: boolean): Promise<RendererUpdateState>;
   openExternalUrl(url: string): Promise<boolean>;
   revealInFolder(targetPath: string): Promise<boolean>;
   onOpenAboutModal(callback: () => void): () => void;
@@ -200,6 +209,12 @@ const lusterAPI: DesktopBridgeAPI = {
   revealInFolder: (targetPath: string) =>
     ipcRenderer.invoke('luster:revealInFolder', targetPath),
   checkForUpdates: () => ipcRenderer.invoke('luster:checkForUpdates'),
+  getRendererUpdateState: () => ipcRenderer.invoke('luster:getRendererUpdateState'),
+  installRendererUpdate: (manifestUrl: string, bundleUrl: string, reloadAfter = true) =>
+    ipcRenderer.invoke('luster:installRendererUpdate', manifestUrl, bundleUrl, reloadAfter),
+  confirmRendererUpdateBoot: () => ipcRenderer.invoke('luster:confirmRendererUpdateBoot'),
+  rollbackRendererUpdate: (forceBuiltIn = true) =>
+    ipcRenderer.invoke('luster:rollbackRendererUpdate', forceBuiltIn),
   openExternalUrl: (url: string) => ipcRenderer.invoke('luster:openExternalUrl', url),
   onOpenAboutModal: (callback: () => void) => {
     const handler = () => callback();

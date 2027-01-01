@@ -20,6 +20,7 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    void lusterClient.confirmRendererUpdateBoot();
     const init = async () => {
       await loadLibrary();
       if (!active) return;

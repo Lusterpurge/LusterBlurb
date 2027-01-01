@@ -73,6 +73,12 @@ jobs:
         if: runner.os == 'macOS' && github.event_name != 'pull_request'
         run: codesign --verify --deep --strict --verbose=2 release/mac-arm64/BookSmith.app
 
+      - name: Build renderer hot-update bundle
+        if: runner.os == 'macOS'
+        env:
+          RENDERER_UPDATE_PRIVATE_KEY: ${{ secrets.RENDERER_UPDATE_PRIVATE_KEY }}
+        run: node scripts/build-renderer-update.mjs
+
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -82,6 +88,17 @@ jobs:
             release/*.dmg
             release/*.blockmap
           if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload renderer hot-update artifacts
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: booksmith-renderer-update
+          path: |
+            release/renderer-update/renderer-update.json
+            release/renderer-update/renderer-bundle.json.gz
+          if-no-files-found: error
           retention-days: 30
 
   publish-release:
@@ -102,3 +119,5 @@ jobs:
           files: |
             artifacts/booksmith-Windows/*.exe
             artifacts/booksmith-macOS/*.dmg
+            artifacts/booksmith-renderer-update/renderer-update.json
+            artifacts/booksmith-renderer-update/renderer-bundle.json.gz

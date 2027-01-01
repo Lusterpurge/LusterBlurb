@@ -1,4 +1,4 @@
-# BookSmith *(codename: LusterBlurb)* — `v0.5.5`
+# BookSmith *(codename: LusterBlurb)* — `v0.6.0`
 
 **A warm, modern, BookSmart-inspired desktop and browser photo book studio for Blurb PDF-to-Book printing — by LusterSoft.**
 
@@ -35,7 +35,11 @@ Download the latest installer for your computer from the [**GitHub Releases page
 3. **First-time launch (macOS Gatekeeper):** Because BookSmith is an independent family release using ad-hoc signing (without a paid Apple notarization certificate), macOS will block the very first launch after downloading or updating:
    - **macOS 15 (Sequoia) and newer:** Double-click **BookSmith** in your **Applications** folder once, click **Done** on the Gatekeeper dialog, then open **System Settings → Privacy & Security**, scroll down to the **Security** section, and click **Open Anyway** next to BookSmith.
    - **macOS 14 (Sonoma) and earlier:** **Right-Click (or Control-Click)** **BookSmith** in **Applications** and choose **Open** → click **Open** in the confirmation dialog.
-   - **Terminal shortcut (any macOS version):** Run `xattr -cr /Applications/BookSmith.app` to clear the browser download quarantine flag.
+   - **Terminal shortcut (any macOS version, especially if the Dock icon bounces endlessly):** Enable **System Settings → Privacy & Security → App Management → Terminal**, then run:
+     ```bash
+     pkill -9 BookSmith 2>/dev/null; sudo xattr -cr /Applications/BookSmith.app && sudo codesign --force --deep --sign - /Applications/BookSmith.app && open /Applications/BookSmith.app
+     ```
+     *(Or run `bash scripts/mac-install.sh` to cleanly install a fresh inode from the `.dmg`, strip quarantine, re-sign, and launch. See [docs/MACOS_LAUNCH_TROUBLESHOOTING.md](./docs/MACOS_LAUNCH_TROUBLESHOOTING.md) for the full root-cause log and diagnostic commands.)*
    - After this one-time approval, BookSmith opens normally with a regular double-click.
 4. Your photo books are saved cleanly in **`Documents/PhotoBooks/`**.
 

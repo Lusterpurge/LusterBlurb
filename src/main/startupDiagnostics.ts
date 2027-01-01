@@ -42,6 +42,7 @@ export interface StartupDiagnosticsInput {
   execPath: string;
   booksDir: string;
   userDataDir: string;
+  traceLogPath?: string;
 }
 
 function getMacAppBundlePath(execPath: string): string | null {
@@ -141,18 +142,24 @@ export async function runStartupDiagnostics(
     });
   }
 
-  // 4. macOS Security Checks (Quarantine attribute & Code Signature)
+  // 4. macOS Security Checks (Quarantine, Provenance, Signature & Gatekeeper)
   if (process.platform === 'darwin' && input.isPackaged) {
     const appBundle = getMacAppBundlePath(input.execPath);
     if (appBundle) {
       const qRes = await runCommandQuiet('xattr', ['-p', 'com.apple.quarantine', appBundle]);
       if (qRes.ok && qRes.stdout.length > 0) {
+        const hexFlags = qRes.stdout.split(';')[0] ?? '';
+        const flagVal = Number.parseInt(hexFlags, 16);
+        // Bit 0x0040 indicates the user previously approved launching this quarantined app
+        const userApproved = Number.isFinite(flagVal) && (flagVal & 0x0040) !== 0;
         checks.push({
           id: 'mac-quarantine',
           label: 'macOS Quarantine Flag',
           status: 'warn',
-          detail: `com.apple.quarantine is set (${qRes.stdout})`,
-          remediation: `Run in Terminal: sudo xattr -cr "${appBundle}"`,
+          detail: `com.apple.quarantine is set (${qRes.stdout}; ${userApproved ? 'user-approved bit 0x0040 set' : 'not yet approved — Gatekeeper may block or hang launch'})`,
+          remediation:
+            `Enable System Settings → Privacy & Security → App Management → Terminal, then run:\n` +
+            `       sudo xattr -cr "${appBundle}" && sudo codesign --force --deep --sign - "${appBundle}"`,
         });
       } else {
         checks.push({
@@ -163,23 +170,70 @@ export async function runStartupDiagnostics(
         });
       }
 
-      const csRes = await runCommandQuiet('codesign', ['--verify', '--deep', '--strict', appBundle]);
+      const provRes = await runCommandQuiet('xattr', ['-p', 'com.apple.provenance', appBundle]);
+      if (provRes.ok && provRes.stdout.length > 0) {
+        checks.push({
+          id: 'mac-provenance',
+          label: 'macOS Provenance Metadata',
+          status: 'ok',
+          detail: `com.apple.provenance is present (informational — normal for browser downloads)`,
+        });
+      }
+
+      const csInfo = await runCommandQuiet('codesign', ['-dv', '--verbose=2', appBundle], 5000);
+      const csInfoText = [csInfo.stdout, csInfo.stderr].filter(Boolean).join('\n');
+      const cdHashMatch = csInfoText.match(/CDHash=([^\s]+)/);
+      const sigFlagsMatch = csInfoText.match(/CodeDirectory[^\n]*flags=([^\s]+)/);
+      const teamMatch = csInfoText.match(/TeamIdentifier=([^\n]+)/);
+      const sigMeta = [
+        cdHashMatch ? `CDHash=${cdHashMatch[1]}` : null,
+        sigFlagsMatch ? `flags=${sigFlagsMatch[1]}` : null,
+        teamMatch ? `TeamID=${teamMatch[1].trim()}` : null,
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+      // --deep verification inspects all nested frameworks/helpers and can exceed 3s on cold disks
+      const csRes = await runCommandQuiet(
+        'codesign',
+        ['--verify', '--deep', '--strict', appBundle],
+        8000
+      );
       if (csRes.ok) {
         checks.push({
           id: 'mac-codesign',
           label: 'macOS Code Signature',
           status: 'ok',
-          detail: 'Valid on disk (codesign --verify --deep --strict passed)',
+          detail: `Valid on disk${sigMeta ? ` (${sigMeta})` : ''}`,
         });
       } else {
         checks.push({
           id: 'mac-codesign',
           label: 'macOS Code Signature',
           status: 'warn',
-          detail: `Signature verification warning: ${csRes.stderr || 'failed'}`,
+          detail: `Signature verification warning: ${csRes.stderr || 'failed'}${sigMeta ? ` (${sigMeta})` : ''}`,
           remediation: `Run in Terminal: sudo codesign --force --deep --sign - "${appBundle}"`,
         });
       }
+
+      const spctlRes = await runCommandQuiet(
+        'spctl',
+        ['--assess', '-vv', '-t', 'exec', appBundle],
+        5000
+      );
+      const spctlText = [spctlRes.stdout, spctlRes.stderr].filter(Boolean).join(' ').trim();
+      checks.push({
+        id: 'mac-gatekeeper',
+        label: 'macOS Gatekeeper Assessment',
+        status: spctlRes.ok ? 'ok' : 'warn',
+        detail: spctlText || (spctlRes.ok ? 'accepted' : 'rejected (expected for ad-hoc builds)'),
+        ...(spctlRes.ok
+          ? {}
+          : {
+              remediation:
+                'Ad-hoc builds are not notarized. If the Dock icon bounces endlessly, run scripts/mac-install.sh or copy to a fresh path, clear xattr, and ad-hoc re-sign.',
+            }),
+      });
     }
   }
 
@@ -212,6 +266,7 @@ export async function runStartupDiagnostics(
   try {
     await fs.mkdir(logsDir, { recursive: true });
     const logPath = path.join(logsDir, 'startup-diagnostics.log');
+    const tracePath = input.traceLogPath ?? null;
     const lines = [
       `============================================================`,
       `${APP_NAME} v${APP_VERSION} — Startup Security & Permissions Log`,
@@ -220,6 +275,7 @@ export async function runStartupDiagnostics(
       `Runtime:   Electron ${report.electronVersion} / Node ${report.nodeVersion} (${report.isPackaged ? 'packaged' : 'dev'})`,
       `AppPath:   ${report.appPath}`,
       `BooksDir:  ${report.booksDir}`,
+      ...(tracePath ? [`TraceLog:  ${tracePath}`] : []),
       `Status:    ${overallStatus.toUpperCase()}`,
       `------------------------------------------------------------`,
       ...checks.map(

@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from 
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { APP_NAME, APP_VERSION, formatDisplayVersion } from '../shared/version';
+import { APP_NAME, APP_VERSION, IPC_API_VERSION, formatDisplayVersion } from '../shared/version';
 import type { BookProject, BookSettings, PreviewQuality } from '../shared/types';
 import {
   PROJECT_FILENAME,
@@ -12,13 +12,7 @@ import {
   openBookProject,
   saveBookProject,
 } from './projectStore';
-import {
-  PhotoBatchProgress,
-  importMixedPhotoPaths,
-  importPhotoFiles,
-  importPhotosFromDirectory,
-  rebuildBookPreviews,
-} from './photoManager';
+import type { PhotoBatchProgress } from './photoManager';
 import { BookIndex, ensureBookDirectories } from './bookIndex';
 import { SaveQueue } from './saveQueue';
 import { CrashLogger } from './crashLogger';
@@ -26,8 +20,23 @@ import {
   runStartupDiagnostics,
   type StartupDiagnosticsReport,
 } from './startupDiagnostics';
+import { appendStartupTrace, getStartupTracePath } from './startupTrace';
+import {
+  confirmRendererUpdateBoot,
+  downloadAndInstallRendererUpdate,
+  getRendererUpdateState,
+  resolveStartupRendererEntry,
+  rollbackRendererUpdate,
+  type ResolvedRendererEntry,
+} from './rendererUpdater';
 import { checkGitHubReleaseUpdate, GITHUB_RELEASES_URL } from './updater';
-import { exportBlurbPdfs, type PdfExportProgress, type PdfExportProject } from './pdfExporter';
+import type { PdfExportProgress, PdfExportProject } from './pdfExporter';
+
+// Record that JS execution started before Electron fires 'ready' or loads native image addons.
+appendStartupTrace(
+  'module-load',
+  `platform=${process.platform} arch=${process.arch} exec=${process.execPath}`
+);
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -46,12 +55,55 @@ let bookIndex: BookIndex;
 let saveQueue: SaveQueue;
 let crashLogger: CrashLogger;
 let latestDiagnostics: StartupDiagnosticsReport | null = null;
+let activeRendererEntry: ResolvedRendererEntry | null = null;
+let bootRollbackTimer: NodeJS.Timeout | null = null;
 let activeImportAbort: AbortController | null = null;
 let isFlushingBeforeClose = false;
 let windowDirtyState: { dirty: boolean; bookId: string | null; title?: string } = {
   dirty: false,
   bookId: null,
 };
+
+function getBuiltInDistDir(): string {
+  return path.join(__dirname, '../../dist');
+}
+
+function getEffectiveAppVersion(): string {
+  return activeRendererEntry?.activeVersion ?? APP_VERSION;
+}
+
+function clearBootRollbackTimer(): void {
+  if (bootRollbackTimer) {
+    clearTimeout(bootRollbackTimer);
+    bootRollbackTimer = null;
+  }
+}
+
+function armBootRollbackWatch(win: BrowserWindow, timeoutMs = 12_000): void {
+  clearBootRollbackTimer();
+  if (!activeRendererEntry?.isHotUpdated || !activeRendererEntry.bootPending) return;
+  const attemptedVersion = activeRendererEntry.activeVersion;
+  bootRollbackTimer = setTimeout(() => {
+    bootRollbackTimer = null;
+    if (!activeRendererEntry?.bootPending || activeRendererEntry.activeVersion !== attemptedVersion) {
+      return;
+    }
+    appendStartupTrace('renderer-update-boot-timeout-rollback', `from=${attemptedVersion}`);
+    void rollbackRendererUpdate(
+      app.getPath('userData'),
+      getBuiltInDistDir(),
+      APP_VERSION,
+      IPC_API_VERSION,
+      false
+    ).then((fallback) => {
+      activeRendererEntry = fallback;
+      if (!win.isDestroyed()) {
+        win.setTitle(`${APP_NAME} ${formatDisplayVersion(getEffectiveAppVersion(), false)}`);
+        void win.loadFile(fallback.entryHtmlPath);
+      }
+    });
+  }, timeoutMs);
+}
 
 function getDefaultBooksDir(): string {
   return path.join(app.getPath('documents'), 'PhotoBooks');
@@ -120,7 +172,7 @@ function emitBatchProgress(progress: PhotoBatchProgress): void {
 }
 
 function registerIpcHandlers(): void {
-  ipcMain.handle('luster:getAppVersion', () => APP_VERSION);
+  ipcMain.handle('luster:getAppVersion', () => getEffectiveAppVersion());
   ipcMain.handle('luster:getBooksRootDir', () => getDefaultBooksDir());
   ipcMain.handle('luster:resolveBookFolder', (_event, bookId: string, titleHint?: string) =>
     bookIndex.resolveOrCreateFolder(bookId, titleHint)
@@ -199,7 +251,7 @@ function registerIpcHandlers(): void {
       if (mainWindow && !mainWindow.isDestroyed()) {
         const titleSuffix = payload.title ? ` — ${payload.title}` : '';
         mainWindow.setTitle(
-          `${APP_NAME} ${formatDisplayVersion(APP_VERSION, false)}${titleSuffix}${payload.dirty ? ' *' : ''}`
+          `${APP_NAME} ${formatDisplayVersion(getEffectiveAppVersion(), false)}${titleSuffix}${payload.dirty ? ' *' : ''}`
         );
       }
     }
@@ -266,6 +318,7 @@ function registerIpcHandlers(): void {
       activeImportAbort?.abort();
       activeImportAbort = new AbortController();
       try {
+        const { importPhotosFromDirectory } = await import('./photoManager');
         return await importPhotosFromDirectory(bookFolderPath, result.filePaths[0], recursive, {
           previewQuality,
           signal: activeImportAbort.signal,
@@ -290,6 +343,7 @@ function registerIpcHandlers(): void {
       activeImportAbort?.abort();
       activeImportAbort = new AbortController();
       try {
+        const { importMixedPhotoPaths } = await import('./photoManager');
         return await importMixedPhotoPaths(bookFolderPath, droppedPaths, recursive, {
           previewQuality,
           signal: activeImportAbort.signal,
@@ -321,6 +375,7 @@ function registerIpcHandlers(): void {
       activeImportAbort?.abort();
       activeImportAbort = new AbortController();
       try {
+        const { importPhotoFiles } = await import('./photoManager');
         return await importPhotoFiles(bookFolderPath, result.filePaths, {
           previewQuality,
           signal: activeImportAbort.signal,
@@ -352,6 +407,7 @@ function registerIpcHandlers(): void {
       activeImportAbort?.abort();
       activeImportAbort = new AbortController();
       try {
+        const { rebuildBookPreviews } = await import('./photoManager');
         const result = await rebuildBookPreviews(folderPath, photos, {
           previewQuality,
           signal: activeImportAbort.signal,
@@ -455,6 +511,7 @@ function registerIpcHandlers(): void {
           mainWindow.webContents.send('luster:pdfExportProgress', progress);
         }
       };
+      const { exportBlurbPdfs } = await import('./pdfExporter');
       return exportBlurbPdfs(folderPath, project, { onProgress });
     }
   );
@@ -467,7 +524,77 @@ function registerIpcHandlers(): void {
     return false;
   });
 
-  ipcMain.handle('luster:checkForUpdates', () => checkGitHubReleaseUpdate(APP_VERSION));
+  ipcMain.handle('luster:checkForUpdates', () =>
+    checkGitHubReleaseUpdate(getEffectiveAppVersion(), {
+      shellVersion: APP_VERSION,
+      ipcApiVersion: IPC_API_VERSION,
+      builtInDistDir: getBuiltInDistDir(),
+    })
+  );
+
+  ipcMain.handle('luster:getRendererUpdateState', () =>
+    getRendererUpdateState(app.getPath('userData'), APP_VERSION, IPC_API_VERSION)
+  );
+
+  ipcMain.handle(
+    'luster:installRendererUpdate',
+    async (_event, manifestUrl: string, bundleUrl: string, reloadAfter = true) => {
+      const result = await downloadAndInstallRendererUpdate({
+        userDataDir: app.getPath('userData'),
+        builtInDistDir: getBuiltInDistDir(),
+        shellVersion: APP_VERSION,
+        ipcApiVersion: IPC_API_VERSION,
+        manifestUrl,
+        bundleUrl,
+      });
+      if (result.ok) {
+        activeRendererEntry = await resolveStartupRendererEntry({
+          userDataDir: app.getPath('userData'),
+          builtInDistDir: getBuiltInDistDir(),
+          shellVersion: APP_VERSION,
+          ipcApiVersion: IPC_API_VERSION,
+        });
+        appendStartupTrace('renderer-update-installed', `version=${result.version ?? 'unknown'}`);
+        if (reloadAfter && mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.setTitle(
+            `${APP_NAME} ${formatDisplayVersion(getEffectiveAppVersion(), false)}`
+          );
+          armBootRollbackWatch(mainWindow);
+          await mainWindow.loadFile(activeRendererEntry.entryHtmlPath);
+        }
+      }
+      return result;
+    }
+  );
+
+  ipcMain.handle('luster:confirmRendererUpdateBoot', async () => {
+    clearBootRollbackTimer();
+    const cleared = await confirmRendererUpdateBoot(app.getPath('userData'));
+    if (cleared && activeRendererEntry) {
+      activeRendererEntry = { ...activeRendererEntry, bootPending: false };
+      appendStartupTrace('renderer-update-boot-confirmed', `version=${activeRendererEntry.activeVersion}`);
+    }
+    return cleared;
+  });
+
+  ipcMain.handle('luster:rollbackRendererUpdate', async (_event, forceBuiltIn = true) => {
+    clearBootRollbackTimer();
+    activeRendererEntry = await rollbackRendererUpdate(
+      app.getPath('userData'),
+      getBuiltInDistDir(),
+      APP_VERSION,
+      IPC_API_VERSION,
+      forceBuiltIn
+    );
+    appendStartupTrace('renderer-update-rollback', `active=${activeRendererEntry.activeVersion}`);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setTitle(
+        `${APP_NAME} ${formatDisplayVersion(getEffectiveAppVersion(), false)}`
+      );
+      await mainWindow.loadFile(activeRendererEntry.entryHtmlPath);
+    }
+    return getRendererUpdateState(app.getPath('userData'), APP_VERSION, IPC_API_VERSION);
+  });
 
   ipcMain.handle('luster:openExternalUrl', async (_event, rawUrl: string) => {
     try {
@@ -499,6 +626,7 @@ function registerIpcHandlers(): void {
       execPath: process.execPath,
       booksDir: getDefaultBooksDir(),
       userDataDir: app.getPath('userData'),
+      traceLogPath: getStartupTracePath(),
     });
     return latestDiagnostics;
   });
@@ -637,7 +765,7 @@ function createWindow(): void {
     minWidth: 1080,
     minHeight: 700,
     ...(process.platform !== 'darwin' ? { icon: iconPath } : {}),
-    title: `${APP_NAME} ${formatDisplayVersion(APP_VERSION, false)}`,
+    title: `${APP_NAME} ${formatDisplayVersion(getEffectiveAppVersion(), false)}`,
     backgroundColor: '#f5f5f4',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -679,11 +807,40 @@ function createWindow(): void {
     }
   });
 
+  mainWindow.webContents.once('did-finish-load', () => {
+    appendStartupTrace('window-did-finish-load');
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
+    appendStartupTrace('window-did-fail-load', `code=${errorCode} desc=${errorDescription}`);
+    if (activeRendererEntry?.isHotUpdated && activeRendererEntry.bootPending && mainWindow && !mainWindow.isDestroyed()) {
+      const win = mainWindow;
+      const failedVer = activeRendererEntry.activeVersion;
+      clearBootRollbackTimer();
+      appendStartupTrace('renderer-update-fail-load-rollback', `from=${failedVer}`);
+      void rollbackRendererUpdate(
+        app.getPath('userData'),
+        getBuiltInDistDir(),
+        APP_VERSION,
+        IPC_API_VERSION,
+        false
+      ).then((fallback) => {
+        activeRendererEntry = fallback;
+        if (!win.isDestroyed()) {
+          win.setTitle(`${APP_NAME} ${formatDisplayVersion(getEffectiveAppVersion(), false)}`);
+          void win.loadFile(fallback.entryHtmlPath);
+        }
+      });
+    }
+  });
+
   if (process.env.VITE_DEV_SERVER_URL || !app.isPackaged) {
     const url = process.env.VITE_DEV_SERVER_URL ?? 'http://localhost:5173';
     mainWindow.loadURL(url);
   } else {
-    mainWindow.loadFile(path.join(__dirname, '../../dist/index.html'));
+    armBootRollbackWatch(mainWindow);
+    const entryPath = activeRendererEntry?.entryHtmlPath ?? path.join(getBuiltInDistDir(), 'index.html');
+    mainWindow.loadFile(entryPath);
   }
 
   // Warn on unsaved changes before closing window; Don't Save clears temp autosave cleanly
@@ -762,11 +919,13 @@ function createWindow(): void {
   });
 
   mainWindow.on('closed', () => {
+    clearBootRollbackTimer();
     mainWindow = null;
   });
 }
 
 app.whenReady().then(async () => {
+  appendStartupTrace('app-ready', `userData=${app.getPath('userData')} packaged=${app.isPackaged}`);
   crashLogger = new CrashLogger(app.getPath('userData'));
   bookIndex = new BookIndex(getDefaultBooksDir());
   saveQueue = new SaveQueue(bookIndex, {
@@ -775,19 +934,49 @@ app.whenReady().then(async () => {
   });
 
   process.on('uncaughtException', (err) => {
+    appendStartupTrace('uncaught-exception', err instanceof Error ? err.message : String(err));
     crashLogger.writeLog('uncaught-exception', err);
     console.error('[BookSmith] Uncaught exception:', err);
   });
 
   process.on('unhandledRejection', (reason) => {
+    appendStartupTrace('unhandled-rejection', reason instanceof Error ? reason.message : String(reason));
     crashLogger.writeLog('unhandled-rejection', reason);
     console.error('[BookSmith] Unhandled rejection:', reason);
   });
+
+  if (app.isPackaged) {
+    try {
+      activeRendererEntry = await resolveStartupRendererEntry({
+        userDataDir: app.getPath('userData'),
+        builtInDistDir: getBuiltInDistDir(),
+        shellVersion: APP_VERSION,
+        ipcApiVersion: IPC_API_VERSION,
+      });
+      if (activeRendererEntry.rolledBackFrom) {
+        appendStartupTrace(
+          'renderer-update-startup-rollback',
+          `from=${activeRendererEntry.rolledBackFrom} to=${activeRendererEntry.activeVersion}`
+        );
+      } else if (activeRendererEntry.isHotUpdated) {
+        appendStartupTrace(
+          'renderer-update-active',
+          `version=${activeRendererEntry.activeVersion} bootPending=${activeRendererEntry.bootPending}`
+        );
+      } else if (activeRendererEntry.clearedReason) {
+        appendStartupTrace('renderer-update-cleared', `reason=${activeRendererEntry.clearedReason}`);
+      }
+    } catch (err) {
+      appendStartupTrace('renderer-update-resolve-error', err instanceof Error ? err.message : String(err));
+      activeRendererEntry = null;
+    }
+  }
 
   registerMediaProtocol();
   registerIpcHandlers();
   buildAppMenu();
   createWindow();
+  appendStartupTrace('window-created');
 
   void bookIndex.hydrate().catch((err) => {
     crashLogger.writeLog('book-index-hydrate', err);
@@ -800,14 +989,17 @@ app.whenReady().then(async () => {
     execPath: process.execPath,
     booksDir: getDefaultBooksDir(),
     userDataDir: app.getPath('userData'),
+    traceLogPath: getStartupTracePath(),
   })
     .then((report) => {
       latestDiagnostics = report;
+      appendStartupTrace('diagnostics-complete', `status=${report.overallStatus} log=${report.logFilePath ?? 'none'}`);
       if (report.overallStatus !== 'ok') {
         console.warn('[BookSmith] Startup diagnostics warnings/errors:', report.logFilePath);
       }
     })
     .catch((err) => {
+      appendStartupTrace('diagnostics-error', err instanceof Error ? err.message : String(err));
       crashLogger.writeLog('startup-diagnostics', err);
     });
 

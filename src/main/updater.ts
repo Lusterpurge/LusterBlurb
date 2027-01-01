@@ -1,4 +1,4 @@
-import { APP_VERSION } from '../shared/version';
+import { APP_VERSION, IPC_API_VERSION } from '../shared/version';
 
 export const GITHUB_REPO_OWNER = 'Lusterpurge';
 export const GITHUB_REPO_NAME = 'LusterBlurb';
@@ -11,6 +11,16 @@ export type UpdateCheckStatus =
   | 'no-release-published'
   | 'offline-or-error';
 
+export interface RendererUpdateAvailability {
+  available: boolean;
+  version: string;
+  sizeBytes?: number;
+  signed: boolean;
+  manifestUrl?: string;
+  bundleUrl?: string;
+  reason?: string;
+}
+
 export interface UpdateCheckResult {
   status: UpdateCheckStatus;
   hasUpdate: boolean;
@@ -20,13 +30,14 @@ export interface UpdateCheckResult {
   notes?: string;
   message: string;
   checkedAtIso: string;
+  rendererUpdate?: RendererUpdateAvailability;
 }
 
 interface ParsedVersion {
   major: number;
   minor: number;
   patch: number;
-  hasSuffix: boolean;
+  suffix: string;
 }
 
 function parseVersion(raw: string): ParsedVersion | null {
@@ -37,14 +48,14 @@ function parseVersion(raw: string): ParsedVersion | null {
     major: Number(match[1]),
     minor: Number(match[2]),
     patch: match[3] ? Number(match[3]) : 0,
-    hasSuffix: Boolean(match[4]),
+    suffix: (match[4] ?? '').toLowerCase(),
   };
 }
 
 /**
  * Returns > 0 if `remote` is newer than `local`, 0 if equal, < 0 if older.
- * Treats a public release (e.g. `0.2` / `0.2.0`) as newer than an internal build
- * of the same major.minor.patch (e.g. `0.2.0a`).
+ * Treats a public release (e.g. `0.5.5`) as newer than a suffixed build (`0.5.5a`),
+ * and orders suffixed builds alphabetically (`0.5.5b` > `0.5.5a`).
  */
 export function compareVersions(localRaw: string, remoteRaw: string): number {
   const local = parseVersion(localRaw);
@@ -55,13 +66,21 @@ export function compareVersions(localRaw: string, remoteRaw: string): number {
   if (remote.major !== local.major) return remote.major - local.major;
   if (remote.minor !== local.minor) return remote.minor - local.minor;
   if (remote.patch !== local.patch) return remote.patch - local.patch;
-  if (local.hasSuffix && !remote.hasSuffix) return 1;
-  if (!local.hasSuffix && remote.hasSuffix) return -1;
+  if (local.suffix && !remote.suffix) return 1;
+  if (!local.suffix && remote.suffix) return -1;
+  if (local.suffix !== remote.suffix) {
+    return remote.suffix > local.suffix ? 1 : -1;
+  }
   return 0;
 }
 
 export async function checkGitHubReleaseUpdate(
-  currentVersion = APP_VERSION
+  currentVersion = APP_VERSION,
+  options?: {
+    shellVersion?: string;
+    ipcApiVersion?: number;
+    builtInDistDir?: string;
+  }
 ): Promise<UpdateCheckResult> {
   const checkedAtIso = new Date().toISOString();
   const controller = new AbortController();
@@ -106,11 +125,79 @@ export async function checkGitHubReleaseUpdate(
       name?: string;
       html_url?: string;
       body?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
     };
 
     const latestVersion = (payload.tag_name || payload.name || currentVersion).replace(/^v/i, '');
     const releaseUrl = payload.html_url || GITHUB_RELEASES_URL;
     const isNewer = compareVersions(currentVersion, latestVersion) > 0;
+
+    let rendererUpdate: RendererUpdateAvailability | undefined;
+    if (isNewer) {
+      const assets = payload.assets ?? [];
+      const manifestAsset = assets.find((a) => a.name === 'renderer-update.json');
+      const bundleAsset = assets.find((a) => a.name === 'renderer-bundle.json.gz');
+
+      if (!manifestAsset?.browser_download_url || !bundleAsset?.browser_download_url) {
+        rendererUpdate = {
+          available: false,
+          version: latestVersion,
+          signed: false,
+          reason:
+            'This release does not include an in-app UI update bundle. Please download the full installer.',
+        };
+      } else {
+        try {
+          const {
+            fetchRendererUpdateManifest,
+            checkRendererUpdateCompatibility,
+            verifyManifestSignature,
+          } = await import('./rendererUpdater');
+          const manifest = await fetchRendererUpdateManifest(manifestAsset.browser_download_url);
+          const sigCheck = verifyManifestSignature(manifest);
+          if (!sigCheck.ok) {
+            rendererUpdate = {
+              available: false,
+              version: latestVersion,
+              signed: false,
+              reason: sigCheck.error,
+            };
+          } else {
+            const compat = await checkRendererUpdateCompatibility(
+              manifest,
+              options?.shellVersion ?? APP_VERSION,
+              options?.ipcApiVersion ?? IPC_API_VERSION,
+              options?.builtInDistDir
+            );
+            rendererUpdate = compat.compatible
+              ? {
+                  available: true,
+                  version: manifest.version,
+                  sizeBytes: manifest.bundleSizeBytes,
+                  signed: sigCheck.signed,
+                  manifestUrl: manifestAsset.browser_download_url,
+                  bundleUrl: bundleAsset.browser_download_url,
+                }
+              : {
+                  available: false,
+                  version: latestVersion,
+                  signed: sigCheck.signed,
+                  reason: compat.reason,
+                };
+          }
+        } catch (err) {
+          rendererUpdate = {
+            available: false,
+            version: latestVersion,
+            signed: false,
+            reason:
+              err instanceof Error
+                ? `Could not verify in-app update bundle: ${err.message}`
+                : 'Could not verify in-app update bundle.',
+          };
+        }
+      }
+    }
 
     return {
       status: isNewer ? 'update-available' : 'up-to-date',
@@ -123,6 +210,7 @@ export async function checkGitHubReleaseUpdate(
         ? `BookSmith ${latestVersion} is available on GitHub.`
         : `You're running the latest available version (${currentVersion}).`,
       checkedAtIso,
+      ...(rendererUpdate ? { rendererUpdate } : {}),
     };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';

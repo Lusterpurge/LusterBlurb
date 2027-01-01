@@ -1,5 +1,22 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.6.0a] - 2027-01-01
+### Added
+- **In-App UI / Renderer Hot-Update System (`src/main/rendererUpdater.ts`, `updater.ts`, `main.ts`, `preload.ts`, `lusterClient.ts`, `App.tsx`, `AboutModal.tsx`, `scripts/build-renderer-update.mjs`, `.github/workflows/build.yml`):**
+  - Added support for lightweight renderer-only updates (`renderer-update.json` + ~433 KB `renderer-bundle.json.gz`, reusing unchanged bundled demo `.jpg` assets via SHA-256) downloaded into `<userData>/updates/` without modifying `/Applications/BookSmith.app` or re-triggering macOS Gatekeeper.
+  - Enforces HTTPS + GitHub host allowlist, exact byte-size and SHA-256 verification, optional Ed25519 signature verification (`scripts/generate-update-keypair.mjs`), path-traversal/extension guards, gzip-bomb limits, and `IPC_API_VERSION` / `minShellVersion` compatibility checks.
+  - Added automatic boot rollback (load failure, repeated unconfirmed boots, or 12s watchdog) plus a **Revert to Built-in** button in **About BookSmith**, and auto-cleanup whenever a newer full `.dmg`/`.exe` installer is installed.
+  - Updated GitHub Actions (`build.yml`) to build and attach `renderer-update.json` and `renderer-bundle.json.gz` to every tagged release.
+- **Early Pre-`whenReady` Startup Trace & macOS Troubleshooting Toolkit (`src/main/startupTrace.ts`, `scripts/mac-install.sh`, `docs/MACOS_LAUNCH_TROUBLESHOOTING.md`):**
+  - Added zero-dependency startup breadcrumb logging to `~/Library/Logs/BookSmith/startup-trace.log` (`module-load`, `app-ready`, `window-created`, `window-did-finish-load`, `diagnostics-complete`) to distinguish Gatekeeper `_dyld_start` blocks from JS hangs.
+  - Added a bash-safe clean-install helper (`scripts/mac-install.sh`) that clears DMG quarantine, copies to a fresh inode, strips xattrs, ad-hoc re-signs for a fresh CDHash, verifies, installs, and launches BookSmith.
+  - Documented the full macOS launch-hang root-cause audit in `docs/MACOS_LAUNCH_TROUBLESHOOTING.md` and updated `AboutModal.tsx` and `README.md`.
+
+### Changed & Fixed
+- **Lazy-Loaded Native Image Modules (`src/main/main.ts`):** Moved `photoManager` (`sharp`, `exifr`, `heic-convert`) and `pdfExporter` (`sharp`, `pdf-lib`, `@pdf-lib/fontkit`) to on-demand `await import(...)` inside IPC handlers so app launch loads zero native image libraries.
+- **Enhanced macOS Startup Diagnostics (`src/main/startupDiagnostics.ts`):** Decodes `com.apple.quarantine` hex flags (`0x0040` user-approved vs. unapproved), logs `com.apple.provenance`, captures `codesign -dv` metadata (`CDHash`, `flags`, `TeamID`), bumps `codesign --verify --deep --strict` timeout to 8s, and records `spctl --assess` Gatekeeper verdict.
+- **Version Suffix Ordering (`src/main/updater.ts`):** Fixed `compareVersions()` to compare letter suffixes alphabetically (`0.5.5b` > `0.5.5a` < `0.5.5`).
+
 ## [0.5.5a] - 2027-01-01
 ### Added & Improved
 - **Lightbox 100% Zoom Centering, Focal-Point Click & Drag-to-Pan (`LightboxModal.tsx`):**
