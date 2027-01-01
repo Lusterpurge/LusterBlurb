@@ -34,13 +34,44 @@ export interface FastBookSummary {
   coverThumbnailSrc: string | null;
 }
 
+const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
 export function sanitizeFolderSlug(value: string): string {
   const cleaned = value
     .trim()
     .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
     .replace(/\s+/g, '-')
-    .slice(0, 64);
-  return cleaned || 'Untitled-Book';
+    .replace(/[. ]+$/g, '')
+    .slice(0, 64)
+    .replace(/[. -]+$/g, '');
+  if (!cleaned) return 'Untitled-Book';
+  return WINDOWS_RESERVED_NAMES.test(cleaned) ? `${cleaned}-Book` : cleaned;
+}
+
+/**
+ * Cross-platform path containment guard (handles Windows drive-letter case differences cleanly).
+ */
+export function isPathInsideDir(parentDir: string, candidatePath: string): boolean {
+  const resolvedParent = path.resolve(parentDir);
+  const resolvedCandidate = path.resolve(candidatePath);
+  const normParent =
+    process.platform === 'win32' ? resolvedParent.toLowerCase() : resolvedParent;
+  const normCandidate =
+    process.platform === 'win32' ? resolvedCandidate.toLowerCase() : resolvedCandidate;
+  const rel = path.relative(normParent, normCandidate);
+  return rel.length > 0 && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+export function normalizeRelativeMediaPath(val: string): string | null {
+  const slashNormalized = val.replace(/\\/g, '/');
+  if (
+    slashNormalized.startsWith('photos/') ||
+    slashNormalized.startsWith('previews/') ||
+    slashNormalized.startsWith('thumbnails/')
+  ) {
+    return slashNormalized;
+  }
+  return null;
 }
 
 export async function ensureBookDirectories(folderPath: string): Promise<void> {
@@ -70,12 +101,9 @@ export function resolveMediaUrlForFolder(
       return relOrUrl;
     }
   }
-  if (
-    relOrUrl.startsWith('photos/') ||
-    relOrUrl.startsWith('previews/') ||
-    relOrUrl.startsWith('thumbnails/')
-  ) {
-    const params = new URLSearchParams({ book: folderPath, file: relOrUrl });
+  const normalizedRel = normalizeRelativeMediaPath(relOrUrl);
+  if (normalizedRel) {
+    const params = new URLSearchParams({ book: folderPath, file: normalizedRel });
     if (cacheBust) params.set('v', cacheBust);
     return `luster-media://local?${params.toString()}`;
   }
@@ -175,19 +203,13 @@ export function stripMediaUrlsToRelative(
     if (val.startsWith('luster-media://')) {
       try {
         const parsed = new URL(val);
-        return parsed.searchParams.get('file') ?? undefined;
+        const fileParam = parsed.searchParams.get('file');
+        return fileParam ? (normalizeRelativeMediaPath(fileParam) ?? fileParam) : undefined;
       } catch {
         return undefined;
       }
     }
-    if (
-      val.startsWith('photos/') ||
-      val.startsWith('previews/') ||
-      val.startsWith('thumbnails/')
-    ) {
-      return val;
-    }
-    return undefined;
+    return normalizeRelativeMediaPath(val) ?? undefined;
   };
 
   return {
@@ -259,12 +281,9 @@ export function rewriteProjectMediaUrls(
         return relOrUrl;
       }
     }
-    if (
-      relOrUrl.startsWith('photos/') ||
-      relOrUrl.startsWith('previews/') ||
-      relOrUrl.startsWith('thumbnails/')
-    ) {
-      const params = new URLSearchParams({ book: newFolderPath, file: relOrUrl });
+    const normalizedRel = normalizeRelativeMediaPath(relOrUrl);
+    if (normalizedRel) {
+      const params = new URLSearchParams({ book: newFolderPath, file: normalizedRel });
       return `luster-media://local?${params.toString()}`;
     }
     return relOrUrl;
@@ -293,6 +312,7 @@ export function rewriteProjectMediaUrls(
 export class BookIndex {
   private readonly idToFolder = new Map<string, string>();
   private hydrated = false;
+  private hydratePromise: Promise<void> | null = null;
 
   constructor(private readonly booksRootDir: string) {}
 
@@ -353,6 +373,24 @@ export class BookIndex {
 
   async hydrate(force = false): Promise<void> {
     if (this.hydrated && !force) return;
+    if (this.hydratePromise) {
+      if (!force) {
+        return this.hydratePromise;
+      }
+      await this.hydratePromise;
+    }
+    const run = this.performHydrate();
+    this.hydratePromise = run;
+    try {
+      await run;
+    } finally {
+      if (this.hydratePromise === run) {
+        this.hydratePromise = null;
+      }
+    }
+  }
+
+  private async performHydrate(): Promise<void> {
     await fs.mkdir(this.booksRootDir, { recursive: true });
     const previousEntries = Array.from(this.idToFolder.entries());
     this.idToFolder.clear();
@@ -471,61 +509,63 @@ export class BookIndex {
 
   async listSummaries(): Promise<FastBookSummary[]> {
     await this.hydrate(true);
-    const summaries: FastBookSummary[] = [];
+    const snapshot = Array.from(this.idToFolder.entries());
 
-    for (const [bookId, folderPath] of this.idToFolder.entries()) {
-      const summaryPath = path.join(folderPath, SUMMARY_FILENAME);
-      try {
-        const raw = await fs.readFile(summaryPath, 'utf-8');
-        const parsed = JSON.parse(raw) as FastBookSummary;
-        if (parsed && typeof parsed.id === 'string' && typeof parsed.title === 'string') {
-          summaries.push({
-            ...parsed,
-            coverThumbnailSrc: resolveMediaUrlForFolder(
-              parsed.coverThumbnailSrc,
+    const results = await Promise.all(
+      snapshot.map(async ([bookId, folderPath]): Promise<FastBookSummary | null> => {
+        const summaryPath = path.join(folderPath, SUMMARY_FILENAME);
+        try {
+          const raw = await fs.readFile(summaryPath, 'utf-8');
+          const parsed = JSON.parse(raw) as FastBookSummary;
+          if (parsed && typeof parsed.id === 'string' && typeof parsed.title === 'string') {
+            return {
+              ...parsed,
+              coverThumbnailSrc: resolveMediaUrlForFolder(
+                parsed.coverThumbnailSrc,
+                folderPath,
+                parsed.updatedAt
+              ),
+              latestEditionNumber:
+                typeof parsed.latestEditionNumber === 'number' ? parsed.latestEditionNumber : 0,
               folderPath,
-              parsed.updatedAt
-            ),
-            latestEditionNumber:
-              typeof parsed.latestEditionNumber === 'number' ? parsed.latestEditionNumber : 0,
-            folderPath,
-          });
-          continue;
+            };
+          }
+        } catch {
+          // Legacy book without summary.json — read primary save file once and backfill summary.json
         }
-      } catch {
-        // Legacy book without summary.json — read project.json once and backfill summary.json
-      }
 
-      try {
-        const savePath = await findPrimarySaveFile(folderPath);
-        if (!savePath) {
-          // Folder may be a newly staged book importing photos before its first save;
-          // omit from shelf summaries without evicting its in-memory idToFolder mapping.
-          continue;
-        }
-        const rawProj = await fs.readFile(savePath, 'utf-8');
-        const parsedProj = JSON.parse(rawProj) as Record<string, unknown>;
-        const summary = extractSummaryFromRawProject(parsedProj, folderPath);
-        if (summary) {
-          summaries.push({
-            ...summary,
-            coverThumbnailSrc: resolveMediaUrlForFolder(
-              summary.coverThumbnailSrc,
-              folderPath,
-              summary.updatedAt
-            ),
-          });
-          await fs
-            .writeFile(summaryPath, JSON.stringify(summary), 'utf-8')
-            .catch(() => {});
-        } else {
+        try {
+          const savePath = await findPrimarySaveFile(folderPath);
+          if (!savePath) {
+            // Folder may be a newly staged book importing photos before its first save;
+            // omit from shelf summaries without evicting its in-memory idToFolder mapping.
+            return null;
+          }
+          const rawProj = await fs.readFile(savePath, 'utf-8');
+          const parsedProj = JSON.parse(rawProj) as Record<string, unknown>;
+          const summary = extractSummaryFromRawProject(parsedProj, folderPath);
+          if (summary) {
+            await fs
+              .writeFile(summaryPath, JSON.stringify(summary), 'utf-8')
+              .catch(() => {});
+            return {
+              ...summary,
+              coverThumbnailSrc: resolveMediaUrlForFolder(
+                summary.coverThumbnailSrc,
+                folderPath,
+                summary.updatedAt
+              ),
+            };
+          }
           this.idToFolder.delete(bookId);
+        } catch {
+          // Skip broken directory (recovery happens on explicit open)
         }
-      } catch {
-        // Skip broken directory (recovery happens on explicit open)
-      }
-    }
+        return null;
+      })
+    );
 
+    const summaries = results.filter((s): s is FastBookSummary => s !== null);
     summaries.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
     return summaries;
   }

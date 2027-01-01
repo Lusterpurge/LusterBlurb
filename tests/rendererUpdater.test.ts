@@ -261,4 +261,83 @@ describe('rendererUpdater & version comparison', () => {
     expect(manual.isHotUpdated).toBe(false);
     expect(manual.activeVersion).toBe('0.5.6a');
   });
+
+  it('requires full installer when minShellVersion is bumped (0.6.2a -> 0.6.3t) and cleans old hot-updates after .dmg install', async () => {
+    const userDataDir = await makeTempDir('bs-shell-ud-');
+    const builtInDist = await makeTempDir('bs-shell-dist-');
+    await fs.writeFile(path.join(builtInDist, 'index.html'), '<html>shell-v063t</html>');
+
+    // User previously installed hot-update 0.6.2a on top of shell 0.6.0a
+    const bundle062 = buildTestBundle({ 'index.html': '<html>hot-v062a</html>' });
+    const res062 = await installRendererUpdateFromBuffers({
+      userDataDir,
+      builtInDistDir: builtInDist,
+      shellVersion: '0.6.0a',
+      ipcApiVersion: 1,
+      manifest: buildManifest({
+        version: '0.6.2a',
+        shellVersion: '0.6.2a',
+        minShellVersion: '0.6.0a',
+        bundleBuffer: bundle062,
+      }),
+      bundleBuffer: bundle062,
+    });
+    expect(res062.ok).toBe(true);
+
+    // Full-shell release 0.6.3t sets minShellVersion="0.6.3t", so shell 0.6.0a requires full installer
+    const bundle063t = buildTestBundle({ 'index.html': '<html>v063t</html>' });
+    const res063tOnOldShell = await installRendererUpdateFromBuffers({
+      userDataDir,
+      builtInDistDir: builtInDist,
+      shellVersion: '0.6.0a',
+      ipcApiVersion: 1,
+      manifest: buildManifest({
+        version: '0.6.3t',
+        shellVersion: '0.6.3t',
+        minShellVersion: '0.6.3t',
+        bundleBuffer: bundle063t,
+      }),
+      bundleBuffer: bundle063t,
+    });
+    expect(res063tOnOldShell.ok).toBe(false);
+    expect(res063tOnOldShell.requiresFullInstaller).toBe(true);
+
+    // Once the user installs the new BookSmith 0.6.3t .dmg, it supersedes 0.6.2a and removes updates/versions
+    const bootEntry = await resolveStartupRendererEntry({
+      userDataDir,
+      builtInDistDir: builtInDist,
+      shellVersion: '0.6.3t',
+      ipcApiVersion: 1,
+    });
+    expect(bootEntry.isHotUpdated).toBe(false);
+    expect(bootEntry.activeVersion).toBe('0.6.3t');
+    expect(bootEntry.clearedReason).toBe('superseded-by-shell');
+    await expect(fs.access(path.join(userDataDir, 'updates', 'versions'))).rejects.toThrow();
+  });
+
+  it('hardens cross-platform folder slugs, filenames, and Windows backslash media paths', async () => {
+    const {
+      isPathInsideDir,
+      normalizeRelativeMediaPath,
+      sanitizeFolderSlug,
+    } = await import('../src/main/bookIndex');
+    const { getBooksmithFilename } = await import('../src/main/projectStore');
+
+    // Strips trailing dots/spaces (invalid on Windows NTFS) and guards Windows reserved device names
+    expect(sanitizeFolderSlug('Summer Trip 2026...')).toBe('Summer-Trip-2026');
+    expect(sanitizeFolderSlug('CON')).toBe('CON-Book');
+    expect(sanitizeFolderSlug('com1.')).toBe('com1-Book');
+    expect(getBooksmithFilename('Our Wedding...')).toBe('Our-Wedding.booksmith');
+
+    // Normalizes Windows backslashes in portable relative media paths
+    expect(normalizeRelativeMediaPath('photos\\photo_123.jpg')).toBe('photos/photo_123.jpg');
+    expect(normalizeRelativeMediaPath('thumbnails/photo_123.webp')).toBe('thumbnails/photo_123.webp');
+    expect(normalizeRelativeMediaPath('../outside.jpg')).toBeNull();
+
+    // Path containment checks
+    const root = await makeTempDir('bs-path-');
+    expect(isPathInsideDir(root, path.join(root, 'photos', 'a.jpg'))).toBe(true);
+    expect(isPathInsideDir(root, root)).toBe(false);
+    expect(isPathInsideDir(root, path.join(root, '..', 'escape.jpg'))).toBe(false);
+  });
 });

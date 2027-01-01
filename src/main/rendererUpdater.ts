@@ -442,8 +442,15 @@ export async function resolveStartupRendererEntry(input: {
   }
 
   // If the user installed a newer or equal full .dmg/.exe shell, always prefer the built-in UI
+  // and remove superseded hot-update files so disk space stays clean.
   if (compareVersions(input.shellVersion, active.version) <= 0) {
     await writeActiveUpdateState(input.userDataDir, null);
+    await fs
+      .rm(path.join(getUpdatesRootDir(input.userDataDir), 'versions'), {
+        recursive: true,
+        force: true,
+      })
+      .catch(() => {});
     return {
       entryHtmlPath: builtInIndex,
       activeVersion: input.shellVersion,

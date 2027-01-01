@@ -63,9 +63,11 @@ export interface RebuildPreviewsOptions {
 }
 
 function getDefaultConcurrency(requested?: number): number {
-  const auto = Math.max(1, Math.min(4, os.cpus().length - 1));
+  const parallelism =
+    typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
+  const auto = Math.max(1, Math.min(6, parallelism - 1));
   if (!requested) return auto;
-  return Math.max(1, Math.min(6, requested));
+  return Math.max(1, Math.min(8, requested));
 }
 
 function getCompiledWorkerPath(): string | null {

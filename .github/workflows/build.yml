@@ -44,7 +44,7 @@ jobs:
 
       - name: Package Windows installer (.exe)
         if: runner.os == 'Windows'
-        run: npx electron-builder --win --publish never
+        run: npx electron-builder --win --x64 --publish never
 
       - name: Generate Apple-native macOS icon (.icns)
         if: runner.os == 'macOS'
@@ -67,7 +67,7 @@ jobs:
         if: runner.os == 'macOS'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --mac --publish never
+        run: npx electron-builder --mac --arm64 --publish never
 
       - name: Verify macOS ad-hoc code signature
         if: runner.os == 'macOS' && github.event_name != 'pull_request'

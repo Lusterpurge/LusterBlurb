@@ -23,6 +23,8 @@ import {
 import fontkit from '@pdf-lib/fontkit';
 import sharp from 'sharp';
 import { EXPORTS_DIR, FONTS_DIR, PHOTOS_DIR } from './projectStore';
+import { isPathInsideDir, normalizeRelativeMediaPath } from './bookIndex';
+import { writeFileAtomic } from './saveQueue';
 import {
   getBundledFontsSearchDirs,
   isBundledAssetUrl,
@@ -335,41 +337,38 @@ async function resolvePhotoDiskPath(
         const rel = parsed.searchParams.get('file');
         if (rel) {
           const resolved = path.resolve(bookFolderPath, rel);
-          if (
-            resolved.startsWith(path.resolve(bookFolderPath) + path.sep) &&
-            (await fileExists(resolved))
-          ) {
+          if (isPathInsideDir(bookFolderPath, resolved) && (await fileExists(resolved))) {
             return resolved;
           }
         }
       } catch {
         continue;
       }
-    } else if (raw.startsWith('photos/') || raw.startsWith('previews/') || raw.startsWith('thumbnails/')) {
-      const resolved = path.resolve(bookFolderPath, raw);
-      if (
-        resolved.startsWith(path.resolve(bookFolderPath) + path.sep) &&
-        (await fileExists(resolved))
-      ) {
-        return resolved;
-      }
-    } else if (isBundledAssetUrl(raw)) {
-      // Built-in demo or sample-pack photo -> copy into <bookFolder>/photos/ so the book is self-contained
-      const bundledDisk = await resolveBundledAssetDiskPath(raw);
-      if (bundledDisk) {
-        const photosDir = path.join(bookFolderPath, PHOTOS_DIR);
-        await fs.mkdir(photosDir, { recursive: true });
-        const safeName = path
-          .basename(asset.filename || path.basename(bundledDisk))
-          .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_');
-        const destPath = path.join(photosDir, safeName);
-        if (!(await fileExists(destPath))) {
-          await fs.copyFile(bundledDisk, destPath).catch(() => {});
+    } else {
+      const normalizedRel = normalizeRelativeMediaPath(raw);
+      if (normalizedRel) {
+        const resolved = path.resolve(bookFolderPath, normalizedRel);
+        if (isPathInsideDir(bookFolderPath, resolved) && (await fileExists(resolved))) {
+          return resolved;
         }
-        return (await fileExists(destPath)) ? destPath : bundledDisk;
+      } else if (isBundledAssetUrl(raw)) {
+        // Built-in demo or sample-pack photo -> copy into <bookFolder>/photos/ so the book is self-contained
+        const bundledDisk = await resolveBundledAssetDiskPath(raw);
+        if (bundledDisk) {
+          const photosDir = path.join(bookFolderPath, PHOTOS_DIR);
+          await fs.mkdir(photosDir, { recursive: true });
+          const safeName = path
+            .basename(asset.filename || path.basename(bundledDisk))
+            .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_');
+          const destPath = path.join(photosDir, safeName);
+          if (!(await fileExists(destPath))) {
+            await fs.copyFile(bundledDisk, destPath).catch(() => {});
+          }
+          return (await fileExists(destPath)) ? destPath : bundledDisk;
+        }
+      } else if (path.isAbsolute(raw) && (await fileExists(raw))) {
+        return raw;
       }
-    } else if (path.isAbsolute(raw) && (await fileExists(raw))) {
-      return raw;
     }
   }
   return null;
@@ -789,7 +788,7 @@ async function renderPhotoToJpegBuffer(
   drawOffsetIn: { x: number; y: number; w: number; h: number };
 } | null> {
   try {
-    const rawMeta = await sharp(diskPath).metadata();
+    const rawMeta = await sharp(diskPath, { failOn: 'none' }).metadata();
     const rawW = rawMeta.width || 1;
     const rawH = rawMeta.height || 1;
     // EXIF orientations 5..8 rotate 90°/270°, swapping width and height after `.rotate()`
@@ -811,8 +810,12 @@ async function renderPhotoToJpegBuffer(
     let preRotatedBuf: Buffer | null = null;
     if (customRot !== 0) {
       // Only materialize intermediate buffer when explicit user rotation is non-zero
-      preRotatedBuf = await sharp(diskPath).rotate().rotate(customRot).toColorspace('srgb').toBuffer();
-      const rotMeta = await sharp(preRotatedBuf).metadata();
+      preRotatedBuf = await sharp(diskPath, { failOn: 'none' })
+        .rotate()
+        .rotate(customRot)
+        .toColorspace('srgb')
+        .toBuffer();
+      const rotMeta = await sharp(preRotatedBuf, { failOn: 'none' }).metadata();
       srcW = rotMeta.width || srcW;
       srcH = rotMeta.height || srcH;
     }
@@ -857,8 +860,8 @@ async function renderPhotoToJpegBuffer(
     const srcCropH = Math.max(1, Math.min(srcH - srcCropTop, Math.ceil((extractHScaled / scaledH) * srcH)));
 
     const pipeline = preRotatedBuf
-      ? sharp(preRotatedBuf)
-      : sharp(diskPath).rotate();
+      ? sharp(preRotatedBuf, { failOn: 'none' })
+      : sharp(diskPath, { failOn: 'none' }).rotate();
 
     const buffer = await pipeline
       .extract({ left: srcCropLeft, top: srcCropTop, width: srcCropW, height: srcCropH })
@@ -1130,7 +1133,7 @@ export async function exportBlurbPdfs(
     if (bp.background?.mode === 'photo' && bp.background.photoId) {
       const bgDisk = await getPhotoDiskPath(bp.background.photoId);
       if (bgDisk) {
-        const buf = await sharp(bgDisk)
+        const buf = await sharp(bgDisk, { failOn: 'none' })
           .rotate()
           .toColorspace('srgb')
           .resize(
@@ -1387,7 +1390,7 @@ export async function exportBlurbPdfs(
   const interiorFilename = `${slug}_interior_${project.formatId}_${project.pages.length}pp.pdf`;
   const interiorPdfPath = path.join(exportsDir, interiorFilename);
   await archiveExistingExport(exportsDir, interiorPdfPath);
-  await fs.writeFile(interiorPdfPath, interiorBytes);
+  await writeFileAtomic(interiorPdfPath, Buffer.from(interiorBytes));
 
   // =========================================================================
   // 2. WRAPAROUND COVER PDF (Single Page: Flaps + Back + Spine + Front)
@@ -1590,7 +1593,7 @@ export async function exportBlurbPdfs(
   const coverFilename = `${slug}_cover_${project.coverType}.pdf`;
   const coverPdfPath = path.join(exportsDir, coverFilename);
   await archiveExistingExport(exportsDir, coverPdfPath);
-  await fs.writeFile(coverPdfPath, coverBytes);
+  await writeFileAtomic(coverPdfPath, Buffer.from(coverBytes));
 
   emit?.({
     stage: 'done',

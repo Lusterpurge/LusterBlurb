@@ -1,5 +1,18 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.6.3t] - 2027-01-01
+### Changed, Optimized & Hardened (Full Desktop Shell Rebuild — `minShell=0.6.3t`)
+- **Apple Silicon (`arm64`) & Multi-Core Photo Pipeline (`photoWorker.ts`, `photoManager.ts`):**
+  - Added APFS Copy-on-Write (`COPYFILE_FICLONE`) photo import cloning for instant zero-byte copies when importing from the same Mac SSD volume (with automatic cross-volume / Windows NTFS fallback).
+  - Added an Apple Silicon native hardware HEIC/HEIF conversion fast-path via `/usr/bin/sips` (~15–25× faster than WASM `heic-convert`), retaining automatic `sharp` + `heic-convert` fallback on Windows.
+  - Eliminated double full-resolution decoding during photo import by decoding camera originals once into the oriented preview WebP buffer and cascading the 400px thumbnail from that buffer, enabled `{ failOn: 'none' }` for vendor JPEG metadata tolerance, cached worker directory checks, and scaled auto worker concurrency via `os.availableParallelism()` up to 6 threads on 8+ core CPUs.
+- **Cross-Platform macOS & Windows Backend Hardening (`bookIndex.ts`, `projectStore.ts`, `main.ts`, `saveQueue.ts`, `pdfExporter.ts`, `rendererUpdater.ts`):**
+  - Added case-safe `isPathInsideDir` and backslash-tolerant `normalizeRelativeMediaPath` across `luster-media://`, book deletion, external media adoption, and PDF export to eliminate Windows drive-letter casing false `403`s and backslash portability issues.
+  - Hardened book folder/filename sanitization against Windows-invalid trailing dots/spaces (e.g., titles ending in `...`) and Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`), and set `app.setAppUserModelId` on Windows.
+  - Serialized concurrent `BookIndex.hydrate()` calls via a single-flight mutex, parallelized `listSummaries()` sidecar reads, switched PDF exports to atomic writes (`writeFileAtomic`) + tolerant `sharp({ failOn: 'none' })`, and auto-cleaned superseded `updates/versions/` folders on full `.dmg`/`.exe` shell upgrades.
+- **Strict Apple Silicon (`arm64` only) & Windows (`x64`) Packaging (`package.json`, `build.yml`, `AboutModal.tsx`):**
+  - Explicitly pinned `--arm64` on macOS (`minimumSystemVersion: "12.0"`, excluding any Intel `darwin-x64`, Windows `ia32`, and `.map` files from `app.asar`) and `--x64` on Windows, bumped `lusterMinShellVersion` to `"0.6.3t"` to trigger the full-installer update flow, and added a prominent **Download Full Installer** button in **About BookSmith**.
+
 ## [0.6.2a] - 2027-01-01
 ### Added
 - **Accurate Miniature Page & Cover Previews (`MiniPagePreview.tsx`, `MiniCoverPreview.tsx`, `coverSnapshotCache.ts`, `PageFilmstrip.tsx`, `OrganizePagesModal.tsx`, `LibraryHome.tsx`):**

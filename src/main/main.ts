@@ -13,7 +13,7 @@ import {
   saveBookProject,
 } from './projectStore';
 import type { PhotoBatchProgress } from './photoManager';
-import { BookIndex, ensureBookDirectories } from './bookIndex';
+import { BookIndex, ensureBookDirectories, isPathInsideDir } from './bookIndex';
 import { SaveQueue } from './saveQueue';
 import { CrashLogger } from './crashLogger';
 import {
@@ -118,6 +118,12 @@ function getContentTypeForExt(filePath: string): string {
       return 'image/jpeg';
     case '.png':
       return 'image/png';
+    case '.gif':
+      return 'image/gif';
+    case '.avif':
+      return 'image/avif';
+    case '.svg':
+      return 'image/svg+xml';
     case '.tif':
     case '.tiff':
       return 'image/tiff';
@@ -125,6 +131,10 @@ function getContentTypeForExt(filePath: string): string {
       return 'font/ttf';
     case '.otf':
       return 'font/otf';
+    case '.woff':
+      return 'font/woff';
+    case '.woff2':
+      return 'font/woff2';
     default:
       return 'application/octet-stream';
   }
@@ -143,9 +153,15 @@ function registerMediaProtocol(): void {
       const resolvedBook = path.resolve(bookPath);
       const resolvedFile = path.resolve(resolvedBook, relFile);
 
-      // Strict path-traversal guard: file must reside inside the book folder
-      if (!resolvedFile.startsWith(resolvedBook + path.sep)) {
+      // Cross-platform path-traversal guard (handles Windows drive-letter casing cleanly)
+      if (!isPathInsideDir(resolvedBook, resolvedFile)) {
         return new Response('Forbidden path', { status: 403 });
+      }
+
+      try {
+        await fs.access(resolvedFile);
+      } catch {
+        return new Response('Media file not found', { status: 404 });
       }
 
       const upstream = await net.fetch(pathToFileURL(resolvedFile).toString());
@@ -264,7 +280,7 @@ function registerIpcHandlers(): void {
     // Safety guard: only delete folders strictly inside getDefaultBooksDir()
     const rootDir = path.resolve(getDefaultBooksDir());
     const resolvedTarget = path.resolve(folderPath);
-    if (resolvedTarget.startsWith(rootDir + path.sep)) {
+    if (isPathInsideDir(rootDir, resolvedTarget)) {
       await fs.rm(resolvedTarget, { recursive: true, force: true });
       bookIndex.unregisterBook(bookId);
     }
@@ -925,6 +941,9 @@ function createWindow(): void {
 }
 
 app.whenReady().then(async () => {
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.lustersoft.lusterblurb');
+  }
   appendStartupTrace('app-ready', `userData=${app.getPath('userData')} packaged=${app.isPackaged}`);
   crashLogger = new CrashLogger(app.getPath('userData'));
   bookIndex = new BookIndex(getDefaultBooksDir());

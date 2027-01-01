@@ -1,9 +1,9 @@
 {
   "name": "lusterblurb",
   "productName": "BookSmith",
-  "version": "0.6.2-a",
-  "lusterVersion": "0.6.2a",
-  "lusterMinShellVersion": "0.6.0a",
+  "version": "0.6.3-t",
+  "lusterVersion": "0.6.3t",
+  "lusterMinShellVersion": "0.6.3t",
   "description": "Cross-platform desktop photo book studio by LusterSoft for Blurb PDF-to-Book printing.",
   "author": "LusterSoft",
   "license": "MIT",
@@ -16,13 +16,13 @@
     "build:renderer": "vite build",
     "build": "npm run build:main && npm run build:renderer",
     "dist": "npm run build && electron-builder",
-    "dist:win": "npm run build && electron-builder --win",
-    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:win": "npm run build && electron-builder --win --x64",
+    "dist:mac": "npm run build && electron-builder --mac --arm64",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "package:win": "npm run build && electron-builder --win",
-    "package:mac": "npm run build && electron-builder --mac"
+    "package:win": "npm run build && electron-builder --win --x64",
+    "package:mac": "npm run build && electron-builder --mac --arm64"
   },
   "dependencies": {
     "@pdf-lib/fontkit": "^1.1.1",
@@ -62,7 +62,12 @@
       "dist/**/*",
       "dist-electron/**/*",
       "assets/**/*",
-      "manifest.json"
+      "manifest.json",
+      "!**/*.map",
+      "!node_modules/@img/sharp-darwin-x64/**/*",
+      "!node_modules/@img/sharp-libvips-darwin-x64/**/*",
+      "!node_modules/@img/sharp-win32-ia32/**/*",
+      "!node_modules/@img/sharp-libvips-win32-ia32/**/*"
     ],
     "asarUnpack": [
       "node_modules/sharp/**/*",
@@ -83,6 +88,7 @@
     "mac": {
       "icon": "build/icon.icns",
       "category": "public.app-category.photography",
+      "minimumSystemVersion": "12.0",
       "identity": "-",
       "hardenedRuntime": false,
       "gatekeeperAssess": false,

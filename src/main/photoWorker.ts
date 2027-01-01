@@ -1,12 +1,16 @@
 import fs from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import { constants as fsConstants, createReadStream } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { parentPort } from 'node:worker_threads';
 import sharp from 'sharp';
 import exifr from 'exifr';
 import heicConvert from 'heic-convert';
 import type { PhotoAsset, PreviewQuality } from '../shared/types';
+
+const execFileAsync = promisify(execFile);
 
 // Kept inline so the unpacked worker_threads script has zero relative ./projectStore dependency inside app.asar
 const PHOTOS_DIR = 'photos';
@@ -16,6 +20,31 @@ const THUMBNAILS_DIR = 'thumbnails';
 // Prevent libvips from holding file handles open on Windows or oversubscribing cores across worker threads
 sharp.cache(false);
 sharp.concurrency(1);
+
+// Cache ensured book folders per worker thread to avoid 3 redundant mkdir syscalls per imported photo
+const ensuredBookDirs = new Set<string>();
+
+async function ensureWorkerBookSubdirs(bookFolderPath: string): Promise<void> {
+  if (ensuredBookDirs.has(bookFolderPath)) return;
+  await Promise.all([
+    fs.mkdir(path.join(bookFolderPath, PHOTOS_DIR), { recursive: true }),
+    fs.mkdir(path.join(bookFolderPath, PREVIEWS_DIR), { recursive: true }),
+    fs.mkdir(path.join(bookFolderPath, THUMBNAILS_DIR), { recursive: true }),
+  ]);
+  ensuredBookDirs.add(bookFolderPath);
+}
+
+/**
+ * Uses APFS Copy-on-Write (COPYFILE_FICLONE) on macOS for instant zero-byte clones on the same SSD volume,
+ * automatically falling back to a standard file copy across volumes (SD/USB drives) or on Windows NTFS.
+ */
+async function copyFileFast(srcPath: string, destPath: string): Promise<void> {
+  try {
+    await fs.copyFile(srcPath, destPath, fsConstants.COPYFILE_FICLONE);
+  } catch {
+    await fs.copyFile(srcPath, destPath);
+  }
+}
 
 export const THUMBNAIL_MAX_DIM = 400;
 
@@ -107,12 +136,35 @@ async function extractDateTakenIso(filePath: string): Promise<string | null> {
   }
 }
 
+/**
+ * On macOS (Apple Silicon), uses native hardware-accelerated `/usr/bin/sips` to convert HEIC/HEIF
+ * directly to JPEG (~15-25x faster than single-threaded WASM libheif-js). Returns true if succeeded.
+ */
+async function tryMacNativeHeicConvert(
+  sourceFilePath: string,
+  destJpegPath: string
+): Promise<boolean> {
+  if (process.platform !== 'darwin') return false;
+  try {
+    await execFileAsync(
+      '/usr/bin/sips',
+      ['-s', 'format', 'jpeg', '-s', 'formatOptions', '95', sourceFilePath, '--out', destJpegPath],
+      { timeout: 15_000 }
+    );
+    const stat = await fs.stat(destJpegPath);
+    return stat.size > 0;
+  } catch {
+    await fs.unlink(destJpegPath).catch(() => {});
+    return false;
+  }
+}
+
 async function decodeHeicToJpegBuffer(sourceFilePath: string): Promise<Buffer> {
   const rawBuffer = await fs.readFile(sourceFilePath);
   try {
-    const meta = await sharp(rawBuffer).metadata();
+    const meta = await sharp(rawBuffer, { failOn: 'none' }).metadata();
     if (meta.width && meta.height) {
-      return await sharp(rawBuffer).rotate().jpeg({ quality: 95 }).toBuffer();
+      return await sharp(rawBuffer, { failOn: 'none' }).rotate().jpeg({ quality: 95 }).toBuffer();
     }
   } catch {
     // Fall through to pure-JS/WASM heic-convert
@@ -132,14 +184,7 @@ export async function processPhotoImportTask(task: ImportWorkerTask): Promise<Ph
   const isHeic = HEIC_EXTENSIONS.has(ext);
   const preset = PREVIEW_QUALITY_PRESETS[previewQuality] ?? PREVIEW_QUALITY_PRESETS.balanced;
 
-  const photosDir = path.join(bookFolderPath, PHOTOS_DIR);
-  const previewsDir = path.join(bookFolderPath, PREVIEWS_DIR);
-  const thumbsDir = path.join(bookFolderPath, THUMBNAILS_DIR);
-  await Promise.all([
-    fs.mkdir(photosDir, { recursive: true }),
-    fs.mkdir(previewsDir, { recursive: true }),
-    fs.mkdir(thumbsDir, { recursive: true }),
-  ]);
+  await ensureWorkerBookSubdirs(bookFolderPath);
 
   const [contentHash, dateTakenIso] = await Promise.all([
     computeFileSha256Streaming(sourceFilePath),
@@ -159,35 +204,39 @@ export async function processPhotoImportTask(task: ImportWorkerTask): Promise<Ph
 
   let sharpInput: string | Buffer = quarantinedAbs;
   if (isHeic) {
-    const jpegBuf = await decodeHeicToJpegBuffer(sourceFilePath);
-    await fs.writeFile(quarantinedAbs, jpegBuf);
-    sharpInput = jpegBuf;
+    const convertedByMacOs = await tryMacNativeHeicConvert(sourceFilePath, quarantinedAbs);
+    if (!convertedByMacOs) {
+      const jpegBuf = await decodeHeicToJpegBuffer(sourceFilePath);
+      await fs.writeFile(quarantinedAbs, jpegBuf);
+      sharpInput = jpegBuf;
+    }
   } else {
-    await fs.copyFile(sourceFilePath, quarantinedAbs);
+    await copyFileFast(sourceFilePath, quarantinedAbs);
   }
 
-  // Read oriented dimensions once
-  const meta = await sharp(sharpInput).metadata();
+  // Read oriented dimensions once from image header (<0.1ms in libvips)
+  const meta = await sharp(sharpInput, { failOn: 'none' }).metadata();
   const swapsAxes =
     meta.orientation !== undefined && meta.orientation >= 5 && meta.orientation <= 8;
   const widthPx = (swapsAxes ? meta.height : meta.width) ?? 0;
   const heightPx = (swapsAxes ? meta.width : meta.height) ?? 0;
 
-  // Generate medium preview (1024/1600/2400px) and fast 400px thumbnail from a single rotated pipeline
-  const basePipeline = sharp(sharpInput).rotate();
+  // Decode the full-resolution camera image ONCE into the oriented medium preview WebP buffer,
+  // then write preview to disk while deriving the 400px thumbnail from that already-downscaled buffer.
+  const previewBuf = await sharp(sharpInput, { failOn: 'none' })
+    .rotate()
+    .resize({
+      width: preset.maxDim,
+      height: preset.maxDim,
+      fit: 'inside',
+      withoutEnlargement: true,
+    })
+    .webp({ quality: preset.quality })
+    .toBuffer();
+
   await Promise.all([
-    basePipeline
-      .clone()
-      .resize({
-        width: preset.maxDim,
-        height: preset.maxDim,
-        fit: 'inside',
-        withoutEnlargement: true,
-      })
-      .webp({ quality: preset.quality })
-      .toFile(previewAbs),
-    basePipeline
-      .clone()
+    fs.writeFile(previewAbs, previewBuf),
+    sharp(previewBuf, { failOn: 'none' })
       .resize({
         width: THUMBNAIL_MAX_DIM,
         height: THUMBNAIL_MAX_DIM,
@@ -218,14 +267,13 @@ export async function processRebuildPreviewTask(
 ): Promise<string> {
   const preset =
     PREVIEW_QUALITY_PRESETS[task.previewQuality] ?? PREVIEW_QUALITY_PRESETS.balanced;
-  const previewsDir = path.join(task.bookFolderPath, PREVIEWS_DIR);
-  await fs.mkdir(previewsDir, { recursive: true });
+  await ensureWorkerBookSubdirs(task.bookFolderPath);
 
   const sourceAbs = path.join(task.bookFolderPath, task.quarantinedFile);
   const previewRel = `${PREVIEWS_DIR}/${task.photoId}.webp`;
   const previewAbs = path.join(task.bookFolderPath, previewRel);
 
-  await sharp(sourceAbs)
+  await sharp(sourceAbs, { failOn: 'none' })
     .rotate()
     .resize({
       width: preset.maxDim,

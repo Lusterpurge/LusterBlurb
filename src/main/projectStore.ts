@@ -46,22 +46,26 @@ export async function findPrimarySaveFile(folderPath: string): Promise<string | 
   return null;
 }
 
-export function getBooksmithFilename(title: string): string {
-  const slug = title
-    .trim()
-    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
-    .replace(/\s+/g, '-')
-    .slice(0, 64);
-  return `${slug || 'Untitled-Book'}${BOOKSMITH_EXTENSION}`;
-}
+const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
-function sanitizeFolderName(title: string): string {
+function sanitizeWindowsSafeSlug(title: string): string {
   const cleaned = title
     .trim()
     .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
     .replace(/\s+/g, '-')
-    .slice(0, 64);
-  return cleaned || 'Untitled-Book';
+    .replace(/[. ]+$/g, '')
+    .slice(0, 64)
+    .replace(/[. -]+$/g, '');
+  if (!cleaned) return 'Untitled-Book';
+  return WINDOWS_RESERVED_NAMES.test(cleaned) ? `${cleaned}-Book` : cleaned;
+}
+
+export function getBooksmithFilename(title: string): string {
+  return `${sanitizeWindowsSafeSlug(title)}${BOOKSMITH_EXTENSION}`;
+}
+
+function sanitizeFolderName(title: string): string {
+  return sanitizeWindowsSafeSlug(title);
 }
 
 async function ensureUniqueFolder(rootDir: string, baseName: string): Promise<string> {

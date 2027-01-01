@@ -20,6 +20,8 @@ import {
   BookIndex,
   ensureBookDirectories,
   extractSummaryFromRawProject,
+  isPathInsideDir,
+  normalizeRelativeMediaPath,
   rewriteProjectMediaUrls,
   stripMediaUrlsToRelative,
 } from './bookIndex';
@@ -147,10 +149,15 @@ export async function adoptExternalMediaFilesInProject(
     return exists;
   };
 
-  const copyIfExternal = async (srcFolder: string, relFile: string): Promise<void> => {
-    if (!ALLOWED_MEDIA_PREFIXES.some((prefix) => relFile.startsWith(prefix))) return;
+  const copyIfExternal = async (srcFolder: string, rawRelFile: string): Promise<void> => {
+    const relFile = normalizeRelativeMediaPath(rawRelFile);
+    if (!relFile || !ALLOWED_MEDIA_PREFIXES.some((prefix) => relFile.startsWith(prefix))) return;
     const resolvedSrcBook = path.resolve(srcFolder);
-    if (resolvedSrcBook === resolvedTarget) return;
+    const sameFolder =
+      process.platform === 'win32'
+        ? resolvedSrcBook.toLowerCase() === resolvedTarget.toLowerCase()
+        : resolvedSrcBook === resolvedTarget;
+    if (sameFolder) return;
 
     const dedupeKey = `${resolvedSrcBook}\0${relFile}`;
     if (seenCopies.has(dedupeKey)) return;
@@ -159,10 +166,10 @@ export async function adoptExternalMediaFilesInProject(
     if (!(await hasSrcBookDir(resolvedSrcBook))) return;
 
     const resolvedSrcFile = path.resolve(resolvedSrcBook, relFile);
-    if (!resolvedSrcFile.startsWith(resolvedSrcBook + path.sep)) return;
+    if (!isPathInsideDir(resolvedSrcBook, resolvedSrcFile)) return;
 
     const resolvedDestFile = path.resolve(resolvedTarget, relFile);
-    if (!resolvedDestFile.startsWith(resolvedTarget + path.sep)) return;
+    if (!isPathInsideDir(resolvedTarget, resolvedDestFile)) return;
 
     try {
       await fs.access(resolvedDestFile);
