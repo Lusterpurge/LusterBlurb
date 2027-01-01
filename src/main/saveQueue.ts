@@ -129,12 +129,34 @@ export async function adoptExternalMediaFilesInProject(
   if (!Array.isArray(project.photos) || project.photos.length === 0) return 0;
 
   const resolvedTarget = path.resolve(targetFolderPath);
+  const srcBookExistsCache = new Map<string, boolean>();
+  const seenCopies = new Set<string>();
   let copiedCount = 0;
+
+  const hasSrcBookDir = async (resolvedSrcBook: string): Promise<boolean> => {
+    const cached = srcBookExistsCache.get(resolvedSrcBook);
+    if (cached !== undefined) return cached;
+    let exists = false;
+    try {
+      await fs.access(resolvedSrcBook);
+      exists = true;
+    } catch {
+      exists = false;
+    }
+    srcBookExistsCache.set(resolvedSrcBook, exists);
+    return exists;
+  };
 
   const copyIfExternal = async (srcFolder: string, relFile: string): Promise<void> => {
     if (!ALLOWED_MEDIA_PREFIXES.some((prefix) => relFile.startsWith(prefix))) return;
     const resolvedSrcBook = path.resolve(srcFolder);
     if (resolvedSrcBook === resolvedTarget) return;
+
+    const dedupeKey = `${resolvedSrcBook}\0${relFile}`;
+    if (seenCopies.has(dedupeKey)) return;
+    seenCopies.add(dedupeKey);
+
+    if (!(await hasSrcBookDir(resolvedSrcBook))) return;
 
     const resolvedSrcFile = path.resolve(resolvedSrcBook, relFile);
     if (!resolvedSrcFile.startsWith(resolvedSrcBook + path.sep)) return;

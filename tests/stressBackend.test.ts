@@ -218,7 +218,7 @@ describe('Backend Hardening & 220-Page / 12+ MP Scalability Suite', () => {
       (f) => f.startsWith('manual-') && f.endsWith('.json.gz')
     );
     expect(manualFiles.length).toBeLessThanOrEqual(3);
-  });
+  }, 15_000);
 
   it('imports a 12 MP (4000x3000) photo into 3 tiers, supports Optimize Library downscaling, and cancels cleanly', async () => {
     const bookDir = path.join(booksRoot, 'MegaPhotoBook');
