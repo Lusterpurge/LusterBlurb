@@ -591,20 +591,28 @@ function requestRendererSaveForClose(win: BrowserWindow, timeoutMs = 4000): Prom
 }
 
 function getAppIconPath(): string {
-  return path.join(__dirname, '../../assets/icon.png');
+  const candidate = path.join(__dirname, '../../assets/icon.png');
+  if (candidate.includes('app.asar') && !candidate.includes('app.asar.unpacked')) {
+    return candidate.replace('app.asar', 'app.asar.unpacked');
+  }
+  return candidate;
 }
 
 function createWindow(): void {
   const iconPath = getAppIconPath();
   if (process.platform === 'darwin' && !app.isPackaged) {
-    app.dock?.setIcon(iconPath);
+    try {
+      app.dock?.setIcon(iconPath);
+    } catch {
+      // Ignore dev dock icon errors
+    }
   }
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
     minWidth: 1080,
     minHeight: 700,
-    icon: iconPath,
+    ...(process.platform !== 'darwin' ? { icon: iconPath } : {}),
     title: `${APP_NAME} ${formatDisplayVersion(APP_VERSION, false)}`,
     backgroundColor: '#f5f5f4',
     webPreferences: {
@@ -752,11 +760,15 @@ app.whenReady().then(async () => {
     console.error('[BookSmith] Unhandled rejection:', reason);
   });
 
-  await bookIndex.hydrate();
   registerMediaProtocol();
   registerIpcHandlers();
   buildAppMenu();
   createWindow();
+
+  void bookIndex.hydrate().catch((err) => {
+    crashLogger.writeLog('book-index-hydrate', err);
+    console.error('[BookSmith] BookIndex hydrate failed:', err);
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

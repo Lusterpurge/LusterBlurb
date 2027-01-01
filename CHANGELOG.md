@@ -1,5 +1,12 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.5.3f] - 2026-12-31
+### Fixed
+- **macOS Launch Hang / Bouncing Dock Icon (`src/main/main.ts`, `package.json`, `.github/workflows/build.yml`):**
+  - Removed unnecessary `BrowserWindow({ icon })` path on macOS (macOS uses the `.app` bundle's `icon.icns` natively) and unpacked `assets/icon.png` for Windows/Linux.
+  - Moved `createWindow()` ahead of `bookIndex.hydrate()` in `app.whenReady()` so macOS `~/Documents/PhotoBooks` permission prompts or filesystem delays never prevent the main window from opening.
+  - Generated `build/icon.icns` with Apple's native `sips` + `iconutil` in macOS CI right before DMG packaging.
+
 ## [0.5.2f] - 2026-12-31
 ### Fixed
 - **Photo Link Persistence Across Book Reloads (`SetupWorkspace.tsx`, `CreationWizard.tsx`, `bookIndex.ts`, `saveQueue.ts`, `tests/manualSaveRecovery.test.ts`):**
