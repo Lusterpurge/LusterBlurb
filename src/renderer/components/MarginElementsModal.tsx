@@ -42,15 +42,18 @@ export const MarginElementsModal: React.FC<MarginElementsModalProps> = ({
   pageId,
   onClose,
 }) => {
-  const { activeBook, applyMarginSlotsToScope } = useBookStore();
+  const { activeBook, selectedSpreadIndices, applyMarginSlotsToScope } = useBookStore();
   const page = activeBook?.pages.find((p) => p.id === pageId) ?? null;
+  const hasSelectedSpreads = selectedSpreadIndices.length > 1;
 
   const [slots, setSlots] = useState<PageMarginSlots>(() => {
     const initial = page?.marginSlots ?? activeBook?.defaultMarginSlots ?? {};
     return JSON.parse(JSON.stringify(initial));
   });
   const [selectedPos, setSelectedPos] = useState<MarginPosition>('bottom-center');
-  const [scope, setScope] = useState<ApplyScope>('page');
+  const [scope, setScope] = useState<ApplyScope>(() =>
+    hasSelectedSpreads ? 'selected-spreads' : 'page'
+  );
 
   const theme = activeBook ? getEffectiveBookTheme(activeBook) : null;
   const activeSlot: MarginSlotConfig = slots[selectedPos] ?? DEFAULT_SLOT;
@@ -62,8 +65,10 @@ export const MarginElementsModal: React.FC<MarginElementsModalProps> = ({
 
   const affectedCount = useMemo(() => {
     if (!activeBook || !page) return 0;
-    return getMatchingPageIdsForScope(activeBook.pages, page.id, scope).size;
-  }, [activeBook, page, scope]);
+    return getMatchingPageIdsForScope(activeBook.pages, page.id, scope, {
+      selectedSpreadIndices,
+    }).size;
+  }, [activeBook, page, scope, selectedSpreadIndices]);
 
   if (!activeBook || !page) return null;
 
@@ -368,6 +373,14 @@ export const MarginElementsModal: React.FC<MarginElementsModalProps> = ({
               <div className="flex flex-wrap gap-1.5">
                 {(
                   [
+                    ...(hasSelectedSpreads
+                      ? [
+                          {
+                            id: 'selected-spreads' as ApplyScope,
+                            label: `Selected Spreads (${selectedSpreadIndices.length})`,
+                          },
+                        ]
+                      : []),
                     { id: 'page' as ApplyScope, label: 'This Page' },
                     { id: 'spread' as ApplyScope, label: 'This Spread' },
                     ...(sectionCtx?.allowChapterTitlesApply

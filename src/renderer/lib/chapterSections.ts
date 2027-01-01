@@ -149,7 +149,53 @@ export function getSpreadPageIds(pages: BookPage[], pageId: string): Set<string>
 }
 
 /**
+ * Resolves all page IDs belonging to the given interior spread indices (`index >= 0`).
+ */
+export function getPageIdsForSelectedSpreads(
+  pages: BookPage[],
+  spreadIndices: readonly number[]
+): Set<string> {
+  const indexSet = new Set(spreadIndices.filter((idx) => Number.isInteger(idx) && idx >= 0));
+  if (indexSet.size === 0) return new Set();
+  const ids = new Set<string>();
+  for (const spread of buildSpreads(pages)) {
+    if (spread.kind === 'cover' || !indexSet.has(spread.index)) continue;
+    if (spread.leftPage) ids.add(spread.leftPage.id);
+    if (spread.rightPage) ids.add(spread.rightPage.id);
+  }
+  return ids;
+}
+
+/**
+ * Resolves all 2-page interior spread pairs (`leftPageId`, `rightPageId`) covered by an ApplyScope.
+ */
+export function getTwoPageSpreadPairsForScope(
+  pages: BookPage[],
+  leftPageId: string,
+  rightPageId: string,
+  scope: ApplyScope,
+  options?: { selectedSpreadIndices?: readonly number[] }
+): Array<{ leftPageId: string; rightPageId: string }> {
+  if (scope === 'page' || scope === 'spread') {
+    return [{ leftPageId, rightPageId }];
+  }
+  const matchedIds = getMatchingPageIdsForScope(pages, leftPageId, scope, {
+    bookOnlyBodyAndTarget: scope === 'book',
+    selectedSpreadIndices: options?.selectedSpreadIndices,
+  });
+  const pairs: Array<{ leftPageId: string; rightPageId: string }> = [];
+  for (const spread of buildSpreads(pages)) {
+    if (spread.kind !== 'spread' || !spread.leftPage || !spread.rightPage) continue;
+    if (matchedIds.has(spread.leftPage.id) || matchedIds.has(spread.rightPage.id)) {
+      pairs.push({ leftPageId: spread.leftPage.id, rightPageId: spread.rightPage.id });
+    }
+  }
+  return pairs.length > 0 ? pairs : [{ leftPageId, rightPageId }];
+}
+
+/**
  * Returns the exact set of page IDs targeted by an ApplyScope operation originating from `targetPageId`.
+ * - `'selected-spreads'`: all pages belonging to the user's multi-selected spreads (falls back to current spread).
  * - `'page'`: only `targetPageId`.
  * - `'spread'`: all pages on `targetPageId`'s spread.
  * - `'chapter-titles'`: every Chapter Title opener (`subsection`) across the book.
@@ -164,8 +210,15 @@ export function getMatchingPageIdsForScope(
   pages: BookPage[],
   targetPageId: string,
   scope: ApplyScope,
-  options?: { bookOnlyBodyAndTarget?: boolean }
+  options?: {
+    bookOnlyBodyAndTarget?: boolean;
+    selectedSpreadIndices?: readonly number[];
+  }
 ): Set<string> {
+  if (scope === 'selected-spreads') {
+    const selectedIds = getPageIdsForSelectedSpreads(pages, options?.selectedSpreadIndices ?? []);
+    return selectedIds.size > 0 ? selectedIds : getSpreadPageIds(pages, targetPageId);
+  }
   if (scope === 'page') {
     return new Set([targetPageId]);
   }

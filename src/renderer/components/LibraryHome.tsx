@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Plus,
@@ -22,12 +22,18 @@ import { getEffectiveBookTheme } from '../lib/themesAndTemplates';
 import { pickRandomTipIndex, STUDIO_TIPS } from '../lib/studioTips';
 import { SAMPLE_BOOK_IDS } from '../lib/showcaseSampleBooks';
 import {
+  readAllCoverSnapshots,
+  saveCoverSnapshotForBook,
+  type BookCoverSnapshot,
+} from '../lib/coverSnapshotCache';
+import {
   buildDevBooksList,
   DEV_BOOK_COUNT_OPTIONS,
   isDevMockBookId,
   useDevMode,
 } from '../lib/devMode';
 import type { CreationDialogTab } from '../uiTypes';
+import { MiniCoverPreview } from './MiniCoverPreview';
 import { VersionsModal } from './VersionsModal';
 import { AboutModal } from './AboutModal';
 
@@ -70,7 +76,43 @@ export const LibraryHome: React.FC = () => {
   const [tipIndex, setTipIndex] = useState<number>(() => pickRandomTipIndex());
   const [devMode] = useDevMode();
   const [devBookCount, setDevBookCount] = useState<number | null>(null);
+  const [coverSnapshots, setCoverSnapshots] = useState<Record<string, BookCoverSnapshot>>(
+    readAllCoverSnapshots
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Lazily hydrate true cover previews for any book whose snapshot is missing or stale
+  useEffect(() => {
+    let cancelled = false;
+    const cached = readAllCoverSnapshots();
+    setCoverSnapshots(cached);
+    const stale = books.filter((b) => {
+      if (isDevMockBookId(b.id)) return false;
+      const snap = cached[b.id];
+      return !snap || snap.updatedAt !== b.updatedAt;
+    });
+    if (stale.length === 0) return;
+
+    void (async () => {
+      for (const summary of stale) {
+        if (cancelled) return;
+        try {
+          const loaded = await lusterClient.loadBook(summary.id);
+          if (cancelled || !loaded) continue;
+          const snap = saveCoverSnapshotForBook(loaded);
+          if (!cancelled) {
+            setCoverSnapshots((prev) => ({ ...prev, [summary.id]: snap }));
+          }
+        } catch {
+          // Non-fatal: fallback card cover stays displayed
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [books]);
 
   const activeDevBookCount = devMode ? devBookCount : null;
   const displayedBooks = buildDevBooksList(books, activeDevBookCount);
@@ -370,48 +412,79 @@ export const LibraryHome: React.FC = () => {
                       </span>
                     )}
 
-                    <div
-                      className="relative h-full max-w-full rounded-r-md rounded-l-[2px] overflow-hidden book-spread-shadow transition-transform duration-200 group-hover:-translate-y-0.5 flex flex-col justify-between"
-                      style={{
-                        aspectRatio: `${format.trimWidthIn} / ${format.trimHeightIn}`,
-                        backgroundColor: theme.coverBg,
-                        color: theme.coverText,
-                      }}
-                    >
-                      {book.coverThumbnailSrc ? (
-                        <img
-                          src={book.coverThumbnailSrc}
-                          alt={`${book.title} cover artwork`}
-                          referrerPolicy="no-referrer"
-                          className="absolute inset-0 w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="absolute inset-0 opacity-20 paper-texture-linen" />
-                      )}
-                      {/* Spine crease highlight */}
-                      <div
-                        className="absolute inset-y-0 left-0 w-3 pointer-events-none"
-                        style={{
-                          background:
-                            'linear-gradient(to right, rgba(0,0,0,0.28), rgba(255,255,255,0.18) 38%, rgba(0,0,0,0.08) 65%, transparent)',
-                        }}
-                      />
-                      {/* Measured dark scrim for crisp cover title legibility */}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-black/10" />
-                      <div className="relative z-10 p-4 mt-auto">
-                        <p
-                          className="text-base font-semibold leading-tight text-white drop-shadow-xs truncate"
-                          style={{ fontFamily: theme.headingFont }}
+                    {(() => {
+                      const snap = coverSnapshots[book.id];
+                      if (snap) {
+                        const snapPhotoMap = new Map(snap.coverPhotos.map((p) => [p.id, p]));
+                        return (
+                          <div
+                            className="relative h-full max-w-full rounded-r-md rounded-l-[2px] overflow-hidden book-spread-shadow transition-transform duration-200 group-hover:-translate-y-0.5"
+                            style={{
+                              aspectRatio: `${format.trimWidthIn} / ${format.trimHeightIn}`,
+                              backgroundColor: theme.coverBg,
+                            }}
+                          >
+                            <MiniCoverPreview
+                              title={snap.title}
+                              subtitle={snap.subtitle}
+                              author={snap.author}
+                              formatId={snap.formatId}
+                              coverType={snap.coverType}
+                              pageCount={snap.pageCount}
+                              cover={snap.cover}
+                              theme={theme}
+                              photoMap={snapPhotoMap}
+                              showBindingCues
+                            />
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div
+                          className="relative h-full max-w-full rounded-r-md rounded-l-[2px] overflow-hidden book-spread-shadow transition-transform duration-200 group-hover:-translate-y-0.5 flex flex-col justify-between"
+                          style={{
+                            aspectRatio: `${format.trimWidthIn} / ${format.trimHeightIn}`,
+                            backgroundColor: theme.coverBg,
+                            color: theme.coverText,
+                          }}
                         >
-                          {book.title}
-                        </p>
-                        {book.subtitle && (
-                          <p className="text-[11px] text-stone-200/90 mt-0.5 truncate">
-                            {book.subtitle}
-                          </p>
-                        )}
-                      </div>
-                    </div>
+                          {book.coverThumbnailSrc ? (
+                            <img
+                              src={book.coverThumbnailSrc}
+                              alt={`${book.title} cover artwork`}
+                              referrerPolicy="no-referrer"
+                              className="absolute inset-0 w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="absolute inset-0 opacity-20 paper-texture-linen" />
+                          )}
+                          {/* Spine crease highlight */}
+                          <div
+                            className="absolute inset-y-0 left-0 w-3 pointer-events-none"
+                            style={{
+                              background:
+                                'linear-gradient(to right, rgba(0,0,0,0.28), rgba(255,255,255,0.18) 38%, rgba(0,0,0,0.08) 65%, transparent)',
+                            }}
+                          />
+                          {/* Measured dark scrim for crisp cover title legibility */}
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-black/10" />
+                          <div className="relative z-10 p-4 mt-auto">
+                            <p
+                              className="text-base font-semibold leading-tight text-white drop-shadow-xs truncate"
+                              style={{ fontFamily: theme.headingFont }}
+                            >
+                              {book.title}
+                            </p>
+                            {book.subtitle && (
+                              <p className="text-[11px] text-stone-200/90 mt-0.5 truncate">
+                                {book.subtitle}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </button>
 
                   {/* Card Details — Clean unboxed editorial metadata */}

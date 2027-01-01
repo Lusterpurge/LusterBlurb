@@ -71,7 +71,14 @@ import {
   instantiatePageTemplate,
   type SectionSmartTextContext,
 } from '../lib/templateRegistry';
-import { getMatchingPageIdsForScope } from '../lib/chapterSections';
+import {
+  getMatchingPageIdsForScope,
+  getTwoPageSpreadPairsForScope,
+} from '../lib/chapterSections';
+import {
+  removeCoverSnapshot,
+  saveCoverSnapshotForBook,
+} from '../lib/coverSnapshotCache';
 import {
   convertStudioCoverToElements,
   createDefaultCoverStudioConfig,
@@ -168,6 +175,8 @@ interface BookStudioState {
   setupTab: CreationDialogTab;
   creationDialogTab: CreationDialogTab | null;
   activeSpreadIndex: number; // -1 = Cover, 0..N = interior spreads
+  selectedSpreadIndices: number[]; // Sorted unique interior spread indices (>= 0) when multiple spreads are selected
+  selectionAnchorSpreadIndex: number | null;
   finalizingPreviewSpreadIndex: number | null; // Last previewed spread in Finalizing (resets on book close)
   activePageId: string | null;
   selectedElementId: string | null;
@@ -204,6 +213,9 @@ interface BookStudioState {
 
   // Navigation & Selection
   setActiveSpread: (spreadIndex: number, focusPageId?: string) => void;
+  selectSpreadRange: (targetSpreadIndex: number) => void;
+  toggleSpreadSelection: (targetSpreadIndex: number) => void;
+  clearSpreadSelection: () => void;
   setActivePage: (pageId: string, preferredTab?: 'page' | 'layout' | 'element' | 'theme') => void;
   selectElement: (pageId: string, elementId: string | null) => void;
   selectSpanned: (spannedId: string | null) => void;
@@ -308,7 +320,12 @@ interface BookStudioState {
   setTocAutoUpdate: (pageId: string, auto: boolean) => void;
   setAutoMirrorTemplates: (enabled: boolean) => void;
   applyTemplateToPage: (pageId: string, templateId: string, scope?: ApplyScope) => void;
-  applySpreadTemplate: (leftPageId: string, rightPageId: string, templateId: string) => void;
+  applySpreadTemplate: (
+    leftPageId: string,
+    rightPageId: string,
+    templateId: string,
+    scope?: ApplyScope
+  ) => void;
   applyCustomLayoutToPage: (pageId: string, layoutId: string) => void;
   saveCurrentPageAsCustomLayout: (pageId: string, name: string) => void;
   updatePageBackground: (pageId: string, patch: Partial<PageBackground>, scope?: ApplyScope) => void;
@@ -404,12 +421,19 @@ function commitBookMutation(
     lastHistoryMeta = res.meta;
   }
 
+  const pageOrderChanged =
+    previous.pages.length !== next.pages.length ||
+    previous.pages.some((p, idx) => next.pages[idx]?.id !== p.id);
+
   return {
     activeBook: next,
     past,
     future: skipHistory ? state.future : [],
     isDirty: skipHistory ? state.isDirty : true,
     saveStatus: skipHistory ? state.saveStatus : 'dirty',
+    ...(pageOrderChanged && state.selectedSpreadIndices.length > 0
+      ? { selectedSpreadIndices: [], selectionAnchorSpreadIndex: null }
+      : {}),
   };
 }
 
@@ -454,6 +478,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   setupTab: 'specs',
   creationDialogTab: null,
   activeSpreadIndex: 1,
+  selectedSpreadIndices: [],
+  selectionAnchorSpreadIndex: null,
   finalizingPreviewSpreadIndex: null,
   activePageId: null,
   selectedElementId: null,
@@ -584,6 +610,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       future: [],
       studioPhase: 'editing',
       activeSpreadIndex: targetSpread.index,
+      selectedSpreadIndices: [],
+      selectionAnchorSpreadIndex: null,
       finalizingPreviewSpreadIndex: null,
       activePageId: focusPage?.id ?? null,
       selectedElementId: null,
@@ -592,11 +620,14 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       zoomMode: 'fit',
       zoomPercent: 100,
     });
+    saveCoverSnapshotForBook(book);
   },
 
   closeToLibrary: async () => {
     if (get().isDirty) {
       await get().manualSave();
+    } else if (get().activeBook) {
+      saveCoverSnapshotForBook(get().activeBook!);
     }
     const books = await lusterClient.listBooks();
     lastHistoryMeta = { key: null, timestampMs: 0 };
@@ -611,6 +642,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       saveFlashVisible: false,
       recoveredFromBackup: null,
       pendingAutosaveRecovery: null,
+      selectedSpreadIndices: [],
+      selectionAnchorSpreadIndex: null,
       selectedElementId: null,
       selectedSpannedId: null,
       lightboxPhotoId: null,
@@ -669,6 +702,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
 
   deleteBook: async (bookId) => {
     await lusterClient.deleteBook(bookId);
+    removeCoverSnapshot(bookId);
     const books = await lusterClient.listBooks();
     set({ books });
   },
@@ -728,6 +762,8 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       get().activePageId;
     set((s) => ({
       activeSpreadIndex: target.index,
+      selectedSpreadIndices: [],
+      selectionAnchorSpreadIndex: target.index >= 0 ? target.index : null,
       activePageId: nextPageId,
       selectedElementId: null,
       selectedSpannedId: null,
@@ -740,6 +776,92 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     }));
   },
 
+  selectSpreadRange: (targetSpreadIndex) => {
+    const book = get().activeBook;
+    if (!book || targetSpreadIndex < 0) return;
+    const spreads = buildSpreads(book.pages).filter((sp) => sp.kind !== 'cover');
+    const target = spreads.find((sp) => sp.index === targetSpreadIndex);
+    if (!target) return;
+
+    const currentState = get();
+    const anchor =
+      currentState.selectionAnchorSpreadIndex !== null &&
+      currentState.selectionAnchorSpreadIndex >= 0
+        ? currentState.selectionAnchorSpreadIndex
+        : currentState.activeSpreadIndex >= 0
+        ? currentState.activeSpreadIndex
+        : targetSpreadIndex;
+
+    const lo = Math.min(anchor, targetSpreadIndex);
+    const hi = Math.max(anchor, targetSpreadIndex);
+    const range = spreads
+      .filter((sp) => sp.index >= lo && sp.index <= hi)
+      .map((sp) => sp.index);
+
+    const nextPageId =
+      target.leftPage?.id ?? target.rightPage?.id ?? currentState.activePageId;
+
+    set((s) => ({
+      activeSpreadIndex: target.index,
+      activePageId: nextPageId,
+      selectedSpreadIndices: range.length > 1 ? range : [],
+      selectionAnchorSpreadIndex: anchor,
+      selectedElementId: null,
+      selectedSpannedId: null,
+      inspectorTab: s.inspectorTab === 'element' ? 'page' : s.inspectorTab,
+    }));
+  },
+
+  toggleSpreadSelection: (targetSpreadIndex) => {
+    const book = get().activeBook;
+    if (!book || targetSpreadIndex < 0) return;
+    const spreads = buildSpreads(book.pages).filter((sp) => sp.kind !== 'cover');
+    const target = spreads.find((sp) => sp.index === targetSpreadIndex);
+    if (!target) return;
+
+    const currentState = get();
+    const validIndices = new Set(spreads.map((sp) => sp.index));
+    const nextSet = new Set<number>(
+      currentState.selectedSpreadIndices.filter((idx) => validIndices.has(idx))
+    );
+    if (nextSet.size === 0 && currentState.activeSpreadIndex >= 0 && validIndices.has(currentState.activeSpreadIndex)) {
+      nextSet.add(currentState.activeSpreadIndex);
+    }
+
+    if (nextSet.has(targetSpreadIndex)) {
+      if (nextSet.size > 1) {
+        nextSet.delete(targetSpreadIndex);
+      }
+    } else {
+      nextSet.add(targetSpreadIndex);
+    }
+
+    const sorted = Array.from(nextSet).sort((a, b) => a - b);
+    const focusSpreadIndex = nextSet.has(targetSpreadIndex)
+      ? targetSpreadIndex
+      : sorted[sorted.length - 1] ?? targetSpreadIndex;
+    const focusSpread = spreads.find((sp) => sp.index === focusSpreadIndex) ?? target;
+    const nextPageId =
+      focusSpread.leftPage?.id ?? focusSpread.rightPage?.id ?? currentState.activePageId;
+
+    set((s) => ({
+      activeSpreadIndex: focusSpread.index,
+      activePageId: nextPageId,
+      selectedSpreadIndices: sorted.length > 1 ? sorted : [],
+      selectionAnchorSpreadIndex: focusSpread.index,
+      selectedElementId: null,
+      selectedSpannedId: null,
+      inspectorTab: s.inspectorTab === 'element' ? 'page' : s.inspectorTab,
+    }));
+  },
+
+  clearSpreadSelection: () => {
+    set((s) => ({
+      selectedSpreadIndices: [],
+      selectionAnchorSpreadIndex: s.activeSpreadIndex >= 0 ? s.activeSpreadIndex : null,
+    }));
+  },
+
   setActivePage: (pageId, preferredTab) => {
     const book = get().activeBook;
     if (!book) return;
@@ -747,6 +869,12 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     set((s) => ({
       activeSpreadIndex: spreadIndex,
       activePageId: pageId,
+      ...(spreadIndex !== s.activeSpreadIndex
+        ? {
+            selectedSpreadIndices: [],
+            selectionAnchorSpreadIndex: spreadIndex >= 0 ? spreadIndex : null,
+          }
+        : {}),
       selectedElementId: null,
       selectedSpannedId: null,
       inspectorTab:
@@ -1653,11 +1781,14 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     set((s) =>
       commitBookMutation(s, (book) => {
         const nextTheme = BOOK_THEMES[themeId];
-        const matchedIds = pageId
-          ? getMatchingPageIdsForScope(book.pages, pageId, scope)
-          : scope === 'book'
-          ? new Set(book.pages.map((p) => p.id))
-          : new Set<string>();
+        const matchedIds =
+          scope === 'book'
+            ? new Set(book.pages.map((p) => p.id))
+            : pageId || scope === 'selected-spreads'
+            ? getMatchingPageIdsForScope(book.pages, pageId ?? book.pages[0]?.id ?? '', scope, {
+                selectedSpreadIndices: s.selectedSpreadIndices,
+              })
+            : new Set<string>();
         return {
           ...book,
           themeId: scope === 'book' ? themeId : book.themeId,
@@ -1916,6 +2047,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
     const current = get().activeBook;
     if (!current) return;
     const saved = await lusterClient.saveBook(current, true);
+    saveCoverSnapshotForBook(saved);
     const books = await lusterClient.listBooks();
     lusterClient.setWindowDirtyState(false, saved.id, saved.title);
     if (saveFlashTimer) clearTimeout(saveFlashTimer);
@@ -2637,6 +2769,7 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         const mirrorElements = book.autoMirrorTemplates !== false;
         const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope, {
           bookOnlyBodyAndTarget: true,
+          selectedSpreadIndices: s.selectedSpreadIndices,
         });
         return {
           ...book,
@@ -2730,25 +2863,36 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       })
     ),
 
-  applySpreadTemplate: (leftPageId, rightPageId, templateId) =>
+  applySpreadTemplate: (leftPageId, rightPageId, templateId, scope = 'spread') =>
     set((s) => {
       const patch = commitBookMutation(s, (book) => {
         const def = getTemplateDefinitionById(templateId);
         if (!def || def.scope !== 'spread') return book;
-        const leftPage = book.pages.find((p) => p.id === leftPageId);
-        const rightPage = book.pages.find((p) => p.id === rightPageId);
-        if (!leftPage || !rightPage || leftPage.locked || rightPage.locked) return book;
         const format = BLURB_FORMATS[book.formatId];
         const theme = getEffectiveBookTheme(book);
-        return applySpreadTemplateDefinition(
-          book,
+        const pairs = getTwoPageSpreadPairsForScope(
+          book.pages,
           leftPageId,
           rightPageId,
-          def,
-          format.trimWidthIn,
-          format.trimHeightIn,
-          theme
+          scope,
+          { selectedSpreadIndices: s.selectedSpreadIndices }
         );
+        let nextBook = book;
+        for (const pair of pairs) {
+          const leftPage = nextBook.pages.find((p) => p.id === pair.leftPageId);
+          const rightPage = nextBook.pages.find((p) => p.id === pair.rightPageId);
+          if (!leftPage || !rightPage || leftPage.locked || rightPage.locked) continue;
+          nextBook = applySpreadTemplateDefinition(
+            nextBook,
+            pair.leftPageId,
+            pair.rightPageId,
+            def,
+            format.trimWidthIn,
+            format.trimHeightIn,
+            theme
+          );
+        }
+        return nextBook;
       });
       return {
         ...patch,
@@ -2856,7 +3000,9 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   updatePageBackground: (pageId, patch, scope = 'page') =>
     set((s) =>
       commitBookMutation(s, (book) => {
-        const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope);
+        const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope, {
+          selectedSpreadIndices: s.selectedSpreadIndices,
+        });
         return {
           ...book,
           pages: book.pages.map((p) =>
@@ -2869,7 +3015,9 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   updatePageNumberSettings: (pageId, patch, scope = 'page') =>
     set((s) =>
       commitBookMutation(s, (book) => {
-        const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope);
+        const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope, {
+          selectedSpreadIndices: s.selectedSpreadIndices,
+        });
         return {
           ...book,
           pages: book.pages.map((p) =>
@@ -2882,7 +3030,9 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   updatePageStrips: (pageId, patch, scope = 'page') =>
     set((s) =>
       commitBookMutation(s, (book) => {
-        const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope);
+        const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope, {
+          selectedSpreadIndices: s.selectedSpreadIndices,
+        });
         return {
           ...book,
           pages: book.pages.map((p) =>
@@ -2897,7 +3047,9 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       commitBookMutation(s, (book) => {
         const targetIdx = book.pages.findIndex((p) => p.id === pageId);
         const targetSide = targetIdx >= 0 ? getPageSide(targetIdx) : 'right';
-        const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope);
+        const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope, {
+          selectedSpreadIndices: s.selectedSpreadIndices,
+        });
         const clonedSlots: PageMarginSlots = JSON.parse(JSON.stringify(marginSlots));
         const oppositeSlots: PageMarginSlots = mirrorMarginSlots(clonedSlots) ?? {};
         return {
@@ -2917,7 +3069,9 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   applyElementStyleToScope: (pageId, elementId, elementType, patch, scope) =>
     set((s) =>
       commitBookMutation(s, (book) => {
-        const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope);
+        const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope, {
+          selectedSpreadIndices: s.selectedSpreadIndices,
+        });
         const photoStylePatch =
           elementType === 'photo'
             ? (patch as Partial<
@@ -2960,7 +3114,9 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       commitBookMutation(s, (book) => {
         const targetSpan = book.spannedPhotos.find((sp) => sp.id === spannedId);
         if (!targetSpan) return book;
-        const matchedIds = getMatchingPageIdsForScope(book.pages, targetSpan.leftPageId, scope);
+        const matchedIds = getMatchingPageIdsForScope(book.pages, targetSpan.leftPageId, scope, {
+          selectedSpreadIndices: s.selectedSpreadIndices,
+        });
         return {
           ...book,
           spannedPhotos: book.spannedPhotos.map((sp) => {
@@ -3032,7 +3188,9 @@ export const useBookStore = create<BookStudioState>((set, get) => {
   setFrameLockScope: (pageId, locked, scope) =>
     set((s) =>
       commitBookMutation(s, (book) => {
-        const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope);
+        const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope, {
+          selectedSpreadIndices: s.selectedSpreadIndices,
+        });
         return {
           ...book,
           // Clear legacy global lockAllFrames so per-page/section unlocking always works cleanly
@@ -3053,7 +3211,9 @@ export const useBookStore = create<BookStudioState>((set, get) => {
         const targetEl = targetPage?.elements.find((e) => e.id === elementId);
         if (!targetEl) return book;
         const targetType = targetEl.type;
-        const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope);
+        const matchedIds = getMatchingPageIdsForScope(book.pages, pageId, scope, {
+          selectedSpreadIndices: s.selectedSpreadIndices,
+        });
         return {
           ...book,
           // Clear legacy global type lock for this type so partial unlocks always work cleanly
@@ -3094,7 +3254,9 @@ export const useBookStore = create<BookStudioState>((set, get) => {
       commitBookMutation(s, (book) => {
         const targetSpan = book.spannedPhotos.find((sp) => sp.id === spannedId);
         if (!targetSpan) return book;
-        const matchedIds = getMatchingPageIdsForScope(book.pages, targetSpan.leftPageId, scope);
+        const matchedIds = getMatchingPageIdsForScope(book.pages, targetSpan.leftPageId, scope, {
+          selectedSpreadIndices: s.selectedSpreadIndices,
+        });
         return {
           ...book,
           locks: book.locks ? { ...book.locks, lockAllPhotos: false } : undefined,

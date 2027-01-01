@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import type { BookPage, SectionType } from '../uiTypes';
 import {
   getMatchingPageIdsForScope,
+  getPageIdsForSelectedSpreads,
   getSpreadPageIds,
+  getTwoPageSpreadPairsForScope,
   isSinglePageSection,
   resolvePageSectionContext,
   resolvePageSectionContextMap,
@@ -129,4 +131,29 @@ test('getMatchingPageIdsForScope resolves page, spread, chapter-titles, cascadin
   // Direct single-page context helper matches full map
   const ctx = resolvePageSectionContext(pages, 'p3');
   assert.equal(ctx?.chapterTitle, 'Kyoto');
+
+  // Selected spreads scope: spread 0 = [p1], spread 1 = [p2, p3], spread 2 = [p4, p5], spread 3 = [p6]
+  assert.deepEqual(
+    [...getMatchingPageIdsForScope(pages, 'p2', 'selected-spreads', { selectedSpreadIndices: [1, 2] })],
+    ['p2', 'p3', 'p4', 'p5']
+  );
+  // Cover index (-1) is ignored; empty selection falls back to target page's spread
+  assert.deepEqual(
+    [...getMatchingPageIdsForScope(pages, 'p2', 'selected-spreads', { selectedSpreadIndices: [-1] })],
+    ['p2', 'p3']
+  );
+  assert.deepEqual(
+    [...getPageIdsForSelectedSpreads(pages, [0, 2])],
+    ['p1', 'p4', 'p5']
+  );
+  // 2-page spread pairs skip single cover-adjacent spreads (0 and 3)
+  assert.deepEqual(
+    getTwoPageSpreadPairsForScope(pages, 'p2', 'p3', 'selected-spreads', {
+      selectedSpreadIndices: [0, 1, 2, 3],
+    }),
+    [
+      { leftPageId: 'p2', rightPageId: 'p3' },
+      { leftPageId: 'p4', rightPageId: 'p5' },
+    ]
+  );
 });

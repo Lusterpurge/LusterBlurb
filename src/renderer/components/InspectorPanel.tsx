@@ -100,6 +100,8 @@ interface ApplyToAllButtonProps {
   sectionName: string;
   allowSectionApply?: boolean;
   allowChapterTitlesApply?: boolean;
+  selectedSpreadCount?: number;
+  hideSinglePage?: boolean;
   onApply: (scope: ApplyScope) => void;
 }
 
@@ -109,20 +111,27 @@ const ApplyToAllButton: React.FC<ApplyToAllButtonProps> = ({
   sectionName,
   allowSectionApply = true,
   allowChapterTitlesApply = false,
+  selectedSpreadCount = 0,
+  hideSinglePage = false,
   onApply,
 }) => {
   const [open, setOpen] = useState(false);
   const [appliedLabel, setAppliedLabel] = useState<string | null>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const btnRef = useRef<HTMLButtonElement>(null);
+  const hasSelectedSpreads = selectedSpreadCount > 1;
 
   const toggleMenu = () => {
     if (!open && btnRef.current) {
       const rect = btnRef.current.getBoundingClientRect();
       const menuW = 264;
       const itemCount =
-        3 + (allowSectionApply ? 1 : 0) + (allowChapterTitlesApply ? 1 : 0);
-      const menuH = itemCount * 32 + 12;
+        (hasSelectedSpreads ? 1 : 0) +
+        (hideSinglePage ? 0 : 1) +
+        2 +
+        (allowSectionApply ? 1 : 0) +
+        (allowChapterTitlesApply ? 1 : 0);
+      const menuH = itemCount * 32 + 16;
       const spaceBelow = window.innerHeight - rect.bottom;
       const top =
         spaceBelow < menuH + 12
@@ -161,21 +170,38 @@ const ApplyToAllButton: React.FC<ApplyToAllButtonProps> = ({
             style={{ top: menuPos.top, left: menuPos.left, width: 264 }}
             className="fixed bg-white rounded-lg border border-stone-200 shadow-xl py-1 z-50"
           >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => handleChoose('page', `This ${singular}`)}
-              className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
-            >
-              Apply to just this {singular}
-            </button>
+            {hasSelectedSpreads && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="apply-scope-selected-spreads"
+                onClick={() =>
+                  handleChoose('selected-spreads', `${selectedSpreadCount} selected spreads`)
+                }
+                className="w-full text-left px-3 py-1.5 text-[11px] font-semibold text-amber-950 bg-amber-50/80 hover:bg-amber-100 border-b border-amber-200/80 cursor-pointer"
+              >
+                Apply to selected spreads ({selectedSpreadCount})
+              </button>
+            )}
+            {!hideSinglePage && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => handleChoose('page', `This ${singular}`)}
+                className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+              >
+                Apply to just this {singular}
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
               onClick={() => handleChoose('spread', 'This spread')}
               className="w-full text-left px-3 py-1.5 text-[11px] text-stone-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
             >
-              Apply to all {plural} in this spread
+              {plural === 'spreads'
+                ? 'Apply to this spread'
+                : `Apply to all ${plural} in this spread`}
             </button>
             {allowChapterTitlesApply && (
               <button
@@ -223,6 +249,7 @@ interface ScopedLockButtonProps {
   sectionName: string;
   allowSectionApply?: boolean;
   allowChapterTitlesApply?: boolean;
+  selectedSpreadCount?: number;
   onApplyLock: (nextLocked: boolean, scope: ApplyScope) => void;
 }
 
@@ -235,20 +262,25 @@ const ScopedLockButton: React.FC<ScopedLockButtonProps> = ({
   sectionName,
   allowSectionApply = true,
   allowChapterTitlesApply = false,
+  selectedSpreadCount = 0,
   onApplyLock,
 }) => {
   const [open, setOpen] = useState(false);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const btnRef = useRef<HTMLButtonElement>(null);
   const verb = isLocked ? 'Unlock' : 'Lock';
+  const hasSelectedSpreads = selectedSpreadCount > 1;
 
   const toggleMenu = () => {
     if (!open && btnRef.current) {
       const rect = btnRef.current.getBoundingClientRect();
       const menuW = 260;
       const itemCount =
-        3 + (allowSectionApply ? 1 : 0) + (allowChapterTitlesApply ? 1 : 0);
-      const menuH = itemCount * 32 + 32;
+        (hasSelectedSpreads ? 1 : 0) +
+        3 +
+        (allowSectionApply ? 1 : 0) +
+        (allowChapterTitlesApply ? 1 : 0);
+      const menuH = itemCount * 32 + 36;
       const spaceBelow = window.innerHeight - rect.bottom;
       const top =
         spaceBelow < menuH + 12
@@ -293,6 +325,17 @@ const ScopedLockButton: React.FC<ScopedLockButtonProps> = ({
             <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
               {verb} Scope
             </div>
+            {hasSelectedSpreads && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="lock-scope-selected-spreads"
+                onClick={() => handleChoose('selected-spreads')}
+                className="w-full text-left px-3 py-1.5 text-[11px] font-semibold text-amber-950 bg-amber-50/80 hover:bg-amber-100 border-b border-amber-200/80 cursor-pointer"
+              >
+                {verb} selected spreads ({selectedSpreadCount})
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
@@ -351,6 +394,8 @@ interface InspectorPanelProps {
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElements }) => {
   const activeBook = useBookStore((s) => s.activeBook);
   const activeSpreadIndex = useBookStore((s) => s.activeSpreadIndex);
+  const selectedSpreadIndices = useBookStore((s) => s.selectedSpreadIndices);
+  const selectedSpreadCount = selectedSpreadIndices.length;
   const activePageId = useBookStore((s) => s.activePageId);
   const selectedElementId = useBookStore((s) => s.selectedElementId);
   const selectedSpannedId = useBookStore((s) => s.selectedSpannedId);
@@ -387,6 +432,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
   const applyMarginSlotsToScope = useBookStore((s) => s.applyMarginSlotsToScope);
   const applyElementStyleToScope = useBookStore((s) => s.applyElementStyleToScope);
   const applySpannedStyleToScope = useBookStore((s) => s.applySpannedStyleToScope);
+  const setFrameLockScope = useBookStore((s) => s.setFrameLockScope);
   const setElementLockScope = useBookStore((s) => s.setElementLockScope);
   const setSpannedLockScope = useBookStore((s) => s.setSpannedLockScope);
   const updateElement = useBookStore((s) => s.updateElement);
@@ -1156,11 +1202,41 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     sectionName={activeSectionName}
                     allowSectionApply={activeAllowSectionApply}
                     allowChapterTitlesApply={activeAllowChapterTitlesApply}
+                    selectedSpreadCount={selectedSpreadCount}
                     onApply={(scope) =>
                       applyTemplateToPage(activePage.id, activePage.templateId, scope)
                     }
                   />
                 )}
+
+                {layoutScope === 'spread' && canUseSpread && currentSpread?.leftPage && currentSpread?.rightPage && (() => {
+                  const spreadTplId =
+                    currentSpread.leftPage.templateId === currentSpread.rightPage.templateId
+                      ? currentSpread.leftPage.templateId
+                      : null;
+                  const isSpreadTemplateActive =
+                    spreadTplId !== null && templatesToShow.some((t) => t.id === spreadTplId);
+                  if (!isSpreadTemplateActive || !spreadTplId) return null;
+                  return (
+                    <ApplyToAllButton
+                      singular="spread"
+                      plural="spreads"
+                      sectionName={activeSectionName}
+                      allowSectionApply={activeAllowSectionApply}
+                      allowChapterTitlesApply={false}
+                      selectedSpreadCount={selectedSpreadCount}
+                      hideSinglePage
+                      onApply={(scope) =>
+                        applySpreadTemplate(
+                          currentSpread.leftPage!.id,
+                          currentSpread.rightPage!.id,
+                          spreadTplId,
+                          scope
+                        )
+                      }
+                    />
+                  );
+                })()}
 
                 {/* Greyed-out Save Layout to Template (Deferred) */}
                 <div className="pt-2 border-t border-stone-200">
@@ -1417,12 +1493,30 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                 {/* Page Header */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-stone-900">
-                      Page {pageNumber} Settings
-                    </h3>
-                    <span className="text-[11px] font-mono-tabular text-stone-500">
-                      {pageNumber && pageNumber % 2 === 0 ? 'Left Page' : 'Right Page'}
-                    </span>
+                    <div>
+                      <h3 className="text-sm font-semibold text-stone-900">
+                        Page {pageNumber} Settings
+                      </h3>
+                      <span className="text-[11px] font-mono-tabular text-stone-500">
+                        {pageNumber && pageNumber % 2 === 0 ? 'Left Page' : 'Right Page'}
+                      </span>
+                    </div>
+                    <ScopedLockButton
+                      isLocked={Boolean(
+                        activePage.framesLocked || activePage.locked || activeBook.locks?.lockAllFrames
+                      )}
+                      labelLocked="Unlock…"
+                      labelUnlocked="Lock…"
+                      singular="page"
+                      plural="pages"
+                      sectionName={activeSectionName}
+                      allowSectionApply={activeAllowSectionApply}
+                      allowChapterTitlesApply={activeAllowChapterTitlesApply}
+                      selectedSpreadCount={selectedSpreadCount}
+                      onApplyLock={(nextLocked, scope) =>
+                        setFrameLockScope(activePage.id, nextLocked, scope)
+                      }
+                    />
                   </div>
 
                   {/* Section Type */}
@@ -1675,6 +1769,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     sectionName={activeSectionName}
                     allowSectionApply={activeAllowSectionApply}
                     allowChapterTitlesApply={activeAllowChapterTitlesApply}
+                    selectedSpreadCount={selectedSpreadCount}
                     onApply={(scope) =>
                       updatePageBackground(activePage.id, { ...activePage.background }, scope)
                     }
@@ -1769,6 +1864,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
                     sectionName={activeSectionName}
                     allowSectionApply={activeAllowSectionApply}
                     allowChapterTitlesApply={activeAllowChapterTitlesApply}
+                    selectedSpreadCount={selectedSpreadCount}
                     onApply={(scope) => {
                       updatePageNumberSettings(activePage.id, { ...activePage.pageNumber }, scope);
                       updatePageStrips(activePage.id, { ...activePage.strips }, scope);
@@ -3181,6 +3277,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({ onOpenMarginElem
               sectionName={activeSectionName}
               allowSectionApply={activeAllowSectionApply}
               allowChapterTitlesApply={activeAllowChapterTitlesApply}
+              selectedSpreadCount={selectedSpreadCount}
               onApply={(scope) =>
                 switchTheme(selectedThemeId, scope, activePage?.id)
               }

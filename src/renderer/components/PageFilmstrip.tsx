@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
-  BookOpen,
   Copy,
   Trash2,
   MoreVertical,
   LayoutGrid,
   ArrowLeftRight,
+  Check,
+  X,
 } from 'lucide-react';
 import type { BookPage, PhotoAsset } from '../uiTypes';
 import { BLURB_FORMATS, buildSpreads } from '../lib/blurbSpecs';
@@ -16,6 +17,8 @@ import { getEffectiveBookTheme } from '../lib/themesAndTemplates';
 import { useDevLayoutPrefs } from '../lib/devLayoutPrefs';
 import { useDevMode } from '../lib/devMode';
 import { useBookStore } from '../store/bookStore';
+import { MiniPagePreview, MiniSpannedPhotosOverlay } from './MiniPagePreview';
+import { MiniCoverPreview } from './MiniCoverPreview';
 
 const SPREAD_OVERSCAN = 10; // Generous overscan left & right so scrolling across 200+ pages stays smooth
 const FILMSTRIP_SIZE_STORAGE_KEY = 'booksmith.filmstripSizePreset.v1';
@@ -57,8 +60,12 @@ interface DraggedFilmstripPage {
 export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePages }) => {
   const activeBook = useBookStore((s) => s.activeBook);
   const activeSpreadIndex = useBookStore((s) => s.activeSpreadIndex);
+  const selectedSpreadIndices = useBookStore((s) => s.selectedSpreadIndices);
   const activePageId = useBookStore((s) => s.activePageId);
   const setActiveSpread = useBookStore((s) => s.setActiveSpread);
+  const selectSpreadRange = useBookStore((s) => s.selectSpreadRange);
+  const toggleSpreadSelection = useBookStore((s) => s.toggleSpreadSelection);
+  const clearSpreadSelection = useBookStore((s) => s.clearSpreadSelection);
   const addPage = useBookStore((s) => s.addPage);
   const addSpread = useBookStore((s) => s.addSpread);
   const duplicatePage = useBookStore((s) => s.duplicatePage);
@@ -275,10 +282,6 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
         style={{
           width: thumbW,
           height: thumbH,
-          backgroundColor:
-            page.background.mode === 'solid' || page.background.mode === 'texture'
-              ? page.background.color || theme.pageBg
-              : theme.pageBg,
         }}
         className={`relative overflow-hidden border transition-all ${
           isDropOver
@@ -288,42 +291,26 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
           isDraggable ? 'cursor-grab active:cursor-grabbing' : ''
         }`}
       >
-        {page.elements.map((el) => {
-          const style: React.CSSProperties = {
-            left: `${(el.rect.x / format.trimWidthIn) * 100}%`,
-            top: `${(el.rect.y / format.trimHeightIn) * 100}%`,
-            width: `${(el.rect.width / format.trimWidthIn) * 100}%`,
-            height: `${(el.rect.height / format.trimHeightIn) * 100}%`,
-          };
-          if (el.type === 'photo') {
-            const asset = el.photoId ? photoMap.get(el.photoId) : null;
-            return (
-              <div key={el.id} style={style} className="absolute overflow-hidden bg-stone-200 pointer-events-none">
-                {asset && (
-                  <img
-                    src={asset.thumbnailSrc}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    referrerPolicy="no-referrer"
-                    draggable={false}
-                    className="w-full h-full object-cover"
-                  />
-                )}
-              </div>
-            );
-          }
-          return (
-            <div
-              key={el.id}
-              style={style}
-              className="absolute bg-stone-400/35 rounded-[1px] pointer-events-none"
-            />
-          );
-        })}
+        <MiniPagePreview
+          page={page}
+          side={dragProps?.side ?? 'right'}
+          pageNumber={dragProps?.pageNumber ?? null}
+          trimWidthIn={format.trimWidthIn}
+          trimHeightIn={format.trimHeightIn}
+          safeMarginIn={format.safeMarginIn}
+          theme={theme}
+          photoMap={photoMap}
+          defaultMarginSlots={activeBook.defaultMarginSlots}
+          bookTitle={activeBook.title}
+          bookSubtitle={activeBook.subtitle}
+          bookAuthor={activeBook.author}
+          sectionDisplayLabel={sectionContextsById.get(page.id)?.displayLabel}
+          widthPx={thumbW}
+          heightPx={thumbH}
+        />
 
         {isDropOver && (
-          <div className="absolute inset-0 bg-amber-500/20 flex items-center justify-center pointer-events-none">
+          <div className="absolute inset-0 bg-amber-500/20 flex items-center justify-center pointer-events-none z-30">
             <span className="p-1 rounded-full bg-amber-700 text-white shadow-xs">
               <ArrowLeftRight className="w-3 h-3" />
             </span>
@@ -335,12 +322,37 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
 
   const navHeightClass =
     thumbH <= 52 ? 'h-32' : thumbH <= 76 ? 'h-36' : 'h-44';
+  const selectedSpreadSet = new Set(selectedSpreadIndices);
+  const hasMultiSpreadSelection = selectedSpreadIndices.length > 1;
 
   return (
     <nav
       aria-label="Page Filmstrip"
-      className={`${navHeightClass} shrink-0 bg-white border-t border-stone-200 px-4 flex items-center gap-3 relative`}
+      className={`${navHeightClass} shrink-0 bg-white border-t border-stone-200 px-4 flex items-center gap-3 relative select-none`}
     >
+      {hasMultiSpreadSelection && (
+        <div
+          data-testid="filmstrip-multi-select-banner"
+          className="absolute -top-7 left-4 z-30 inline-flex items-center gap-2 px-2.5 py-1 rounded-t-lg border border-b-0 border-amber-300 bg-amber-50 text-[11px] font-medium text-amber-950 shadow-xs"
+        >
+          <span>
+            <strong>{selectedSpreadIndices.length}</strong> spreads selected
+            <span className="text-amber-800/80 ml-1">
+              — use Apply to all… in Page, Layout, or Theme
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={clearSpreadSelection}
+            title="Clear multi-spread selection"
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white border border-amber-300 hover:bg-amber-100 text-[10px] font-semibold text-amber-900 cursor-pointer"
+          >
+            <X className="w-2.5 h-2.5" />
+            Clear
+          </button>
+        </div>
+      )}
+
       <div
         ref={stripRef}
         onScroll={(e) => {
@@ -354,9 +366,7 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
 
         {visibleSpreads.map((spread) => {
           const isActive = spread.index === activeSpreadIndex;
-          const coverPhoto = activeBook.cover.frontPhotoId
-            ? photoMap.get(activeBook.cover.frontPhotoId)
-            : null;
+          const isMultiSelected = hasMultiSpreadSelection && selectedSpreadSet.has(spread.index);
 
           if (spread.kind === 'cover') {
             return (
@@ -372,24 +382,25 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
               >
                 <div
                   style={{
-                    width: thumbW + 10,
+                    width: thumbW,
                     height: thumbH,
-                    backgroundColor: activeBook.cover.backgroundColor || theme.coverBg,
                   }}
-                  className="relative rounded-xs overflow-hidden shadow-xs border border-stone-400/50 flex items-center justify-center"
+                  className="relative rounded-r-[3px] rounded-l-[1px] overflow-hidden shadow-xs border border-stone-400/50"
                 >
-                  {coverPhoto ? (
-                    <img
-                      src={coverPhoto.thumbnailSrc}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <BookOpen className="w-4 h-4 text-white/70" />
-                  )}
+                  <MiniCoverPreview
+                    title={activeBook.title}
+                    subtitle={activeBook.subtitle}
+                    author={activeBook.author}
+                    formatId={activeBook.formatId}
+                    coverType={activeBook.coverType}
+                    pageCount={activeBook.pages.length}
+                    cover={activeBook.cover}
+                    theme={theme}
+                    photoMap={photoMap}
+                    widthPx={thumbW}
+                    heightPx={thumbH}
+                    showBindingCues
+                  />
                 </div>
                 <span className="text-[11px] font-semibold text-stone-800 whitespace-nowrap">
                   Cover
@@ -421,15 +432,12 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
 
           const spannedOnThisSpread =
             spread.kind === 'spread' && spread.leftPage && spread.rightPage
-              ? activeBook.spannedPhotos.find(
+              ? activeBook.spannedPhotos.filter(
                   (sp) =>
                     sp.leftPageId === spread.leftPage!.id &&
                     sp.rightPageId === spread.rightPage!.id
                 )
-              : null;
-          const spannedPhoto = spannedOnThisSpread?.photoId
-            ? photoMap.get(spannedOnThisSpread.photoId)
-            : null;
+              : [];
 
           const isTwoPageSpread =
             spread.kind === 'spread' && Boolean(spread.leftPage) && Boolean(spread.rightPage);
@@ -440,20 +448,50 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
               role="button"
               tabIndex={0}
               aria-label={`Select spread ${label}`}
+              aria-pressed={isActive || isMultiSelected}
               data-testid={`filmstrip-spread-${spread.index}`}
-              onClick={() => setActiveSpread(spread.index)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+              title="Click to open · Shift+Click to select a range · Cmd/Ctrl+Click to toggle selection"
+              onClick={(e) => {
+                if (e.shiftKey) {
                   e.preventDefault();
+                  selectSpreadRange(spread.index);
+                } else if (e.metaKey || e.ctrlKey) {
+                  e.preventDefault();
+                  toggleSpreadSelection(spread.index);
+                } else {
                   setActiveSpread(spread.index);
                 }
               }}
-              className={`shrink-0 flex flex-col items-center gap-1 p-1.5 rounded-lg transition-colors cursor-pointer ${
-                isActive
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  if (e.shiftKey) {
+                    selectSpreadRange(spread.index);
+                  } else if (e.metaKey || e.ctrlKey) {
+                    toggleSpreadSelection(spread.index);
+                  } else {
+                    setActiveSpread(spread.index);
+                  }
+                }
+              }}
+              className={`relative shrink-0 flex flex-col items-center gap-1 p-1.5 rounded-lg transition-colors cursor-pointer ${
+                isMultiSelected
+                  ? isActive
+                    ? 'bg-amber-100/90 ring-2 ring-amber-600'
+                    : 'bg-amber-50/95 ring-2 ring-amber-500/80'
+                  : isActive
                   ? 'bg-amber-50 ring-2 ring-amber-600'
                   : 'hover:bg-stone-100'
               }`}
             >
+              {isMultiSelected && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-1 -right-1 z-30 w-4 h-4 rounded-full bg-amber-600 text-white flex items-center justify-center shadow-xs"
+                >
+                  <Check className="w-2.5 h-2.5 stroke-[3]" />
+                </span>
+              )}
               <div className="relative flex shadow-xs rounded-[2px] overflow-hidden">
                 {renderMiniPage(
                   spread.leftPage,
@@ -489,15 +527,15 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
                       }
                     : undefined
                 )}
-                {spannedPhoto && (
-                  <img
-                    src={spannedPhoto.thumbnailSrc}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    referrerPolicy="no-referrer"
-                    draggable={false}
-                    className="absolute inset-0 w-full h-full object-cover opacity-95 pointer-events-none"
+                {spannedOnThisSpread.length > 0 && (
+                  <MiniSpannedPhotosOverlay
+                    spannedPhotos={spannedOnThisSpread}
+                    trimWidthIn={format.trimWidthIn}
+                    trimHeightIn={format.trimHeightIn}
+                    spreadWidthPx={thumbW * 2}
+                    spreadHeightPx={thumbH}
+                    theme={theme}
+                    photoMap={photoMap}
                   />
                 )}
               </div>

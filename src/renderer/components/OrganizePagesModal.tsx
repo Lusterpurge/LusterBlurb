@@ -6,6 +6,7 @@ import { resolvePageSectionContextMap } from '../lib/chapterSections';
 import { computeDeletePlan } from '../lib/pageDeletion';
 import { getEffectiveBookTheme } from '../lib/themesAndTemplates';
 import { useBookStore } from '../store/bookStore';
+import { MiniPagePreview } from './MiniPagePreview';
 
 interface OrganizePagesModalProps {
   onClose: () => void;
@@ -73,11 +74,6 @@ export const OrganizePagesModal: React.FC<OrganizePagesModalProps> = ({ onClose 
     const index = pageIndexById.get(page.id) ?? -1;
     const isDropTarget = overIndex === index && dragState !== null && dragState.index !== index;
     const isDragging = dragState?.index === index;
-    const firstPhotoEl = page.elements.find((e) => e.type === 'photo' && e.photoId);
-    const thumbAsset =
-      firstPhotoEl?.type === 'photo' && firstPhotoEl.photoId
-        ? photoMap.get(firstPhotoEl.photoId)
-        : null;
     const ctx = sectionContexts.get(page.id);
     const sectionLabel = ctx?.displayLabel ?? SECTION_LABELS[page.section];
 
@@ -134,37 +130,34 @@ export const OrganizePagesModal: React.FC<OrganizePagesModalProps> = ({ onClose 
           </span>
         </div>
 
-        {/* Mini Preview */}
+        {/* High-Fidelity Mini Page Preview */}
         <button
           type="button"
           onClick={() => {
             setActivePage(page.id);
             onClose();
           }}
+          aria-label={`Open Page ${index + 1}`}
           style={{
             aspectRatio: `${format.trimWidthIn} / ${format.trimHeightIn}`,
-            backgroundColor:
-              page.background.mode === 'solid' || page.background.mode === 'texture'
-                ? page.background.color || theme.pageBg
-                : theme.pageBg,
           }}
           className="w-full rounded border border-stone-200 overflow-hidden relative flex items-center justify-center cursor-pointer"
         >
-          {thumbAsset ? (
-            <img
-              src={thumbAsset.thumbnailSrc}
-              alt={`Page ${index + 1} preview`}
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              draggable={false}
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            <span className="px-1.5 text-[10px] text-stone-500 text-center line-clamp-2">
-              {page.subsectionTitle || sectionLabel}
-            </span>
-          )}
+          <MiniPagePreview
+            page={page}
+            side={side}
+            pageNumber={index + 1}
+            trimWidthIn={format.trimWidthIn}
+            trimHeightIn={format.trimHeightIn}
+            safeMarginIn={format.safeMarginIn}
+            theme={theme}
+            photoMap={photoMap}
+            defaultMarginSlots={activeBook.defaultMarginSlots}
+            bookTitle={activeBook.title}
+            bookSubtitle={activeBook.subtitle}
+            bookAuthor={activeBook.author}
+            sectionDisplayLabel={sectionLabel}
+          />
         </button>
 
         {/* Accessible Reorder & Delete Controls */}

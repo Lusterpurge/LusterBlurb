@@ -113,7 +113,13 @@ export interface MarginSlotConfig {
 
 export type PageMarginSlots = Partial<Record<MarginPosition, MarginSlotConfig>>;
 
-export type ApplyScope = 'page' | 'spread' | 'section' | 'chapter-titles' | 'book';
+export type ApplyScope =
+  | 'selected-spreads'
+  | 'page'
+  | 'spread'
+  | 'section'
+  | 'chapter-titles'
+  | 'book';
 
 export interface BookLockState {
   lockAllFrames: boolean; // Locks box positions & sizes (allows photo swap & text edit)

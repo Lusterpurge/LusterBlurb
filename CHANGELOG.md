@@ -1,5 +1,16 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.6.2a] - 2027-01-01
+### Added
+- **Accurate Miniature Page & Cover Previews (`MiniPagePreview.tsx`, `MiniCoverPreview.tsx`, `coverSnapshotCache.ts`, `PageFilmstrip.tsx`, `OrganizePagesModal.tsx`, `LibraryHome.tsx`):**
+  - Replaced simplified single-photo/placeholder thumbnails across the **Bottom Filmstrip**, **Organize Pages & Spreads** modal, and **Bookshelf** cover cards with scaled physical-inch previews displaying actual page backgrounds (solid, textures, photo opacity), cropped/zoomed/rotated photos, borders, shadows, typography text boxes, header/footer/sider strips, margin flourishes & page numbers, gutter shading, exact-rect spanned 2-page photos, and full Studio/Manual front covers.
+  - Added a lightweight `localStorage` cover snapshot cache with lazy background hydration so Bookshelf cover cards stay 100% renderer-only and hot-updatable.
+- **Multi-Spread Selection & Scoped Apply Menus (`PageFilmstrip.tsx`, `bookStore.ts`, `chapterSections.ts`, `InspectorPanel.tsx`, `MarginElementsModal.tsx`, `uiTypes.ts`):**
+  - Added `Shift+Click` (contiguous range) and `Cmd/Ctrl+Click` (toggle) multi-spread selection in the bottom filmstrip with amber highlight rings, check badges, and a floating selection status banner with a **Clear** action.
+  - Added `"Apply to selected spreads (N)"` / `"{Lock|Unlock} selected spreads (N)"` as the **top option** (hidden when multiple spreads are not selected) across **Page** (Page Frame Lock, Background, Page Numbers/Margins/Strips, Margin Elements modal), **Layout** (single-page and 2-page spread templates), and **Theme** apply menus.
+- **In-App Post-Update Notification Popup (`App.tsx`):**
+  - Added a one-shot floating confirmation banner (`"Your UI was updated to version …"`) shown right after an in-app UI hot-update finishes reloading, with **OK** dismiss and **Version Details** shortcut.
+
 ## [0.6.1a] - 2027-01-01
 ### Changed & Improved
 - **Photo Tray Thumbnail Size Popup Button (`PhotoTray.tsx`, `devLayoutPrefs.ts`, `DevLayoutMenu.tsx`):**
