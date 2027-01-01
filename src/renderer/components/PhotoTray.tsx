@@ -27,8 +27,11 @@ import { PhotoLibraryModal } from './PhotoLibraryModal';
 type PhotoFilter = 'all' | 'unused' | 'used' | 'duplicates';
 type PhotoSort = 'oldest' | 'newest' | 'filename' | 'manual';
 
-const ROW_HEIGHT_PX = 132;
-const ROW_OVERSCAN = 8;
+const THUMB_FRAME_HEIGHT_PX = 120;
+const CARD_HEIGHT_PX = 148; // 120px square matte frame + 26px filename bar + 2px border
+const ROW_GAP_PX = 10;
+const ROW_HEIGHT_PX = CARD_HEIGHT_PX + ROW_GAP_PX;
+const ROW_OVERSCAN = 6;
 
 interface PhotoTrayProps {
   onOpenAutoFill?: () => void;
@@ -50,18 +53,12 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
   const [collapsedTags, setCollapsedTags] = useState<Record<string, boolean>>({});
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(640);
-
-  useEffect(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const updateHeight = () => setViewportHeight(el.clientHeight || 640);
-    updateHeight();
-    const ro = new ResizeObserver(updateHeight);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  const scrollRafRef = useRef<number | null>(null);
+  const viewportHeightRef = useRef<number>(640);
+  const [rowRange, setRowRange] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 20,
+  });
 
   const stats = useMemo(
     () => (activeBook ? computePhotoUsageStats(activeBook) : null),
@@ -88,6 +85,46 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
       return a.filename.localeCompare(b.filename);
     });
   }, [activeBook, stats, filter, sortBy]);
+
+  const totalRows = Math.ceil(filteredPhotos.length / 2);
+
+  const syncVisibleRowRange = (scrollTopPx: number, heightPx: number, rowsTotal: number) => {
+    const start = Math.max(0, Math.floor(scrollTopPx / ROW_HEIGHT_PX) - ROW_OVERSCAN);
+    const visibleCount = Math.ceil(heightPx / ROW_HEIGHT_PX) + ROW_OVERSCAN * 2;
+    const end = Math.min(rowsTotal, start + visibleCount);
+    setRowRange((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+  };
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const updateHeight = () => {
+      const h = el.clientHeight || 640;
+      viewportHeightRef.current = h;
+      syncVisibleRowRange(el.scrollTop, h, totalRows);
+    };
+    updateHeight();
+    const ro = new ResizeObserver(updateHeight);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    };
+  }, [totalRows]);
+
+  const handleTrayScroll = () => {
+    if (viewMode !== 'grid') return;
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const el = scrollContainerRef.current;
+      if (!el) return;
+      syncVisibleRowRange(el.scrollTop, viewportHeightRef.current, totalRows);
+    });
+  };
 
   const folderGroups = useMemo(() => {
     const map = new Map<string, PhotoAsset[]>();
@@ -143,14 +180,13 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
     }
   };
 
-  // Overscanned virtual window (2 columns per row, used in flat grid view)
-  const totalRows = Math.ceil(filteredPhotos.length / 2);
-  const startRow = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT_PX) - ROW_OVERSCAN);
-  const visibleRowCount = Math.ceil(viewportHeight / ROW_HEIGHT_PX) + ROW_OVERSCAN * 2;
-  const endRow = Math.min(totalRows, startRow + visibleRowCount);
-  const visiblePhotos = filteredPhotos.slice(startRow * 2, endRow * 2);
-  const topSpacerPx = startRow * ROW_HEIGHT_PX;
-  const bottomSpacerPx = Math.max(0, (totalRows - endRow) * ROW_HEIGHT_PX);
+  // Clamped visible row indices for invariant-height absolute virtualization (zero scroll jitter)
+  const clampedStartRow = Math.max(0, Math.min(rowRange.start, totalRows));
+  const clampedEndRow = Math.max(clampedStartRow, Math.min(rowRange.end, totalRows));
+  const visibleRowIndices: number[] = [];
+  for (let r = clampedStartRow; r < clampedEndRow; r++) {
+    visibleRowIndices.push(r);
+  }
 
   const progressPct =
     importProgress && importProgress.total > 0
@@ -172,16 +208,18 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
           e.dataTransfer.setData('text/plain', photo.id);
           e.dataTransfer.effectAllowed = 'copy';
         }}
-        className="group relative rounded-lg overflow-hidden border border-stone-200 bg-stone-100 hover:border-amber-500 transition-colors cursor-grab active:cursor-grabbing"
+        style={{ height: CARD_HEIGHT_PX }}
+        className="group relative rounded-lg overflow-hidden border border-stone-200 bg-white hover:border-amber-500 transition-colors cursor-grab active:cursor-grabbing flex flex-col"
       >
         <button
           type="button"
           onClick={() => setLightboxPhoto(photo.id)}
           aria-label={`Inspect ${photo.filename}`}
-          className="block w-full aspect-[4/3] relative overflow-hidden bg-stone-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 cursor-pointer"
+          style={{ height: THUMB_FRAME_HEIGHT_PX }}
+          className="w-full shrink-0 relative overflow-hidden bg-stone-100/95 p-1.5 flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 cursor-pointer"
         >
           {isBroken ? (
-            <div className="w-full h-full flex flex-col items-center justify-center bg-red-50 text-red-700 p-1">
+            <div className="w-full h-full flex flex-col items-center justify-center bg-red-50 text-red-700 rounded p-1">
               <ImageOff className="w-5 h-5" />
             </div>
           ) : (
@@ -192,10 +230,10 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
               decoding="async"
               referrerPolicy="no-referrer"
               draggable={false}
-              className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+              className="max-w-full max-h-full w-auto h-auto object-contain rounded-[2px] shadow-[0_1px_3px_rgba(28,25,23,0.18)] bg-white transition-transform duration-200 group-hover:scale-[1.03]"
             />
           )}
-          <span className="absolute inset-0 bg-stone-950/0 group-hover:bg-stone-950/20 transition-colors flex items-center justify-center">
+          <span className="absolute inset-0 bg-stone-950/0 group-hover:bg-stone-950/15 transition-colors flex items-center justify-center pointer-events-none">
             <ZoomIn className="w-4 h-4 text-white opacity-0 group-hover:opacity-100 transition-opacity drop-shadow" />
           </span>
         </button>
@@ -246,7 +284,7 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
         </div>
 
         {/* Subtle Filename Bar */}
-        <div className="px-2 py-1 bg-white border-t border-stone-100">
+        <div className="h-[26px] shrink-0 px-2 flex items-center bg-white border-t border-stone-100">
           <p className="text-[11px] font-medium text-stone-800 truncate">{photo.filename}</p>
         </div>
       </div>
@@ -460,7 +498,8 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
       {/* Photo Grid or Folder Tree */}
       <div
         ref={scrollContainerRef}
-        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        onScroll={handleTrayScroll}
+        style={{ overflowAnchor: 'none' }}
         className="flex-1 overflow-y-auto studio-scroll p-3"
       >
         {filteredPhotos.length === 0 ? (
@@ -511,7 +550,7 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
                     </span>
                   </button>
                   {!collapsed && (
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-2.5">
                       {items.map((photo) => renderPhotoCard(photo))}
                     </div>
                   )}
@@ -549,7 +588,7 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
                     </span>
                   </button>
                   {!collapsed && (
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-2.5">
                       {items.map((photo) => renderPhotoCard(photo))}
                     </div>
                   )}
@@ -558,12 +597,33 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
             })}
           </div>
         ) : (
-          <div>
-            {topSpacerPx > 0 && <div style={{ height: topSpacerPx }} aria-hidden="true" />}
-            <div className="grid grid-cols-2 gap-2.5">
-              {visiblePhotos.map((photo) => renderPhotoCard(photo))}
-            </div>
-            {bottomSpacerPx > 0 && <div style={{ height: bottomSpacerPx }} aria-hidden="true" />}
+          <div
+            style={{
+              height: Math.max(0, totalRows * ROW_HEIGHT_PX - ROW_GAP_PX),
+              position: 'relative',
+            }}
+          >
+            {visibleRowIndices.map((rowIdx) => {
+              const left = filteredPhotos[rowIdx * 2];
+              const right = filteredPhotos[rowIdx * 2 + 1];
+              return (
+                <div
+                  key={rowIdx}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: CARD_HEIGHT_PX,
+                    transform: `translate3d(0, ${rowIdx * ROW_HEIGHT_PX}px, 0)`,
+                  }}
+                  className="grid grid-cols-2 gap-2.5"
+                >
+                  {left ? renderPhotoCard(left) : null}
+                  {right ? renderPhotoCard(right) : null}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

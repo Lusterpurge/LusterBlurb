@@ -31,6 +31,32 @@ export interface UpdateCheckResult {
   message: string;
   checkedAtIso: string;
 }
+
+export interface StartupDiagnosticCheck {
+  id: string;
+  label: string;
+  status: 'ok' | 'warn' | 'error';
+  detail: string;
+  remediation?: string;
+}
+
+export interface StartupDiagnosticsReport {
+  timestampIso: string;
+  appVersion: string;
+  platform: string;
+  arch: string;
+  osRelease: string;
+  electronVersion: string;
+  nodeVersion: string;
+  isPackaged: boolean;
+  appPath: string;
+  booksDir: string;
+  userDataDir: string;
+  logsDir: string;
+  logFilePath: string | null;
+  overallStatus: 'ok' | 'warn' | 'error';
+  checks: StartupDiagnosticCheck[];
+}
 import {
   BLURB_FORMATS,
   computeCoverDimensions,
@@ -1523,6 +1549,8 @@ interface ElectronDesktopBridge {
   onMenuSaveBook?: (callback: () => void) => () => void;
   setWindowDirtyState?: (dirty: boolean, bookId: string | null, title?: string) => void;
   onRequestSaveForClose?: (callback: () => Promise<void> | void) => () => void;
+  getStartupDiagnostics?: (refresh?: boolean) => Promise<StartupDiagnosticsReport>;
+  openLogsFolder?: () => Promise<string>;
 }
 
 const BROWSER_VERSIONS_PREFIX = 'lusterblurb_versions_v1_';
@@ -2054,6 +2082,18 @@ export const lusterClient = {
   async logError(message: string, stack?: string): Promise<void> {
     const bridge = getDesktopBridge();
     await bridge?.logRendererError?.(message, stack);
+  },
+
+  async getStartupDiagnostics(refresh = false): Promise<StartupDiagnosticsReport | null> {
+    const bridge = getDesktopBridge();
+    if (!bridge?.getStartupDiagnostics) return null;
+    return bridge.getStartupDiagnostics(refresh);
+  },
+
+  async openLogsFolder(): Promise<string | null> {
+    const bridge = getDesktopBridge();
+    if (!bridge?.openLogsFolder) return null;
+    return bridge.openLogsFolder();
   },
 
   async checkForUpdates(): Promise<UpdateCheckResult> {

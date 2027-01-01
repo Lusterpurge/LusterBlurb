@@ -97,6 +97,8 @@ export interface DesktopBridgeAPI extends LusterAPI {
   setWindowDirtyState(dirty: boolean, bookId: string | null, title?: string): void;
   onRequestSaveForClose(callback: () => Promise<void> | void): () => void;
   logRendererError(message: string, stack?: string): Promise<void>;
+  getStartupDiagnostics(refresh?: boolean): Promise<Record<string, unknown>>;
+  openLogsFolder(): Promise<string>;
   onPhotoBatchProgress(callback: (progress: PhotoBatchProgress) => void): () => void;
   onPdfExportProgress(callback: (progress: PdfExportProgress) => void): () => void;
   onRequestFlushBeforeClose(callback: () => Promise<void> | void): () => void;
@@ -225,6 +227,9 @@ const lusterAPI: DesktopBridgeAPI = {
   },
   logRendererError: (message: string, stack?: string) =>
     ipcRenderer.invoke('luster:logRendererError', message, stack),
+  getStartupDiagnostics: (refresh = false) =>
+    ipcRenderer.invoke('luster:getStartupDiagnostics', refresh),
+  openLogsFolder: () => ipcRenderer.invoke('luster:openLogsFolder'),
   onPhotoBatchProgress: (callback: (progress: PhotoBatchProgress) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, progress: PhotoBatchProgress) => {
       callback(progress);

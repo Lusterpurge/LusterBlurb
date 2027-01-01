@@ -823,14 +823,14 @@ export const SetupWorkspace: React.FC<SetupWorkspaceProps> = ({
                               : 'border-stone-200 hover:border-stone-400'
                           }`}
                         >
-                          <div className="aspect-[4/3] bg-stone-100 overflow-hidden">
+                          <div className="aspect-square bg-stone-100/95 p-1.5 overflow-hidden flex items-center justify-center">
                             <img
                               src={photo.thumbnailSrc}
                               alt={photo.filename}
                               loading="lazy"
                               decoding="async"
                               referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
+                              className="max-w-full max-h-full w-auto h-auto object-contain rounded-[2px] shadow-[0_1px_3px_rgba(28,25,23,0.18)] bg-white group-hover:scale-[1.03] transition-transform"
                             />
                           </div>
                           <div className="px-1.5 py-1 text-[9px] text-stone-600 truncate">

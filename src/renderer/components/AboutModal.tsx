@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   BookOpen,
@@ -8,6 +8,8 @@ import {
   AlertCircle,
   Sparkles,
   Info,
+  ShieldCheck,
+  FolderOpen,
 } from 'lucide-react';
 import {
   APP_CODENAME,
@@ -16,7 +18,11 @@ import {
   COMPANY_NAME,
   formatDisplayVersion,
 } from '@shared/version';
-import { lusterClient, UpdateCheckResult } from '../client/lusterClient';
+import {
+  lusterClient,
+  type StartupDiagnosticsReport,
+  type UpdateCheckResult,
+} from '../client/lusterClient';
 import { useDevMode } from '../lib/devMode';
 
 interface AboutModalProps {
@@ -29,6 +35,35 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
   const [showMacGuide, setShowMacGuide] = useState(false);
   const [devMode, setDevMode] = useDevMode();
   const [versionTapCount, setVersionTapCount] = useState(0);
+  const [diagnostics, setDiagnostics] = useState<StartupDiagnosticsReport | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+
+  useEffect(() => {
+    if (!lusterClient.isDesktop()) return;
+    let mounted = true;
+    setDiagLoading(true);
+    void lusterClient
+      .getStartupDiagnostics(false)
+      .then((rep) => {
+        if (mounted) setDiagnostics(rep);
+      })
+      .finally(() => {
+        if (mounted) setDiagLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const handleRefreshDiagnostics = async () => {
+    setDiagLoading(true);
+    try {
+      const rep = await lusterClient.getStartupDiagnostics(true);
+      setDiagnostics(rep);
+    } finally {
+      setDiagLoading(false);
+    }
+  };
 
   const handleVersionTap = () => {
     const next = versionTapCount + 1;
@@ -222,6 +257,68 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
               </div>
             )}
           </div>
+
+          {/* Security, Permissions & Troubleshooting Log (Desktop) */}
+          {lusterClient.isDesktop() && (
+            <div className="pt-2 border-t border-stone-100 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-800">
+                  <ShieldCheck className="w-3.5 h-3.5 text-amber-700" />
+                  Security &amp; Permissions Log
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={diagLoading}
+                    onClick={() => void handleRefreshDiagnostics()}
+                    className="text-[11px] font-medium text-stone-600 hover:text-stone-900 disabled:opacity-50 cursor-pointer"
+                  >
+                    {diagLoading ? 'Checking…' : 'Re-check'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void lusterClient.openLogsFolder()}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-800 hover:underline cursor-pointer"
+                  >
+                    <FolderOpen className="w-3 h-3" />
+                    Open Logs Folder
+                  </button>
+                </div>
+              </div>
+
+              {diagnostics && (
+                <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 space-y-1.5 max-h-36 overflow-y-auto studio-scroll">
+                  {diagnostics.checks.map((chk) => (
+                    <div key={chk.id} className="text-[11px] leading-snug">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            chk.status === 'ok'
+                              ? 'bg-emerald-500'
+                              : chk.status === 'warn'
+                              ? 'bg-amber-500'
+                              : 'bg-red-600'
+                          }`}
+                        />
+                        <span className="font-medium text-stone-800">{chk.label}</span>
+                        <span className="text-stone-500 truncate">— {chk.detail}</span>
+                      </div>
+                      {chk.remediation && (
+                        <p className="pl-3.5 text-[10px] text-amber-900 mt-0.5">
+                          Fix: {chk.remediation}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                  {diagnostics.logFilePath && (
+                    <p className="pt-1 border-t border-stone-200/80 text-[10px] font-mono text-stone-500 truncate">
+                      Saved to: {diagnostics.logFilePath}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Footer */}

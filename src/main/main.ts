@@ -22,6 +22,10 @@ import {
 import { BookIndex, ensureBookDirectories } from './bookIndex';
 import { SaveQueue } from './saveQueue';
 import { CrashLogger } from './crashLogger';
+import {
+  runStartupDiagnostics,
+  type StartupDiagnosticsReport,
+} from './startupDiagnostics';
 import { checkGitHubReleaseUpdate, GITHUB_RELEASES_URL } from './updater';
 import { exportBlurbPdfs, type PdfExportProgress, type PdfExportProject } from './pdfExporter';
 
@@ -41,6 +45,7 @@ let mainWindow: BrowserWindow | null = null;
 let bookIndex: BookIndex;
 let saveQueue: SaveQueue;
 let crashLogger: CrashLogger;
+let latestDiagnostics: StartupDiagnosticsReport | null = null;
 let activeImportAbort: AbortController | null = null;
 let isFlushingBeforeClose = false;
 let windowDirtyState: { dirty: boolean; bookId: string | null; title?: string } = {
@@ -485,6 +490,25 @@ function registerIpcHandlers(): void {
   ipcMain.handle('luster:logRendererError', (_event, message: string, stack?: string) => {
     crashLogger.writeLog('renderer-error', new Error(stack ? `${message}\n${stack}` : message));
   });
+
+  ipcMain.handle('luster:getStartupDiagnostics', async (_event, refresh = false) => {
+    if (!refresh && latestDiagnostics) return latestDiagnostics;
+    latestDiagnostics = await runStartupDiagnostics({
+      isPackaged: app.isPackaged,
+      appPath: app.getAppPath(),
+      execPath: process.execPath,
+      booksDir: getDefaultBooksDir(),
+      userDataDir: app.getPath('userData'),
+    });
+    return latestDiagnostics;
+  });
+
+  ipcMain.handle('luster:openLogsFolder', async () => {
+    const logsDir = path.join(app.getPath('userData'), 'logs');
+    await fs.mkdir(logsDir, { recursive: true });
+    await shell.openPath(logsDir);
+    return logsDir;
+  });
 }
 
 function requestRendererFlush(win: BrowserWindow, timeoutMs = 2500): Promise<void> {
@@ -769,6 +793,23 @@ app.whenReady().then(async () => {
     crashLogger.writeLog('book-index-hydrate', err);
     console.error('[BookSmith] BookIndex hydrate failed:', err);
   });
+
+  void runStartupDiagnostics({
+    isPackaged: app.isPackaged,
+    appPath: app.getAppPath(),
+    execPath: process.execPath,
+    booksDir: getDefaultBooksDir(),
+    userDataDir: app.getPath('userData'),
+  })
+    .then((report) => {
+      latestDiagnostics = report;
+      if (report.overallStatus !== 'ok') {
+        console.warn('[BookSmith] Startup diagnostics warnings/errors:', report.logFilePath);
+      }
+    })
+    .catch((err) => {
+      crashLogger.writeLog('startup-diagnostics', err);
+    });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

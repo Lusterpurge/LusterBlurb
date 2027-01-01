@@ -1,5 +1,17 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.5.4f] - 2026-12-31
+### Added
+- **Startup Security & Permissions Diagnostics Log (`src/main/startupDiagnostics.ts`, `main.ts`, `preload.ts`, `lusterClient.ts`, `AboutModal.tsx`):**
+  - Automatically checks App Data/Logs read-write access, `Documents/PhotoBooks` permissions, packaged photo worker availability, and (on packaged macOS builds) `com.apple.quarantine` status and `codesign --verify --deep --strict` on startup, saving a timestamped report to `<userData>/logs/startup-diagnostics.log`.
+  - Added a **Security & Permissions Log** section to the **About BookSmith** modal with live status badges, actionable remediation hints, a **Re-check** button, and a 1-click **Open Logs Folder** shortcut.
+
+### Fixed & Improved
+- **Smooth, Zero-Jitter Left Photo Tray Scrolling (`PhotoTray.tsx`):**
+  - Replaced flow-spacer virtualization (whose mismatched row height fought Chromium scroll anchoring and re-rendered on every scroll pixel) with invariant-height, GPU-positioned (`translate3d`) virtual rows, `overflow-anchor: none`, and `requestAnimationFrame` row-range throttling.
+- **Accurate Portrait & Landscape Thumbnails (`PhotoTray.tsx`, `PhotoLibraryManager.tsx`, `SetupWorkspace.tsx`):**
+  - Switched photo thumbnails from cropped `4:3` `object-cover` tiles to cohesive Lightroom-style square contact-sheet matte frames using `object-contain` with subtle print shadows, so horizontal, vertical, and square photos display their true aspect ratio while keeping rows, badges, and filenames cleanly aligned.
+
 ## [0.5.3f] - 2026-12-31
 ### Fixed
 - **macOS Launch Hang / Bouncing Dock Icon (`src/main/main.ts`, `package.json`, `.github/workflows/build.yml`):**

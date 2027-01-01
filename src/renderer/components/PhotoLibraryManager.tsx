@@ -1532,9 +1532,9 @@ export const PhotoLibraryManager: React.FC<PhotoLibraryManagerProps> = ({
                                   : 'border-violet-200 hover:border-violet-400'
                               }`}
                             >
-                              <div className="aspect-[4/3] bg-stone-100 relative overflow-hidden group">
+                              <div className="aspect-square bg-stone-100/95 p-1.5 relative overflow-hidden group flex items-center justify-center">
                                 {isBroken ? (
-                                  <div className="w-full h-full flex flex-col items-center justify-center bg-red-50 text-red-700 p-2 text-center gap-1">
+                                  <div className="w-full h-full flex flex-col items-center justify-center bg-red-50 text-red-700 rounded p-2 text-center gap-1">
                                     <ImageOff className="w-6 h-6" />
                                     <span className="text-[10px] font-semibold">Broken Image</span>
                                   </div>
@@ -1545,7 +1545,7 @@ export const PhotoLibraryManager: React.FC<PhotoLibraryManagerProps> = ({
                                     loading="lazy"
                                     decoding="async"
                                     referrerPolicy="no-referrer"
-                                    className="w-full h-full object-cover"
+                                    className="max-w-full max-h-full w-auto h-auto object-contain rounded-[2px] shadow-[0_1px_3px_rgba(28,25,23,0.18)] bg-white"
                                   />
                                 )}
                                 <div className="absolute top-1.5 left-1.5">
@@ -1637,9 +1637,9 @@ export const PhotoLibraryManager: React.FC<PhotoLibraryManagerProps> = ({
                           : 'border-stone-200 hover:border-stone-300'
                       }`}
                     >
-                      <div className="aspect-[4/3] bg-stone-100 relative overflow-hidden group">
+                      <div className="aspect-square bg-stone-100/95 p-1.5 relative overflow-hidden group flex items-center justify-center">
                         {isBroken ? (
-                          <div className="w-full h-full flex flex-col items-center justify-center bg-red-50 text-red-700 p-2 text-center gap-1">
+                          <div className="w-full h-full flex flex-col items-center justify-center bg-red-50 text-red-700 rounded p-2 text-center gap-1">
                             <ImageOff className="w-6 h-6" />
                             <span className="text-[10px] font-semibold">Broken Image</span>
                           </div>
@@ -1650,7 +1650,7 @@ export const PhotoLibraryManager: React.FC<PhotoLibraryManagerProps> = ({
                             loading="lazy"
                             decoding="async"
                             referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
+                            className="max-w-full max-h-full w-auto h-auto object-contain rounded-[2px] shadow-[0_1px_3px_rgba(28,25,23,0.18)] bg-white"
                           />
                         )}
 
