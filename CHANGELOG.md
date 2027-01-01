@@ -1,5 +1,14 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.6.1a] - 2027-01-01
+### Changed & Improved
+- **Photo Tray Thumbnail Size Popup Button (`PhotoTray.tsx`, `devLayoutPrefs.ts`, `DevLayoutMenu.tsx`):**
+  - Replaced the inline header `S / M / L` buttons with a single **Thumbnail Size** button fixed to the left of **Smart Auto-Fill** in the Photo Tray footer, opening a popup menu to switch between **Small**, **Medium** (default), and **Large**.
+  - Made **Thumbnail Size** presets the default and retained the draggable right-edge pane divider as a **DEV-only** experiment.
+- **Medium Default Page Filmstrip (`PageFilmstrip.tsx`, `DevLayoutMenu.tsx`):**
+  - Set the default bottom filmstrip thumbnail height to **Medium** (`76px`) with dynamic container height (`h-36` for Medium, `h-44` for Large) to prevent vertical clipping.
+  - Kept the filmstrip size switcher strictly as a **DEV-only** option.
+
 ## [0.6.0a] - 2027-01-01
 ### Added
 - **In-App UI / Renderer Hot-Update System (`src/main/rendererUpdater.ts`, `updater.ts`, `main.ts`, `preload.ts`, `lusterClient.ts`, `App.tsx`, `AboutModal.tsx`, `scripts/build-renderer-update.mjs`, `.github/workflows/build.yml`):**

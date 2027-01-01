@@ -242,14 +242,14 @@ export const DevLayoutMenu: React.FC<DevLayoutMenuProps> = ({ context = 'editing
               {(
                 [
                   {
-                    id: 'draggable',
-                    label: 'Draggable Pane Divider (Default)',
-                    hint: 'Drag the right border of the Photo Tray to dynamically scale the 2-column thumbnails up or down',
+                    id: 'presets',
+                    label: 'Thumbnail Size Menu (Default)',
+                    hint: 'Fixed "Thumbnail Size" popup button (Small / Medium / Large) next to Smart Auto-Fill',
                   },
                   {
-                    id: 'presets',
-                    label: 'Preset Thumbnail Sizes (S / M / L)',
-                    hint: 'Lightweight fallback: switch between Small, Medium, and Large thumbnail presets in the tray header',
+                    id: 'draggable',
+                    label: 'Draggable Pane Divider (DEV)',
+                    hint: 'DEV experiment: drag the right border of the Photo Tray to dynamically scale thumbnails',
                   },
                 ] as const
               ).map((opt) => {
@@ -278,7 +278,7 @@ export const DevLayoutMenu: React.FC<DevLayoutMenuProps> = ({ context = 'editing
 
           <div className="space-y-1.5 pt-1 border-t border-stone-100">
             <div className="text-[11px] font-semibold text-stone-700">
-              Bottom Filmstrip Scaling
+              Bottom Filmstrip Scaling (DEV Only)
             </div>
             <button
               type="button"
@@ -307,7 +307,7 @@ export const DevLayoutMenu: React.FC<DevLayoutMenuProps> = ({ context = 'editing
                 </span>
               </div>
               <div className="text-[10px] text-stone-500 mt-0.5 leading-snug">
-                Adds Compact / Medium / Large scale buttons to the bottom filmstrip bar
+                Default size is Medium. Turn ON in DEV mode to test Compact / Medium / Large presets.
               </div>
             </button>
           </div>

@@ -16,6 +16,8 @@ import {
   Copy,
   Sparkles,
   Wand2,
+  Scaling,
+  Check,
 } from 'lucide-react';
 import type { PhotoAsset } from '../uiTypes';
 import { useBookStore } from '../store/bookStore';
@@ -23,6 +25,7 @@ import { computePhotoUsageStats } from '../lib/blurbSpecs';
 import { SAMPLE_PHOTO_CATALOG } from '../lib/samplePhotoLibrary';
 import { lusterClient } from '../client/lusterClient';
 import { useDevLayoutPrefs } from '../lib/devLayoutPrefs';
+import { useDevMode } from '../lib/devMode';
 import { PhotoLibraryModal } from './PhotoLibraryModal';
 
 type PhotoFilter = 'all' | 'unused' | 'used' | 'duplicates';
@@ -35,9 +38,9 @@ const TRAY_MIN_WIDTH = 248;
 const TRAY_MAX_WIDTH = 520;
 const TRAY_DEFAULT_WIDTH = 288;
 const TRAY_PRESET_WIDTHS: Record<TraySizePreset, number> = {
-  sm: 264,
-  md: 320,
-  lg: 416,
+  sm: 280,
+  md: 328,
+  lg: 420,
 };
 const ROW_GAP_PX = 10;
 const ROW_OVERSCAN = 6;
@@ -78,6 +81,7 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
   const libraryModalOpen = useBookStore((s) => s.photoLibraryModalOpen);
   const setLibraryModalOpen = useBookStore((s) => s.setPhotoLibraryModalOpen);
   const cancelImport = useBookStore((s) => s.cancelImport);
+  const [devMode] = useDevMode();
   const [devLayoutPrefs] = useDevLayoutPrefs();
 
   const [filter, setFilter] = useState<PhotoFilter>('all');
@@ -88,21 +92,42 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
 
   const [customTrayWidth, setCustomTrayWidth] = useState<number>(readInitialTrayWidth);
   const [sizePreset, setSizePreset] = useState<TraySizePreset>(readInitialTrayPreset);
+  const [sizeMenuOpen, setSizeMenuOpen] = useState(false);
+  const sizeMenuWrapRef = useRef<HTMLDivElement>(null);
   const [isResizingTray, setIsResizingTray] = useState(false);
   const resizeStartRef = useRef<{ startX: number; startWidth: number }>({
     startX: 0,
     startWidth: TRAY_DEFAULT_WIDTH,
   });
 
-  const effectiveTrayWidth =
-    devLayoutPrefs.photoTraySizingMode === 'presets'
-      ? TRAY_PRESET_WIDTHS[sizePreset]
-      : customTrayWidth;
+  const useDraggableDivider = devMode && devLayoutPrefs.photoTraySizingMode === 'draggable';
+
+  const effectiveTrayWidth = useDraggableDivider
+    ? customTrayWidth
+    : TRAY_PRESET_WIDTHS[sizePreset];
 
   // Dynamic 2-column square contact-sheet sizing derived cleanly from pane width
   const thumbFrameHeightPx = Math.max(96, Math.round((effectiveTrayWidth - 44) / 2));
   const cardHeightPx = thumbFrameHeightPx + 28; // frame + 26px filename bar + 2px border
   const rowHeightPx = cardHeightPx + ROW_GAP_PX;
+
+  useEffect(() => {
+    if (!sizeMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSizeMenuOpen(false);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (sizeMenuWrapRef.current && !sizeMenuWrapRef.current.contains(e.target as Node)) {
+        setSizeMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onMouseDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [sizeMenuOpen]);
 
   useEffect(() => {
     if (!isResizingTray) return;
@@ -135,6 +160,7 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
 
   const handleSelectSizePreset = (preset: TraySizePreset) => {
     setSizePreset(preset);
+    setSizeMenuOpen(false);
     try {
       window.localStorage?.setItem(TRAY_PRESET_STORAGE_KEY, preset);
     } catch {
@@ -397,35 +423,6 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-stone-900">Photos</h2>
           <div className="flex items-center gap-1">
-            {devLayoutPrefs.photoTraySizingMode === 'presets' && (
-              <div
-                role="group"
-                aria-label="Thumbnail size preset"
-                className="inline-flex items-center rounded-md bg-stone-100 p-0.5 mr-1 border border-stone-200"
-              >
-                {(
-                  [
-                    { id: 'sm', label: 'S' },
-                    { id: 'md', label: 'M' },
-                    { id: 'lg', label: 'L' },
-                  ] as const
-                ).map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => handleSelectSizePreset(preset.id)}
-                    title={`Thumbnail size: ${preset.id.toUpperCase()}`}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer transition-colors ${
-                      sizePreset === preset.id
-                        ? 'bg-white text-amber-900 shadow-xs'
-                        : 'text-stone-500 hover:text-stone-900'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            )}
             <button
               type="button"
               onClick={() => setViewMode('grid')}
@@ -753,25 +750,96 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
         )}
       </div>
 
-      {onOpenAutoFill && (
-        <div className="shrink-0 p-2.5 border-t border-stone-200 bg-stone-50/90">
-          <button
-            type="button"
-            disabled
-            aria-disabled="true"
-            title="Smart Auto-Fill is temporarily disabled while an intelligent layout engine is being built."
-            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-stone-200 bg-stone-100/90 text-xs font-semibold text-stone-400 cursor-not-allowed whitespace-nowrap"
-          >
-            <Wand2 className="w-3.5 h-3.5 text-stone-400" />
-            <span>Smart Auto-Fill</span>
-            <span className="ml-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-stone-200/80 text-stone-500">
-              Soon
-            </span>
-          </button>
+      {(onOpenAutoFill || !useDraggableDivider) && (
+        <div className="shrink-0 p-2 border-t border-stone-200 bg-stone-50/90 flex items-center gap-1.5">
+          {!useDraggableDivider && (
+            <div ref={sizeMenuWrapRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setSizeMenuOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={sizeMenuOpen}
+                aria-label="Thumbnail Size"
+                data-testid="photo-tray-thumbnail-size-trigger"
+                title={`Thumbnail Size (${
+                  sizePreset === 'sm' ? 'Small' : sizePreset === 'lg' ? 'Large' : 'Medium'
+                })`}
+                className={`inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  sizeMenuOpen
+                    ? 'border-amber-500 bg-amber-50 text-amber-950 shadow-xs'
+                    : 'border-stone-300 bg-white hover:bg-stone-100 text-stone-700'
+                }`}
+              >
+                <Scaling className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                <span>Thumbnail Size</span>
+              </button>
+
+              {sizeMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Thumbnail Size options"
+                  data-testid="photo-tray-thumbnail-size-menu"
+                  className="absolute bottom-full left-0 mb-2 w-48 rounded-xl border border-stone-200 bg-white shadow-xl p-2 z-40 space-y-1"
+                >
+                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                    Thumbnail Size
+                  </div>
+                  {(
+                    [
+                      { id: 'sm', label: 'Small', hint: 'Compact view' },
+                      { id: 'md', label: 'Medium', hint: 'Balanced' },
+                      { id: 'lg', label: 'Large', hint: 'Detailed preview' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = sizePreset === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        data-testid={`photo-tray-size-${opt.id}`}
+                        onClick={() => handleSelectSizePreset(opt.id)}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'border-amber-400 bg-amber-50 text-amber-950'
+                            : 'border-transparent hover:bg-stone-100 text-stone-700'
+                        }`}
+                      >
+                        <div>
+                          <div className="text-xs font-medium leading-tight">{opt.label}</div>
+                          <div className="text-[10px] text-stone-500 leading-tight mt-0.5">
+                            {opt.hint}
+                          </div>
+                        </div>
+                        {active && <Check className="w-3.5 h-3.5 text-amber-700 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {onOpenAutoFill && (
+            <button
+              type="button"
+              disabled
+              aria-disabled="true"
+              title="Smart Auto-Fill is temporarily disabled while an intelligent layout engine is being built."
+              className="flex-1 min-w-0 inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg border border-stone-200 bg-stone-100/90 text-[11px] font-semibold text-stone-400 cursor-not-allowed whitespace-nowrap"
+            >
+              <Wand2 className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+              <span className="truncate">Smart Auto-Fill</span>
+              <span className="ml-0.5 text-[10px] font-medium px-1 py-0.5 rounded bg-stone-200/80 text-stone-500 shrink-0">
+                Soon
+              </span>
+            </button>
+          )}
         </div>
       )}
 
-      {devLayoutPrefs.photoTraySizingMode === 'draggable' && (
+      {useDraggableDivider && (
         <div
           role="separator"
           aria-orientation="vertical"

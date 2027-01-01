@@ -14,6 +14,7 @@ import { resolvePageSectionContexts } from '../lib/chapterSections';
 import { computeDeletePlan } from '../lib/pageDeletion';
 import { getEffectiveBookTheme } from '../lib/themesAndTemplates';
 import { useDevLayoutPrefs } from '../lib/devLayoutPrefs';
+import { useDevMode } from '../lib/devMode';
 import { useBookStore } from '../store/bookStore';
 
 const SPREAD_OVERSCAN = 10; // Generous overscan left & right so scrolling across 200+ pages stays smooth
@@ -27,14 +28,14 @@ const FILMSTRIP_THUMB_HEIGHTS: Record<FilmstripSizePreset, number> = {
 };
 
 function readInitialFilmstripSize(): FilmstripSizePreset {
-  if (typeof window === 'undefined') return 'sm';
+  if (typeof window === 'undefined') return 'md';
   try {
     const raw = window.localStorage.getItem(FILMSTRIP_SIZE_STORAGE_KEY);
     if (raw === 'sm' || raw === 'md' || raw === 'lg') return raw;
   } catch {
     // ignore
   }
-  return 'sm';
+  return 'md';
 }
 
 interface PageFilmstripProps {
@@ -65,6 +66,7 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
   const deletePages = useBookStore((s) => s.deletePages);
   const swapSpreadPages = useBookStore((s) => s.swapSpreadPages);
   const reorderPages = useBookStore((s) => s.reorderPages);
+  const [devMode] = useDevMode();
   const [devLayoutPrefs] = useDevLayoutPrefs();
 
   const [pageActionMode, setPageActionMode] = useState<'add' | 'duplicate' | 'delete'>('add');
@@ -126,9 +128,10 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
   const showOrganizeInStrip = Boolean(onOpenOrganizePages);
 
   const formatForScroll = activeBook ? BLURB_FORMATS[activeBook.formatId] : null;
-  const thumbH = devLayoutPrefs.filmstripScaleControls
+  const showFilmstripScaleControls = devMode && devLayoutPrefs.filmstripScaleControls;
+  const thumbH = showFilmstripScaleControls
     ? FILMSTRIP_THUMB_HEIGHTS[filmstripSize]
-    : 60;
+    : FILMSTRIP_THUMB_HEIGHTS.md;
   const itemPitchForScroll = formatForScroll
     ? Math.round((formatForScroll.trimWidthIn / formatForScroll.trimHeightIn) * thumbH) * 2 + 28
     : 164;
@@ -330,10 +333,13 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
     );
   };
 
+  const navHeightClass =
+    thumbH <= 52 ? 'h-32' : thumbH <= 76 ? 'h-36' : 'h-44';
+
   return (
     <nav
       aria-label="Page Filmstrip"
-      className="h-32 shrink-0 bg-white border-t border-stone-200 px-4 flex items-center gap-3 relative"
+      className={`${navHeightClass} shrink-0 bg-white border-t border-stone-200 px-4 flex items-center gap-3 relative`}
     >
       <div
         ref={stripRef}
@@ -585,7 +591,7 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
 
         return (
           <div className="relative shrink-0 flex flex-col justify-center gap-1.5 pl-3 border-l border-stone-200">
-            {devLayoutPrefs.filmstripScaleControls && (
+            {showFilmstripScaleControls && (
               <div
                 role="group"
                 aria-label="Filmstrip thumbnail size"

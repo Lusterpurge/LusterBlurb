@@ -1,7 +1,7 @@
 export const APP_NAME = 'BookSmith';
 export const APP_CODENAME = 'LusterBlurb';
 export const COMPANY_NAME = 'LusterSoft';
-export const APP_VERSION = '0.6.0a';
+export const APP_VERSION = '0.6.1a';
 export const SCHEMA_VERSION = 1;
 /** Bump whenever main-process IPC channels, preload bridge, Electron, or native addons change incompatibly. */
 export const IPC_API_VERSION = 1;

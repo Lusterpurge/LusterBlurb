@@ -13,13 +13,13 @@ export interface DevLayoutPrefs {
   filmstripScaleControls: boolean;
 }
 
-const STORAGE_KEY = 'booksmith.devLayoutPrefs.v3';
+const STORAGE_KEY = 'booksmith.devLayoutPrefs.v4';
 
 const DEFAULT_PREFS: DevLayoutPrefs = {
   reviewSubBarAlign: 'standard',
   textBoxEditMode: 'single-click',
   coverStudioEditMode: 'overlay',
-  photoTraySizingMode: 'draggable',
+  photoTraySizingMode: 'presets',
   filmstripScaleControls: false,
 };
 
