@@ -233,6 +233,84 @@ export const DevLayoutMenu: React.FC<DevLayoutMenuProps> = ({ context = 'editing
               })}
             </div>
           </div>
+
+          <div className="space-y-1.5 pt-1 border-t border-stone-100">
+            <div className="text-[11px] font-semibold text-stone-700">
+              Left Photo Tray Sizing
+            </div>
+            <div className="space-y-1">
+              {(
+                [
+                  {
+                    id: 'draggable',
+                    label: 'Draggable Pane Divider (Default)',
+                    hint: 'Drag the right border of the Photo Tray to dynamically scale the 2-column thumbnails up or down',
+                  },
+                  {
+                    id: 'presets',
+                    label: 'Preset Thumbnail Sizes (S / M / L)',
+                    hint: 'Lightweight fallback: switch between Small, Medium, and Large thumbnail presets in the tray header',
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = prefs.photoTraySizingMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`dev-tray-sizing-${opt.id}`}
+                    onClick={() => updatePrefs({ photoTraySizingMode: opt.id })}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer ${
+                      active
+                        ? 'border-orange-500 bg-orange-50/90 text-orange-950'
+                        : 'border-stone-200 bg-white hover:bg-stone-50 text-stone-700'
+                    }`}
+                  >
+                    <div className="text-xs font-medium leading-tight">{opt.label}</div>
+                    <div className="text-[10px] text-stone-500 mt-0.5 leading-snug">
+                      {opt.hint}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5 pt-1 border-t border-stone-100">
+            <div className="text-[11px] font-semibold text-stone-700">
+              Bottom Filmstrip Scaling
+            </div>
+            <button
+              type="button"
+              data-testid="dev-filmstrip-scale-toggle"
+              onClick={() =>
+                updatePrefs({ filmstripScaleControls: !prefs.filmstripScaleControls })
+              }
+              className={`w-full text-left px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer ${
+                prefs.filmstripScaleControls
+                  ? 'border-orange-500 bg-orange-50/90 text-orange-950'
+                  : 'border-stone-200 bg-white hover:bg-stone-50 text-stone-700'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium leading-tight">
+                  Show Filmstrip Size Presets (S / M / L)
+                </span>
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-semibold ${
+                    prefs.filmstripScaleControls
+                      ? 'bg-orange-500 text-white'
+                      : 'bg-stone-200 text-stone-600'
+                  }`}
+                >
+                  {prefs.filmstripScaleControls ? 'ON' : 'OFF'}
+                </span>
+              </div>
+              <div className="text-[10px] text-stone-500 mt-0.5 leading-snug">
+                Adds Compact / Medium / Large scale buttons to the bottom filmstrip bar
+              </div>
+            </button>
+          </div>
         </div>
       )}
     </div>

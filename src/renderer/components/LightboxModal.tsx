@@ -38,13 +38,79 @@ export const LightboxModal: React.FC = () => {
   const replacePhotoAsset = useBookStore((s) => s.replacePhotoAsset);
 
   const [zoomView, setZoomView] = useState<'fit' | 'actual'>('fit');
+  const [isPanning, setIsPanning] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const pendingFocusRef = useRef<{ rx: number; ry: number } | null>(null);
+  const panRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    startScrollLeft: number;
+    startScrollTop: number;
+  }>({ active: false, startX: 0, startY: 0, startScrollLeft: 0, startScrollTop: 0 });
+
+  const applyPendingFocusScroll = () => {
+    const focus = pendingFocusRef.current;
+    const stage = stageRef.current;
+    const img = imgRef.current;
+    if (!focus || !stage || !img) return;
+    const imgW = img.offsetWidth || img.naturalWidth;
+    const imgH = img.offsetHeight || img.naturalHeight;
+    if (imgW <= 0 || imgH <= 0) return;
+    const targetLeft = img.offsetLeft + focus.rx * imgW - stage.clientWidth / 2;
+    const targetTop = img.offsetTop + focus.ry * imgH - stage.clientHeight / 2;
+    stage.scrollTo({
+      left: Math.max(0, Math.min(stage.scrollWidth - stage.clientWidth, targetLeft)),
+      top: Math.max(0, Math.min(stage.scrollHeight - stage.clientHeight, targetTop)),
+      behavior: 'auto',
+    });
+    pendingFocusRef.current = null;
+  };
 
   useEffect(() => {
     setZoomView('fit');
+    setIsPanning(false);
     setConfirmDelete(false);
+    pendingFocusRef.current = null;
   }, [lightboxPhotoId]);
+
+  useEffect(() => {
+    if (zoomView !== 'actual') return;
+    let raf2: number | null = null;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        applyPendingFocusScroll();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2 !== null) cancelAnimationFrame(raf2);
+    };
+  }, [zoomView, lightboxPhotoId]);
+
+  useEffect(() => {
+    if (!isPanning) return;
+    const onMouseMove = (e: MouseEvent) => {
+      if (!panRef.current.active || !stageRef.current) return;
+      const dx = e.clientX - panRef.current.startX;
+      const dy = e.clientY - panRef.current.startY;
+      stageRef.current.scrollLeft = panRef.current.startScrollLeft - dx;
+      stageRef.current.scrollTop = panRef.current.startScrollTop - dy;
+    };
+    const onMouseUp = () => {
+      panRef.current.active = false;
+      setIsPanning(false);
+    };
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, [isPanning]);
 
   useEffect(() => {
     if (!lightboxPhotoId) return;
@@ -179,7 +245,10 @@ export const LightboxModal: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setZoomView('actual')}
+                onClick={() => {
+                  pendingFocusRef.current = { rx: 0.5, ry: 0.5 };
+                  setZoomView('actual');
+                }}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
                   zoomView === 'actual'
                     ? 'bg-amber-700 text-white'
@@ -244,11 +313,24 @@ export const LightboxModal: React.FC = () => {
           </div>
         </div>
 
-        {/* Preview Stage (Fit vs 100% scrollable full-res) */}
+        {/* Preview Stage (Fit vs 100% scrollable + drag-to-pan full-res) */}
         <div
-          className={`flex-1 bg-stone-950 min-h-[340px] ${
+          ref={stageRef}
+          onMouseDown={(e) => {
+            if (zoomView !== 'actual' || e.button !== 0 || !stageRef.current) return;
+            e.preventDefault();
+            panRef.current = {
+              active: true,
+              startX: e.clientX,
+              startY: e.clientY,
+              startScrollLeft: stageRef.current.scrollLeft,
+              startScrollTop: stageRef.current.scrollTop,
+            };
+            setIsPanning(true);
+          }}
+          className={`flex-1 bg-stone-950 min-h-[340px] relative select-none ${
             zoomView === 'actual'
-              ? 'overflow-auto p-4'
+              ? `overflow-auto p-4 ${isPanning ? 'cursor-grabbing' : 'cursor-grab'}`
               : 'flex items-center justify-center p-6 overflow-hidden'
           }`}
         >
@@ -267,14 +349,33 @@ export const LightboxModal: React.FC = () => {
             </div>
           ) : (
             <img
+              ref={imgRef}
               src={photo.src}
               alt={photo.filename}
+              draggable={false}
               referrerPolicy="no-referrer"
-              onClick={() => setZoomView((v) => (v === 'fit' ? 'actual' : 'fit'))}
-              title={zoomView === 'fit' ? 'Click for 100% zoom' : 'Click to fit'}
+              onLoad={() => {
+                if (zoomView === 'actual') applyPendingFocusScroll();
+              }}
+              onClick={(e) => {
+                if (zoomView !== 'fit') return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const rx = rect.width > 0 ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0.5;
+                const ry = rect.height > 0 ? Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)) : 0.5;
+                pendingFocusRef.current = { rx, ry };
+                setZoomView('actual');
+              }}
+              onDoubleClick={() => {
+                if (zoomView === 'actual') setZoomView('fit');
+              }}
+              title={
+                zoomView === 'fit'
+                  ? 'Click anywhere to zoom 100% centered on that point'
+                  : 'Drag to pan · Double-click to fit'
+              }
               className={
                 zoomView === 'actual'
-                  ? 'max-w-none cursor-zoom-out block mx-auto shadow-lg'
+                  ? `max-w-none block mx-auto shadow-lg ${isPanning ? 'cursor-grabbing' : 'cursor-grab'}`
                   : 'max-h-[64vh] max-w-full object-contain rounded shadow-lg cursor-zoom-in'
               }
             />

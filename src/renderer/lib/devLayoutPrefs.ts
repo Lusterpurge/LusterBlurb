@@ -3,11 +3,14 @@ import { useSyncExternalStore } from 'react';
 export type ReviewSubBarAlignMode = 'standard' | 'active-under-review';
 export type TextBoxEditMode = 'single-click' | 'two-click';
 export type CoverStudioEditMode = 'overlay' | 'convert';
+export type PhotoTraySizingMode = 'draggable' | 'presets';
 
 export interface DevLayoutPrefs {
   reviewSubBarAlign: ReviewSubBarAlignMode;
   textBoxEditMode: TextBoxEditMode;
   coverStudioEditMode: CoverStudioEditMode;
+  photoTraySizingMode: PhotoTraySizingMode;
+  filmstripScaleControls: boolean;
 }
 
 const STORAGE_KEY = 'booksmith.devLayoutPrefs.v3';
@@ -16,6 +19,8 @@ const DEFAULT_PREFS: DevLayoutPrefs = {
   reviewSubBarAlign: 'standard',
   textBoxEditMode: 'single-click',
   coverStudioEditMode: 'overlay',
+  photoTraySizingMode: 'draggable',
+  filmstripScaleControls: false,
 };
 
 function readInitialPrefs(): DevLayoutPrefs {
@@ -39,10 +44,20 @@ function readInitialPrefs(): DevLayoutPrefs {
       parsed.coverStudioEditMode === 'convert'
         ? parsed.coverStudioEditMode
         : DEFAULT_PREFS.coverStudioEditMode;
+    const photoTraySizingMode: PhotoTraySizingMode =
+      parsed.photoTraySizingMode === 'draggable' || parsed.photoTraySizingMode === 'presets'
+        ? parsed.photoTraySizingMode
+        : DEFAULT_PREFS.photoTraySizingMode;
+    const filmstripScaleControls =
+      typeof parsed.filmstripScaleControls === 'boolean'
+        ? parsed.filmstripScaleControls
+        : DEFAULT_PREFS.filmstripScaleControls;
     return {
       reviewSubBarAlign,
       textBoxEditMode,
       coverStudioEditMode,
+      photoTraySizingMode,
+      filmstripScaleControls,
     };
   } catch {
     return DEFAULT_PREFS;

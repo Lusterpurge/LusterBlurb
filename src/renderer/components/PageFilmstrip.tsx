@@ -13,9 +13,29 @@ import { BLURB_FORMATS, buildSpreads } from '../lib/blurbSpecs';
 import { resolvePageSectionContexts } from '../lib/chapterSections';
 import { computeDeletePlan } from '../lib/pageDeletion';
 import { getEffectiveBookTheme } from '../lib/themesAndTemplates';
+import { useDevLayoutPrefs } from '../lib/devLayoutPrefs';
 import { useBookStore } from '../store/bookStore';
 
 const SPREAD_OVERSCAN = 10; // Generous overscan left & right so scrolling across 200+ pages stays smooth
+const FILMSTRIP_SIZE_STORAGE_KEY = 'booksmith.filmstripSizePreset.v1';
+
+type FilmstripSizePreset = 'sm' | 'md' | 'lg';
+const FILMSTRIP_THUMB_HEIGHTS: Record<FilmstripSizePreset, number> = {
+  sm: 52,
+  md: 76,
+  lg: 108,
+};
+
+function readInitialFilmstripSize(): FilmstripSizePreset {
+  if (typeof window === 'undefined') return 'sm';
+  try {
+    const raw = window.localStorage.getItem(FILMSTRIP_SIZE_STORAGE_KEY);
+    if (raw === 'sm' || raw === 'md' || raw === 'lg') return raw;
+  } catch {
+    // ignore
+  }
+  return 'sm';
+}
 
 interface PageFilmstripProps {
   onOpenOrganizePages?: () => void;
@@ -26,11 +46,11 @@ interface PendingDeleteConfirm {
   basePageIds: string[];
 }
 
-interface DraggedSpreadPage {
+interface DraggedFilmstripPage {
   spreadIndex: number;
   side: 'left' | 'right';
-  leftPageId: string;
-  rightPageId: string;
+  pageId: string;
+  pageIndex: number;
 }
 
 export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePages }) => {
@@ -44,14 +64,26 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
   const duplicateSpread = useBookStore((s) => s.duplicateSpread);
   const deletePages = useBookStore((s) => s.deletePages);
   const swapSpreadPages = useBookStore((s) => s.swapSpreadPages);
+  const reorderPages = useBookStore((s) => s.reorderPages);
+  const [devLayoutPrefs] = useDevLayoutPrefs();
 
   const [pageActionMode, setPageActionMode] = useState<'add' | 'duplicate' | 'delete'>('add');
   const [pageActionTarget, setPageActionTarget] = useState<'page' | 'spread'>('page');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<PendingDeleteConfirm | null>(null);
   const [includeAllBlankOnDelete, setIncludeAllBlankOnDelete] = useState(false);
-  const [draggedPage, setDraggedPage] = useState<DraggedSpreadPage | null>(null);
-  const [dropTarget, setDropTarget] = useState<{ spreadIndex: number; side: 'left' | 'right' } | null>(null);
+  const [draggedPage, setDraggedPage] = useState<DraggedFilmstripPage | null>(null);
+  const [dropTargetPageId, setDropTargetPageId] = useState<string | null>(null);
+  const [filmstripSize, setFilmstripSize] = useState<FilmstripSizePreset>(readInitialFilmstripSize);
+
+  const handleSelectFilmstripSize = (next: FilmstripSizePreset) => {
+    setFilmstripSize(next);
+    try {
+      window.localStorage?.setItem(FILMSTRIP_SIZE_STORAGE_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
 
   const stripRef = useRef<HTMLDivElement>(null);
   const didInitialCenterRef = useRef(false);
@@ -73,6 +105,11 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
     [activeBook]
   );
 
+  const pageIndexById = useMemo(
+    () => new Map((activeBook?.pages ?? []).map((p, idx) => [p.id, idx])),
+    [activeBook]
+  );
+
   const sectionContextsById = useMemo(() => {
     if (!activeBook) return new Map<string, ReturnType<typeof resolvePageSectionContexts>[number]>();
     return new Map(resolvePageSectionContexts(activeBook.pages).map((ctx) => [ctx.pageId, ctx]));
@@ -89,7 +126,9 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
   const showOrganizeInStrip = Boolean(onOpenOrganizePages);
 
   const formatForScroll = activeBook ? BLURB_FORMATS[activeBook.formatId] : null;
-  const thumbH = 60;
+  const thumbH = devLayoutPrefs.filmstripScaleControls
+    ? FILMSTRIP_THUMB_HEIGHTS[filmstripSize]
+    : 60;
   const itemPitchForScroll = formatForScroll
     ? Math.round((formatForScroll.trimWidthIn / formatForScroll.trimHeightIn) * thumbH) * 2 + 28
     : 164;
@@ -134,12 +173,11 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
 
   const renderMiniPage = (
     page: BookPage | null,
-    swapProps?: {
+    dragProps?: {
       spreadIndex: number;
       side: 'left' | 'right';
-      leftPageId: string;
-      rightPageId: string;
       pageNumber: number | null;
+      sameSpreadPair: { leftPageId: string; rightPageId: string } | null;
     }
   ) => {
     if (!page) {
@@ -151,89 +189,85 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
       );
     }
 
-    const isSwappable = Boolean(swapProps);
+    const pageIndex = pageIndexById.get(page.id) ?? -1;
+    const isDraggable = Boolean(dragProps) && pageIndex >= 0;
     const isDropOver =
-      Boolean(swapProps) &&
-      dropTarget?.spreadIndex === swapProps!.spreadIndex &&
-      dropTarget?.side === swapProps!.side &&
-      draggedPage?.spreadIndex === swapProps!.spreadIndex &&
-      draggedPage?.side !== swapProps!.side;
-    const isDraggingThis =
-      Boolean(swapProps) &&
-      draggedPage?.spreadIndex === swapProps!.spreadIndex &&
-      draggedPage?.side === swapProps!.side;
+      isDraggable &&
+      dropTargetPageId === page.id &&
+      draggedPage !== null &&
+      draggedPage.pageId !== page.id;
+    const isDraggingThis = isDraggable && draggedPage?.pageId === page.id;
 
     return (
       <div
         data-testid={`filmstrip-page-${page.id}`}
-        draggable={isSwappable}
+        draggable={isDraggable}
         title={
-          isSwappable
-            ? `Page ${swapProps!.pageNumber} — drag to the opposite side to swap pages`
+          isDraggable
+            ? `Page ${dragProps!.pageNumber} — drag to swap within spread or move to another spread`
             : undefined
         }
         onDragStart={
-          swapProps
+          isDraggable && dragProps
             ? (e) => {
                 e.stopPropagation();
                 e.dataTransfer.effectAllowed = 'move';
-                e.dataTransfer.setData('application/x-booksmith-spread-swap', page.id);
+                e.dataTransfer.setData('application/x-booksmith-filmstrip-page', page.id);
                 setDraggedPage({
-                  spreadIndex: swapProps.spreadIndex,
-                  side: swapProps.side,
-                  leftPageId: swapProps.leftPageId,
-                  rightPageId: swapProps.rightPageId,
+                  spreadIndex: dragProps.spreadIndex,
+                  side: dragProps.side,
+                  pageId: page.id,
+                  pageIndex,
                 });
               }
             : undefined
         }
         onDragOver={
-          swapProps
+          isDraggable
             ? (e) => {
-                if (
-                  draggedPage &&
-                  draggedPage.spreadIndex === swapProps.spreadIndex &&
-                  draggedPage.side !== swapProps.side
-                ) {
+                if (draggedPage && draggedPage.pageId !== page.id) {
                   e.preventDefault();
                   e.dataTransfer.dropEffect = 'move';
-                  setDropTarget({ spreadIndex: swapProps.spreadIndex, side: swapProps.side });
+                  setDropTargetPageId(page.id);
                 }
               }
             : undefined
         }
         onDragLeave={
-          swapProps
+          isDraggable
             ? () => {
-                if (
-                  dropTarget?.spreadIndex === swapProps.spreadIndex &&
-                  dropTarget?.side === swapProps.side
-                ) {
-                  setDropTarget(null);
+                if (dropTargetPageId === page.id) {
+                  setDropTargetPageId(null);
                 }
               }
             : undefined
         }
         onDrop={
-          swapProps
+          isDraggable && dragProps
             ? (e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                if (
-                  draggedPage &&
-                  draggedPage.spreadIndex === swapProps.spreadIndex &&
-                  draggedPage.side !== swapProps.side
-                ) {
-                  swapSpreadPages(swapProps.leftPageId, swapProps.rightPageId);
+                if (draggedPage && draggedPage.pageId !== page.id) {
+                  if (
+                    draggedPage.spreadIndex === dragProps.spreadIndex &&
+                    dragProps.sameSpreadPair
+                  ) {
+                    swapSpreadPages(
+                      dragProps.sameSpreadPair.leftPageId,
+                      dragProps.sameSpreadPair.rightPageId
+                    );
+                  } else if (draggedPage.pageIndex >= 0 && pageIndex >= 0) {
+                    reorderPages(draggedPage.pageIndex, pageIndex);
+                  }
                 }
                 setDraggedPage(null);
-                setDropTarget(null);
+                setDropTargetPageId(null);
               }
             : undefined
         }
         onDragEnd={() => {
           setDraggedPage(null);
-          setDropTarget(null);
+          setDropTargetPageId(null);
         }}
         style={{
           width: thumbW,
@@ -248,7 +282,7 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
             ? 'border-amber-600 ring-2 ring-amber-500 ring-inset z-10'
             : 'border-stone-300/70'
         } ${isDraggingThis ? 'opacity-45' : ''} ${
-          isSwappable ? 'cursor-grab active:cursor-grabbing' : ''
+          isDraggable ? 'cursor-grab active:cursor-grabbing' : ''
         }`}
       >
         {page.elements.map((el) => {
@@ -417,25 +451,35 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
               <div className="relative flex shadow-xs rounded-[2px] overflow-hidden">
                 {renderMiniPage(
                   spread.leftPage,
-                  isTwoPageSpread && spread.leftPage && spread.rightPage
+                  spread.leftPage
                     ? {
                         spreadIndex: spread.index,
                         side: 'left',
-                        leftPageId: spread.leftPage.id,
-                        rightPageId: spread.rightPage.id,
                         pageNumber: spread.leftPageNumber,
+                        sameSpreadPair:
+                          isTwoPageSpread && spread.rightPage
+                            ? {
+                                leftPageId: spread.leftPage.id,
+                                rightPageId: spread.rightPage.id,
+                              }
+                            : null,
                       }
                     : undefined
                 )}
                 {renderMiniPage(
                   spread.rightPage,
-                  isTwoPageSpread && spread.leftPage && spread.rightPage
+                  spread.rightPage
                     ? {
                         spreadIndex: spread.index,
                         side: 'right',
-                        leftPageId: spread.leftPage.id,
-                        rightPageId: spread.rightPage.id,
                         pageNumber: spread.rightPageNumber,
+                        sameSpreadPair:
+                          isTwoPageSpread && spread.leftPage
+                            ? {
+                                leftPageId: spread.leftPage.id,
+                                rightPageId: spread.rightPage.id,
+                              }
+                            : null,
                       }
                     : undefined
                 )}
@@ -541,6 +585,34 @@ export const PageFilmstrip: React.FC<PageFilmstripProps> = ({ onOpenOrganizePage
 
         return (
           <div className="relative shrink-0 flex flex-col justify-center gap-1.5 pl-3 border-l border-stone-200">
+            {devLayoutPrefs.filmstripScaleControls && (
+              <div
+                role="group"
+                aria-label="Filmstrip thumbnail size"
+                className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg bg-stone-100 border border-stone-200"
+              >
+                {(
+                  [
+                    { id: 'sm', label: 'Compact' },
+                    { id: 'md', label: 'Medium' },
+                    { id: 'lg', label: 'Large' },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleSelectFilmstripSize(preset.id)}
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                      filmstripSize === preset.id
+                        ? 'bg-white text-amber-900 shadow-xs'
+                        : 'text-stone-500 hover:text-stone-900'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            )}
             {showOrganizeInStrip && onOpenOrganizePages && (
               <button
                 type="button"

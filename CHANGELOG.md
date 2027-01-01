@@ -1,5 +1,19 @@
 # BookSmith (codename: LusterBlurb) Changelog
 
+## [0.5.5a] - 2027-01-01
+### Added & Improved
+- **Lightbox 100% Zoom Centering, Focal-Point Click & Drag-to-Pan (`LightboxModal.tsx`):**
+  - Entering **100%** view now centers on the middle of the photo (via the toolbar button) or directly on the clicked point (when clicking on the image in Fit view, e.g., a face).
+  - Added click-and-drag panning in 100% view and double-click to return to Fit view.
+- **Draggable Left Photo Tray Divider + DEV S/M/L Preset Fallback (`PhotoTray.tsx`, `devLayoutPrefs.ts`, `DevLayoutMenu.tsx`):**
+  - Added a draggable right-edge divider (`248px`–`520px`, persisted in `localStorage`, double-click to reset) that keeps 2 columns and dynamically scales the uncropped contact-sheet thumbnails up or down.
+  - Added a **DEV** toggle to switch to a lightweight **S / M / L** thumbnail size preset bar in the Photo Tray header.
+- **DEV Bottom Filmstrip Size Presets (`PageFilmstrip.tsx`, `devLayoutPrefs.ts`, `DevLayoutMenu.tsx`):**
+  - Added a **DEV** toggle to expose **Compact / Medium / Large** thumbnail size presets on the bottom filmstrip bar.
+- **Spread-Grouped Organize Pages & Cross-Spread Filmstrip Reorganization (`OrganizePagesModal.tsx`, `PageFilmstrip.tsx`):**
+  - Grouped **Organize Pages & Spreads** visually by facing spreads (`Page 1 (Right)`, `Pages 2–3`, etc.) with per-spread **Swap** buttons while preserving full individual-page drag/drop, move, and delete controls.
+  - Extended bottom filmstrip drag-and-drop so any page on any visible spread can be dragged to swap Left ↔ Right within its spread or inserted into any other visible spread.
+
 ## [0.5.4f] - 2026-12-31
 ### Added
 - **Startup Security & Permissions Diagnostics Log (`src/main/startupDiagnostics.ts`, `main.ts`, `preload.ts`, `lusterClient.ts`, `AboutModal.tsx`):**

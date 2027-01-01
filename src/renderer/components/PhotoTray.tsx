@@ -22,16 +22,49 @@ import { useBookStore } from '../store/bookStore';
 import { computePhotoUsageStats } from '../lib/blurbSpecs';
 import { SAMPLE_PHOTO_CATALOG } from '../lib/samplePhotoLibrary';
 import { lusterClient } from '../client/lusterClient';
+import { useDevLayoutPrefs } from '../lib/devLayoutPrefs';
 import { PhotoLibraryModal } from './PhotoLibraryModal';
 
 type PhotoFilter = 'all' | 'unused' | 'used' | 'duplicates';
 type PhotoSort = 'oldest' | 'newest' | 'filename' | 'manual';
+type TraySizePreset = 'sm' | 'md' | 'lg';
 
-const THUMB_FRAME_HEIGHT_PX = 120;
-const CARD_HEIGHT_PX = 148; // 120px square matte frame + 26px filename bar + 2px border
+const TRAY_WIDTH_STORAGE_KEY = 'booksmith.photoTrayWidthPx.v1';
+const TRAY_PRESET_STORAGE_KEY = 'booksmith.photoTraySizePreset.v1';
+const TRAY_MIN_WIDTH = 248;
+const TRAY_MAX_WIDTH = 520;
+const TRAY_DEFAULT_WIDTH = 288;
+const TRAY_PRESET_WIDTHS: Record<TraySizePreset, number> = {
+  sm: 264,
+  md: 320,
+  lg: 416,
+};
 const ROW_GAP_PX = 10;
-const ROW_HEIGHT_PX = CARD_HEIGHT_PX + ROW_GAP_PX;
 const ROW_OVERSCAN = 6;
+
+function readInitialTrayWidth(): number {
+  if (typeof window === 'undefined') return TRAY_DEFAULT_WIDTH;
+  try {
+    const raw = Number(window.localStorage.getItem(TRAY_WIDTH_STORAGE_KEY));
+    if (Number.isFinite(raw) && raw >= TRAY_MIN_WIDTH && raw <= TRAY_MAX_WIDTH) {
+      return Math.round(raw);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return TRAY_DEFAULT_WIDTH;
+}
+
+function readInitialTrayPreset(): TraySizePreset {
+  if (typeof window === 'undefined') return 'md';
+  try {
+    const raw = window.localStorage.getItem(TRAY_PRESET_STORAGE_KEY);
+    if (raw === 'sm' || raw === 'md' || raw === 'lg') return raw;
+  } catch {
+    // ignore
+  }
+  return 'md';
+}
 
 interface PhotoTrayProps {
   onOpenAutoFill?: () => void;
@@ -45,12 +78,69 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
   const libraryModalOpen = useBookStore((s) => s.photoLibraryModalOpen);
   const setLibraryModalOpen = useBookStore((s) => s.setPhotoLibraryModalOpen);
   const cancelImport = useBookStore((s) => s.cancelImport);
+  const [devLayoutPrefs] = useDevLayoutPrefs();
 
   const [filter, setFilter] = useState<PhotoFilter>('all');
   const [sortBy, setSortBy] = useState<PhotoSort>('oldest');
   const [viewMode, setViewMode] = useState<'grid' | 'folders' | 'tags'>('grid');
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [collapsedTags, setCollapsedTags] = useState<Record<string, boolean>>({});
+
+  const [customTrayWidth, setCustomTrayWidth] = useState<number>(readInitialTrayWidth);
+  const [sizePreset, setSizePreset] = useState<TraySizePreset>(readInitialTrayPreset);
+  const [isResizingTray, setIsResizingTray] = useState(false);
+  const resizeStartRef = useRef<{ startX: number; startWidth: number }>({
+    startX: 0,
+    startWidth: TRAY_DEFAULT_WIDTH,
+  });
+
+  const effectiveTrayWidth =
+    devLayoutPrefs.photoTraySizingMode === 'presets'
+      ? TRAY_PRESET_WIDTHS[sizePreset]
+      : customTrayWidth;
+
+  // Dynamic 2-column square contact-sheet sizing derived cleanly from pane width
+  const thumbFrameHeightPx = Math.max(96, Math.round((effectiveTrayWidth - 44) / 2));
+  const cardHeightPx = thumbFrameHeightPx + 28; // frame + 26px filename bar + 2px border
+  const rowHeightPx = cardHeightPx + ROW_GAP_PX;
+
+  useEffect(() => {
+    if (!isResizingTray) return;
+    const onMouseMove = (e: MouseEvent) => {
+      const next = Math.max(
+        TRAY_MIN_WIDTH,
+        Math.min(TRAY_MAX_WIDTH, Math.round(resizeStartRef.current.startWidth + (e.clientX - resizeStartRef.current.startX)))
+      );
+      setCustomTrayWidth(next);
+    };
+    const onMouseUp = () => {
+      setIsResizingTray(false);
+    };
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, [isResizingTray]);
+
+  useEffect(() => {
+    if (isResizingTray) return;
+    try {
+      window.localStorage?.setItem(TRAY_WIDTH_STORAGE_KEY, String(customTrayWidth));
+    } catch {
+      // ignore
+    }
+  }, [customTrayWidth, isResizingTray]);
+
+  const handleSelectSizePreset = (preset: TraySizePreset) => {
+    setSizePreset(preset);
+    try {
+      window.localStorage?.setItem(TRAY_PRESET_STORAGE_KEY, preset);
+    } catch {
+      // ignore
+    }
+  };
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const scrollRafRef = useRef<number | null>(null);
@@ -88,9 +178,14 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
 
   const totalRows = Math.ceil(filteredPhotos.length / 2);
 
-  const syncVisibleRowRange = (scrollTopPx: number, heightPx: number, rowsTotal: number) => {
-    const start = Math.max(0, Math.floor(scrollTopPx / ROW_HEIGHT_PX) - ROW_OVERSCAN);
-    const visibleCount = Math.ceil(heightPx / ROW_HEIGHT_PX) + ROW_OVERSCAN * 2;
+  const syncVisibleRowRange = (
+    scrollTopPx: number,
+    heightPx: number,
+    rowsTotal: number,
+    pitchPx: number
+  ) => {
+    const start = Math.max(0, Math.floor(scrollTopPx / pitchPx) - ROW_OVERSCAN);
+    const visibleCount = Math.ceil(heightPx / pitchPx) + ROW_OVERSCAN * 2;
     const end = Math.min(rowsTotal, start + visibleCount);
     setRowRange((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
   };
@@ -101,7 +196,7 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
     const updateHeight = () => {
       const h = el.clientHeight || 640;
       viewportHeightRef.current = h;
-      syncVisibleRowRange(el.scrollTop, h, totalRows);
+      syncVisibleRowRange(el.scrollTop, h, totalRows, rowHeightPx);
     };
     updateHeight();
     const ro = new ResizeObserver(updateHeight);
@@ -113,7 +208,7 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
         scrollRafRef.current = null;
       }
     };
-  }, [totalRows]);
+  }, [totalRows, rowHeightPx]);
 
   const handleTrayScroll = () => {
     if (viewMode !== 'grid') return;
@@ -122,7 +217,7 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
       scrollRafRef.current = null;
       const el = scrollContainerRef.current;
       if (!el) return;
-      syncVisibleRowRange(el.scrollTop, viewportHeightRef.current, totalRows);
+      syncVisibleRowRange(el.scrollTop, viewportHeightRef.current, totalRows, rowHeightPx);
     });
   };
 
@@ -208,14 +303,14 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
           e.dataTransfer.setData('text/plain', photo.id);
           e.dataTransfer.effectAllowed = 'copy';
         }}
-        style={{ height: CARD_HEIGHT_PX }}
+        style={{ height: cardHeightPx }}
         className="group relative rounded-lg overflow-hidden border border-stone-200 bg-white hover:border-amber-500 transition-colors cursor-grab active:cursor-grabbing flex flex-col"
       >
         <button
           type="button"
           onClick={() => setLightboxPhoto(photo.id)}
           aria-label={`Inspect ${photo.filename}`}
-          style={{ height: THUMB_FRAME_HEIGHT_PX }}
+          style={{ height: thumbFrameHeightPx }}
           className="w-full shrink-0 relative overflow-hidden bg-stone-100/95 p-1.5 flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 cursor-pointer"
         >
           {isBroken ? (
@@ -294,13 +389,43 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
   return (
     <aside
       aria-label="Photo Tray"
-      className="w-72 shrink-0 bg-white border-r border-stone-200 flex flex-col h-full select-none"
+      style={{ width: effectiveTrayWidth }}
+      className="relative shrink-0 bg-white border-r border-stone-200 flex flex-col h-full select-none"
     >
       {/* Top Tray Header & Library Manager Card */}
       <div className="p-3.5 border-b border-stone-200 space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-stone-900">Photos</h2>
           <div className="flex items-center gap-1">
+            {devLayoutPrefs.photoTraySizingMode === 'presets' && (
+              <div
+                role="group"
+                aria-label="Thumbnail size preset"
+                className="inline-flex items-center rounded-md bg-stone-100 p-0.5 mr-1 border border-stone-200"
+              >
+                {(
+                  [
+                    { id: 'sm', label: 'S' },
+                    { id: 'md', label: 'M' },
+                    { id: 'lg', label: 'L' },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleSelectSizePreset(preset.id)}
+                    title={`Thumbnail size: ${preset.id.toUpperCase()}`}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer transition-colors ${
+                      sizePreset === preset.id
+                        ? 'bg-white text-amber-900 shadow-xs'
+                        : 'text-stone-500 hover:text-stone-900'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <button
               type="button"
               onClick={() => setViewMode('grid')}
@@ -599,7 +724,7 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
         ) : (
           <div
             style={{
-              height: Math.max(0, totalRows * ROW_HEIGHT_PX - ROW_GAP_PX),
+              height: Math.max(0, totalRows * rowHeightPx - ROW_GAP_PX),
               position: 'relative',
             }}
           >
@@ -614,8 +739,8 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
                     top: 0,
                     left: 0,
                     right: 0,
-                    height: CARD_HEIGHT_PX,
-                    transform: `translate3d(0, ${rowIdx * ROW_HEIGHT_PX}px, 0)`,
+                    height: cardHeightPx,
+                    transform: `translate3d(0, ${rowIdx * rowHeightPx}px, 0)`,
                   }}
                   className="grid grid-cols-2 gap-2.5"
                 >
@@ -643,6 +768,29 @@ export const PhotoTray: React.FC<PhotoTrayProps> = ({ onOpenAutoFill }) => {
               Soon
             </span>
           </button>
+        </div>
+      )}
+
+      {devLayoutPrefs.photoTraySizingMode === 'draggable' && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize photo library pane"
+          title="Drag to resize photo tray & scale thumbnails (double-click to reset)"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            resizeStartRef.current = {
+              startX: e.clientX,
+              startWidth: customTrayWidth,
+            };
+            setIsResizingTray(true);
+          }}
+          onDoubleClick={() => setCustomTrayWidth(TRAY_DEFAULT_WIDTH)}
+          className={`absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize z-20 transition-colors group/divider ${
+            isResizingTray ? 'bg-amber-600/60' : 'hover:bg-amber-500/40'
+          }`}
+        >
+          <span className="absolute top-1/2 -translate-y-1/2 right-0 w-1 h-10 rounded-full bg-stone-300/0 group-hover/divider:bg-amber-700/70 transition-colors" />
         </div>
       )}
 
